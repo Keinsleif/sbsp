@@ -36,8 +36,10 @@ use crate::settings::manager::{SettingsManager, config_path};
 use iced::widget::{column, container, row};
 use iced::{Element, Length, Subscription, Task, event, keyboard, mouse};
 #[cfg(feature = "host")]
-use sbsp_backend::BackendSettings;
+use sbsp_backend::{BackendSettings, FullShowState};
 use sbsp_backend::controller::ControllerCommand;
+#[cfg(backend)]
+use sbsp_backend::event::BackendEvent;
 use sbsp_backend::manager::ModelCommand;
 use sbsp_backend::model::cue::audio::Decibels;
 
@@ -71,9 +73,7 @@ use crate::features::dialog::update::Stage;
 #[cfg(feature = "host")]
 use crate::host::backend::HostPort;
 #[cfg(backend)]
-use crate::port::FullState;
-#[cfg(backend)]
-use crate::port::{Port, PortEvent};
+use crate::port::Port;
 #[cfg(client)]
 use crate::remote::backend::RemotePort;
 
@@ -359,7 +359,7 @@ pub enum Message {
     /// Result of a fire-and-forget backend call that succeeded.
     Nothing,
     #[cfg(feature = "host")]
-    BackendStarted(HostPort, Box<FullState>),
+    BackendStarted(HostPort, Box<FullShowState>),
     #[cfg(feature = "host")]
     HostSettingsLoaded(Box<GlobalHostSettings>),
     /// The settings read from a file the user chose (`None`: cancelled).
@@ -394,7 +394,7 @@ pub enum Message {
     #[cfg(backend)]
     SyncTick,
     #[cfg(backend)]
-    PortEvent(PortEvent),
+    BackendEvent(BackendEvent),
     #[cfg(backend)]
     BackendError(String),
 }
@@ -871,7 +871,7 @@ impl State {
                 self.request_assets()
             }
             #[cfg(backend)]
-            message @ Message::PortEvent(_) => {
+            message @ Message::BackendEvent(_) => {
                 self.apply(message);
                 self.request_assets()
             }
@@ -1050,7 +1050,7 @@ impl State {
                 self.assets.add_error(path);
             }
             #[cfg(backend)]
-            Message::PortEvent(event) => self.handle_port_event(event),
+            Message::BackendEvent(event) => self.handle_backend_event(event),
             #[cfg(feature = "host")]
             Message::HostSettingsImported(result) => match result {
                 Ok(Some(settings)) => {
@@ -2559,10 +2559,8 @@ impl State {
             return self.pick_audio_files();
         }
 
-        let id = Uuid::new_v4();
         let Some(new) = new_cue::build(
             kind,
-            id,
             &self.preferences.template,
             self.ui.selected,
             &self.model.cue_list.cues,
@@ -2571,14 +2569,10 @@ impl State {
         };
 
         if kind == CueKind::Group {
-            let children = self.ui.selected_rows.clone();
-            if !children.is_empty() {
-                self.ui.expanded_rows.insert(id);
-            }
             return self.send_edit(ModelCommand::AddGroupWithChildren {
                 cue: new.cue,
                 position: new.position,
-                children: children.into_iter().collect(),
+                children: self.ui.selected_rows.iter().copied().collect(),
             });
         }
         self.send_edit(ModelCommand::AddCues {
@@ -3041,8 +3035,7 @@ impl State {
     }
 
     #[cfg(backend)]
-    fn handle_port_event(&mut self, event: PortEvent) {
-        use sbsp_backend::event::BackendEvent;
+    fn handle_backend_event(&mut self, event: BackendEvent) {
 
         match event {
             BackendEvent::CueStatus(param) => {
@@ -3112,7 +3105,7 @@ impl State {
         let backend_events = self
             .backend
             .as_ref()
-            .map(|backend| backend.events().map(Message::PortEvent))
+            .map(|backend| backend.events().map(Message::BackendEvent))
             .unwrap_or(Subscription::none());
         #[cfg(not(backend))]
         let backend_events = Subscription::none();

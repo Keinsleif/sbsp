@@ -20,10 +20,10 @@ use std::sync::Arc;
 
 use sbsp_backend::api::{ApiServerOptions, server::start_apiserver_with};
 use sbsp_backend::controller::state::ShowState;
-use sbsp_backend::{BackendSettings, start_backend};
+use sbsp_backend::{BackendSettings, FullShowState, start_backend};
 use tokio::sync::{broadcast, watch};
 
-use crate::port::{FullState, Link};
+use crate::port::Link;
 
 #[derive(Clone)]
 pub struct HostPort {
@@ -73,7 +73,7 @@ impl HostPort {
     /// its first real frame, in one `Task::perform`-able call.
     pub async fn start(
         settings_rx: watch::Receiver<BackendSettings>,
-    ) -> anyhow::Result<(Self, FullState)> {
+    ) -> anyhow::Result<(Self, FullShowState)> {
         let (handle, state_rx, event_tx) = start_backend(settings_rx, true)?;
         let full_state = handle.get_full_state().await?;
 

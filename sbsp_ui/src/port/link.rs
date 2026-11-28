@@ -7,22 +7,20 @@
 //! UI sends playback commands and model edits and listens to events through
 //! this, whichever side it runs on.
 
-use sbsp_backend::{BackendHandle, controller::ControllerCommand, manager::ModelCommand};
+use sbsp_backend::{BackendHandle, FullShowState, controller::ControllerCommand, event::BackendEvent, manager::ModelCommand};
 use tokio::sync::broadcast;
-
-use super::{FullState, PortEvent};
 
 #[derive(Clone)]
 pub struct Link {
     handle: BackendHandle,
-    event_tx: broadcast::Sender<PortEvent>,
+    event_tx: broadcast::Sender<BackendEvent>,
     /// Which connection this is (0 for the host's one backend). A remote
     /// connects more than once; the event subscription is keyed on this.
     id: u64,
 }
 
 impl Link {
-    pub fn new(handle: BackendHandle, event_tx: broadcast::Sender<PortEvent>, id: u64) -> Self {
+    pub fn new(handle: BackendHandle, event_tx: broadcast::Sender<BackendEvent>, id: u64) -> Self {
         Self {
             handle,
             event_tx,
@@ -35,11 +33,11 @@ impl Link {
         self.id
     }
 
-    pub fn event_tx(&self) -> broadcast::Sender<PortEvent> {
+    pub fn event_tx(&self) -> broadcast::Sender<BackendEvent> {
         self.event_tx.clone()
     }
 
-    pub async fn get_full_state(&self) -> anyhow::Result<FullState> {
+    pub async fn get_full_state(&self) -> anyhow::Result<FullShowState> {
         self.handle.get_full_state().await
     }
 
@@ -126,8 +124,8 @@ impl Link {
     /// (recomputed) from `subscription()` on every call: `Source`'s `Hash`
     /// impl is a constant, so iced treats every call as the same logical
     /// subscription and only spawns the listener once.
-    pub fn events(&self) -> iced::Subscription<PortEvent> {
-        struct Source(broadcast::Sender<PortEvent>, u64);
+    pub fn events(&self) -> iced::Subscription<BackendEvent> {
+        struct Source(broadcast::Sender<BackendEvent>, u64);
 
         // Deliberately hashes the connection's number rather than the
         // sender itself: it only needs to say "the same logical

@@ -5,16 +5,14 @@
 //!
 //! [`Port`] is the backend of a native build: the host's own, or the one a
 //! remote is connected to. What the two share is on [`Link`], which `Port`
-//! derefs to. The UI sends the backend [`Control`]s (playback) and
-//! [`ModelEdit`]s (the cue list) as data, and receives [`PortEvent`]s and a
-//! [`FullState`] when it connects.
+//! derefs to. The UI sends the backend [`ControllerCommand`]s (playback) and
+//! [`ModelCommand`]s (the cue list) as data, and receives [`BackendEvent`]s
+//! and a [`FullState`] when it connects.
 //!
 //! On the native targets those event and state types are `sbsp_backend`'s
 //! own, because both `host` and `remote` link its `backend` feature. The
 //! browser cannot link it (it pulls in the audio and file code), so the web
-//! build has its own `Link` (`port/web_link.rs`) and `wire`, which turns
-//! `Control` and `ModelEdit` into the protocol's commands and reads the
-//! host's answers.
+//! build has its own `Link` (`port/web_link.rs`) and `wire`.
 
 #[cfg(any(feature = "host", feature = "remote"))]
 mod link;
@@ -26,10 +24,6 @@ pub mod wire;
 
 #[cfg(backend)]
 pub use link::Link;
-#[cfg(backend)]
-pub use sbsp_backend::FullShowState as FullState;
-#[cfg(backend)]
-pub use sbsp_backend::event::BackendEvent as PortEvent;
 
 /// The backend the app talks to: the host's own, or the one a remote is
 /// connected to. Everything the two share is on [`Link`], which this

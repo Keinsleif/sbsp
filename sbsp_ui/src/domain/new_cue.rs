@@ -71,14 +71,13 @@ pub fn position_after(selected: Option<Uuid>) -> InsertPosition {
 /// `None` when the selection does not allow it. `id` becomes the cue's id.
 pub fn build(
     kind: CueKind,
-    id: Uuid,
     templates: &TemplateSettings,
     selected: Option<Uuid>,
     cues: &HashMap<Uuid, Cue>,
 ) -> Option<NewCue> {
     let selected_cue = selected.and_then(|id| cues.get(&id));
 
-    let (mut cue, position) = match kind {
+    let (cue, position) = match kind {
         CueKind::Audio => return None,
         CueKind::Wait => (templates.wait.clone(), position_after(selected)),
         CueKind::Group => (templates.group.clone(), position_after(selected)),
@@ -110,7 +109,6 @@ pub fn build(
         }
     };
 
-    cue.id = id;
     Some(NewCue { cue, position })
 }
 
@@ -193,12 +191,11 @@ mod tests {
         let templates = TemplateSettings::default();
         let cues = model(&[wait(1)]);
 
-        let after = build(CueKind::Wait, id(9), &templates, Some(id(1)), &cues).unwrap();
+        let after = build(CueKind::Wait, &templates, Some(id(1)), &cues).unwrap();
         assert!(is_after(&after.position, id(1)));
-        assert_eq!(after.cue.id, id(9));
         assert!(matches!(after.cue.params, CueParam::Wait(_)));
 
-        let last = build(CueKind::Wait, id(9), &templates, None, &cues).unwrap();
+        let last = build(CueKind::Wait, &templates, None, &cues).unwrap();
         assert!(matches!(
             last.position,
             InsertPosition::Inside {
@@ -213,15 +210,15 @@ mod tests {
         let templates = TemplateSettings::default();
         let cues = model(&[audio(1), wait(2)]);
 
-        let fade = build(CueKind::Fade, id(9), &templates, Some(id(1)), &cues).unwrap();
+        let fade = build(CueKind::Fade, &templates, Some(id(1)), &cues).unwrap();
         assert!(is_after(&fade.position, id(1)));
         match fade.cue.params {
             CueParam::Fade(param) => assert_eq!(param.target, id(1)),
             other => panic!("not a fade cue: {other:?}"),
         }
 
-        assert!(build(CueKind::Fade, id(9), &templates, Some(id(2)), &cues).is_none());
-        assert!(build(CueKind::Fade, id(9), &templates, None, &cues).is_none());
+        assert!(build(CueKind::Fade, &templates, Some(id(2)), &cues).is_none());
+        assert!(build(CueKind::Fade, &templates, None, &cues).is_none());
     }
 
     #[test]
@@ -229,13 +226,13 @@ mod tests {
         let templates = TemplateSettings::default();
         let cues = model(&[audio(1)]);
 
-        let start = build(CueKind::Start, id(9), &templates, Some(id(1)), &cues).unwrap();
+        let start = build(CueKind::Start, &templates, Some(id(1)), &cues).unwrap();
         assert!(is_before(&start.position, id(1)));
-        let load = build(CueKind::Load, id(9), &templates, Some(id(1)), &cues).unwrap();
+        let load = build(CueKind::Load, &templates, Some(id(1)), &cues).unwrap();
         assert!(is_before(&load.position, id(1)));
-        let stop = build(CueKind::Stop, id(9), &templates, Some(id(1)), &cues).unwrap();
+        let stop = build(CueKind::Stop, &templates, Some(id(1)), &cues).unwrap();
         assert!(is_after(&stop.position, id(1)));
-        let pause = build(CueKind::Pause, id(9), &templates, Some(id(1)), &cues).unwrap();
+        let pause = build(CueKind::Pause, &templates, Some(id(1)), &cues).unwrap();
         assert!(is_after(&pause.position, id(1)));
 
         match start.cue.params {
@@ -253,8 +250,8 @@ mod tests {
         let templates = TemplateSettings::default();
         let cues = model(&[audio(1)]);
 
-        assert!(build(CueKind::Start, id(9), &templates, None, &cues).is_none());
-        assert!(build(CueKind::Stop, id(9), &templates, Some(id(404)), &cues).is_none());
+        assert!(build(CueKind::Start, &templates, None, &cues).is_none());
+        assert!(build(CueKind::Stop, &templates, Some(id(404)), &cues).is_none());
     }
 
     #[test]
@@ -262,7 +259,7 @@ mod tests {
         let templates = TemplateSettings::default();
         let cues = model(&[audio(1)]);
 
-        let group = build(CueKind::Group, id(9), &templates, Some(id(1)), &cues).unwrap();
+        let group = build(CueKind::Group, &templates, Some(id(1)), &cues).unwrap();
         assert!(is_after(&group.position, id(1)));
         assert!(matches!(group.cue.params, CueParam::Group { .. }));
     }
@@ -270,7 +267,7 @@ mod tests {
     #[test]
     fn audio_is_not_built_without_files() {
         let templates = TemplateSettings::default();
-        assert!(build(CueKind::Audio, id(9), &templates, None, &HashMap::new()).is_none());
+        assert!(build(CueKind::Audio, &templates, None, &HashMap::new()).is_none());
         assert!(audio_cues(Vec::new(), [id(1)], &templates, None).is_none());
     }
 
