@@ -119,7 +119,7 @@ mod tests {
             Language::from_setting(Some(&langid!("ja-JP"))),
             Some(Language::Ja)
         );
-        assert_eq!(Language::from_setting(Some(&langid!("fr"))), None);
+        assert_eq!(Language::from_setting(Some(&langid!("fr"))), Some(Language::FALLBACK_LANGUAGE));
     }
 
     #[test]
