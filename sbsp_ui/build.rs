@@ -58,8 +58,9 @@ fn main() {
         println!("cargo::rustc-cfg=installer");
     }
 
-    // Only the host embeds `web_dist/`. Watching it for the browser build
-    // would rerun this on every trunk output, and with it the build.
+    let _ = std::fs::create_dir_all("../target/web/dist");
+    // Only the host embeds `target/web/dist/`. Watching it for the browser
+    // build would rerun this on every trunk output, and with it the build.
     if std::env::var_os("CARGO_FEATURE_HOST").is_some() {
         println!("cargo::rerun-if-changed=../target/web/dist");
     } else {
