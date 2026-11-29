@@ -29,7 +29,7 @@ use axum::{
 };
 
 #[derive(rust_embed::RustEmbed)]
-#[folder = "$CARGO_TARGET_DIR/web/dist/"]
+#[folder = "$CARGO_MANIFEST_DIR/../target/web/dist/"]
 struct WebDist;
 
 /// One embedded file.
