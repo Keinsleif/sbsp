@@ -2814,7 +2814,11 @@ impl State {
     fn store_clipboard(&self) {
         #[cfg(target_arch = "wasm32")]
         match serde_json::to_string(&self.clipboard) {
-            Ok(json) => crate::platform::browser::set(CLIPBOARD_KEY, &json),
+            Ok(json) => {
+                if let Err(error) = crate::platform::browser::set(CLIPBOARD_KEY, &json) {
+                    log::warn!("could not keep the clipboard: {error}");
+                }
+            },
             Err(error) => log::warn!("could not keep the clipboard: {error}"),
         }
     }

@@ -26,6 +26,7 @@ pub fn set(key: &str, value: &str) -> anyhow::Result<()> {
         }
         None => anyhow::bail!("the browser's storage is not available"),
     }
+    Ok(())
 }
 
 /// In the Wasm only, perform a runtime check upon the initial access and cache the result.
