@@ -851,6 +851,55 @@ impl State {
                     None => Task::none(),
                 }
             }
+            #[cfg(feature = "host")]
+            Message::HostSettingsImported(result) => match result {
+                Ok(Some(settings)) => {
+                    self.apply_preferences(Preferences::from(&*settings));
+                    self.host_settings.apply(*settings);
+                    Task::perform(self.remote_settings.save_task(), |result| {
+                        if let Err(e) = result {
+                            log::error!("Failed to save imported settings. e={}", e);
+                        }
+                        Message::Nothing
+                    })
+                }
+                Ok(None) => {}
+                Err(message) => {
+                    log::error!("settings import failed: {message}");
+                    self.toasts.push(
+                        toast::Kind::Danger,
+                        format!(
+                            "{}: {message}",
+                            fl!("notification-failed-to-apply-settings")
+                        ),
+                    );
+                }
+            },
+            #[cfg(client)]
+            Message::RemoteSettingsImported(result) => match result {
+                Ok(Some(settings)) => {
+                    self.apply_preferences(Preferences::from(&*settings));
+                    self.remote_settings.apply(*settings);
+                    Task::perform(self.remote_settings.save_task(), |result| {
+                        if let Err(e) = result {
+                            log::error!("Failed to save imported settings. e={}", e);
+                        }
+                        Message::Nothing
+                    })
+                }
+                Ok(None) => Task::none(),
+                Err(message) => {
+                    log::error!("settings import failed: {message}");
+                    self.toasts.push(
+                        toast::Kind::Danger,
+                        format!(
+                            "{}: {message}",
+                            fl!("notification-failed-to-apply-settings")
+                        ),
+                    );
+                    Task::none()
+                }
+            },
             #[cfg(backend)]
             Message::SyncTick => {
                 // A browser tab is closed without a word, so what the next
@@ -1054,41 +1103,9 @@ impl State {
             #[cfg(backend)]
             Message::BackendEvent(event) => self.handle_backend_event(event),
             #[cfg(feature = "host")]
-            Message::HostSettingsImported(result) => match result {
-                Ok(Some(settings)) => {
-                    self.apply_preferences(Preferences::from(&*settings));
-                    self.host_settings.apply(*settings);
-                }
-                Ok(None) => {}
-                Err(message) => {
-                    log::error!("settings import failed: {message}");
-                    self.toasts.push(
-                        toast::Kind::Danger,
-                        format!(
-                            "{}: {message}",
-                            fl!("notification-failed-to-apply-settings")
-                        ),
-                    );
-                }
-            },
+            Message::HostSettingsImported(_) => {},
             #[cfg(client)]
-            Message::RemoteSettingsImported(result) => match result {
-                Ok(Some(settings)) => {
-                    self.apply_preferences(Preferences::from(&*settings));
-                    self.remote_settings.apply(*settings);
-                }
-                Ok(None) => {}
-                Err(message) => {
-                    log::error!("settings import failed: {message}");
-                    self.toasts.push(
-                        toast::Kind::Danger,
-                        format!(
-                            "{}: {message}",
-                            fl!("notification-failed-to-apply-settings")
-                        ),
-                    );
-                }
-            },
+            Message::RemoteSettingsImported(_) => {},
             #[cfg(backend)]
             Message::BackendError(message) => {
                 log::error!("backend error: {message}");
