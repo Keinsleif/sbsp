@@ -71,7 +71,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: web_dist
-          path: target/dist
+          path: sbsp_ui/dist
           if-no-files-found: error
 
   build:
@@ -110,7 +110,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: web_dist
-          path: target/dist
+          path: sbsp_ui/dist
 
       # Rust, Python for the scripts, .NET and vpk for the packages.
       - uses: jdx/mise-action@v4
