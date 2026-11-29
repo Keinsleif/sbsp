@@ -113,8 +113,10 @@ where
         }
     }
 
-    pub async fn import_task() -> anyhow::Result<T> {
-        let settings = serde_json::from_str::<T>(&content);
+    pub async fn import_task(path: PathBuf) -> anyhow::Result<T> {
+        let content = fs::read_to_string(&path).await?;
+        let settings = task::spawn_blocking(move || serde_json::from_str::<T>(&content)).await??;
+        log::info!("GlobalSettings loaded from: {}", path.display());
         Ok(settings)
     }
 
