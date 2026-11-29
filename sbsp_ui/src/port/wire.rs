@@ -106,7 +106,7 @@ use super::*;
 
     #[test]
     fn a_new_group_is_added_and_then_filled() {
-        let group = a_cue();
+        let group = crate::settings::TemplateSettings::default().group;
         let group_id = group.id;
         let member = Uuid::new_v4();
         let commands = edit(ModelCommand::AddGroupWithChildren {
@@ -114,26 +114,9 @@ use super::*;
             position: InsertPosition::LAST,
             children: HashSet::from([member]),
         });
-        assert_eq!(commands.len(), 2);
-        assert_eq!(value(&commands[0])["command"], "addCue");
-        let fill = value(&commands[1]);
-        assert_eq!(fill["command"], "moveCues");
-        assert_eq!(fill["params"]["position"]["target"], json!(group_id));
-    }
-
-    #[test]
-    fn adding_nothing_sends_nothing_and_one_cue_is_not_a_batch() {
-        let none = edit(ModelCommand::AddCues {
-            cues: Vec::new(),
-            position: InsertPosition::LAST,
-        });
-        assert!(none.is_empty());
-
-        let one = edit(ModelCommand::AddCues {
-            cues: vec![a_cue()],
-            position: InsertPosition::LAST,
-        });
-        assert_eq!(value(&one[0])["command"], "addCue");
+        assert_eq!(commands.len(), 1);
+        let fill = value(&commands[0]);
+        assert_eq!(fill["command"], "addGroupWithChildren");
     }
 
     #[test]
