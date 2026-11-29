@@ -97,11 +97,10 @@ where
     pub fn save_task(&self) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
         let settings = self.settings.clone();
         let path_opt = self.path.clone();
-        let tx_opt = self.settings_tx.clone();
+        if let Some(tx) = &self.settings_tx {
+            tx.send_replace(B::from(&settings));
+        }
         async move {
-            if let Some(tx) = tx_opt {
-                tx.send_replace(B::from(&settings));
-            }
 
             if let Some(path) = path_opt {
                 Self::export(path, settings).await
