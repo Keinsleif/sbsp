@@ -856,12 +856,7 @@ impl State {
                 Ok(Some(settings)) => {
                     self.apply_preferences(Preferences::from(&*settings));
                     self.host_settings.apply(*settings);
-                    Task::perform(self.remote_settings.save_task(), |result| {
-                        if let Err(e) = result {
-                            log::error!("Failed to save imported settings. e={}", e);
-                        }
-                        Message::Nothing
-                    })
+                    Task::perform(self.host_settings.save_task(), backend_result)
                 }
                 Ok(None) => {}
                 Err(message) => {
@@ -880,12 +875,7 @@ impl State {
                 Ok(Some(settings)) => {
                     self.apply_preferences(Preferences::from(&*settings));
                     self.remote_settings.apply(*settings);
-                    Task::perform(self.remote_settings.save_task(), |result| {
-                        if let Err(e) = result {
-                            log::error!("Failed to save imported settings. e={}", e);
-                        }
-                        Message::Nothing
-                    })
+                    Task::perform(self.remote_settings.save_task(), backend_result)
                 }
                 Ok(None) => Task::none(),
                 Err(message) => {
