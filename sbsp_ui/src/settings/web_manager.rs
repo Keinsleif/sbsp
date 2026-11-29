@@ -52,7 +52,7 @@ where
         let settings = self.settings.clone();
         async move {
             let content = serde_json::to_string_pretty(&settings)?;
-            crate::platform::browser::set(SETTINGS_KEY, &content);
+            crate::platform::browser::set(SETTINGS_KEY, &content)?;
             log::info!("GlobalSettings saved to browser storage");
             Ok(())
         }
