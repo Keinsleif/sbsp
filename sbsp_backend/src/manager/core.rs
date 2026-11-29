@@ -126,7 +126,7 @@ impl ShowModelManager {
                 }
                 self.modify_status.store(true, Ordering::Release);
                 self.send_event(BackendEvent::CueListUpdated {
-                    cue_list: self.model.read().await.cue_list.clone(),
+                    cue_list: model.cue_list.clone(),
                 });
             }
             ModelCommand::AddCues { cues, position } => {
@@ -168,7 +168,7 @@ impl ShowModelManager {
 
                 self.modify_status.store(true, Ordering::Release);
                 self.send_event(BackendEvent::CueListUpdated {
-                    cue_list: self.model.read().await.cue_list.clone(),
+                    cue_list: model.cue_list.clone(),
                 });
             }
             ModelCommand::AddGroupWithChildren {
@@ -221,7 +221,7 @@ impl ShowModelManager {
                 model.success = true;
                 self.modify_status.store(true, Ordering::Release);
                 self.send_event(BackendEvent::CueListUpdated {
-                    cue_list: self.model.read().await.cue_list.clone(),
+                    cue_list: model.cue_list.clone(),
                 });
             }
             ModelCommand::RemoveCue { cue_id } => {
@@ -278,7 +278,7 @@ impl ShowModelManager {
                 model.success = true;
                 self.modify_status.store(true, Ordering::Release);
                 self.send_event(BackendEvent::CueListUpdated {
-                    cue_list: self.model.read().await.cue_list.clone(),
+                    cue_list: model.cue_list.clone(),
                 });
             }
             ModelCommand::MoveCues { cue_ids, position } => {
@@ -295,7 +295,7 @@ impl ShowModelManager {
                 model.success = true;
                 self.modify_status.store(true, Ordering::Release);
                 self.send_event(BackendEvent::CueListUpdated {
-                    cue_list: self.model.read().await.cue_list.clone(),
+                    cue_list: model.cue_list.clone(),
                 });
             }
             ModelCommand::RenumberCues {
