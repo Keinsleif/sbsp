@@ -200,7 +200,7 @@ impl ShowModelManager {
                     });
                     return;
                 }
-                if let Err(e) = Self::move_cues_at_position(
+                if !children.is_empty() && let Err(e) = Self::move_cues_at_position(
                     model.cue_list,
                     children,
                     InsertPosition::Inside {
