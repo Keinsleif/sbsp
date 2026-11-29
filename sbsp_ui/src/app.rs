@@ -367,7 +367,7 @@ pub enum Message {
     HostSettingsImported(Result<Option<Box<GlobalHostSettings>>, String>),
     /// The connect screen.
     #[cfg(client)]
-    RemoteSettingsLoaded(Box<GlobalRemoteSettings>),
+    RemoteSettingsLoaded(Box<Option<GlobalRemoteSettings>>),
     #[cfg(client)]
     RemoteSettingsImported(Result<Option<Box<GlobalRemoteSettings>>, String>),
     /// Show the host's files to choose from.
@@ -496,7 +496,7 @@ impl State {
             SettingsManager::default();
         #[cfg(all(client, not(feature = "host")))]
         let boot_task = Task::perform(remote_settings.load_task(), |result| match result {
-            Ok(settings) => Message::RemoteSettingsLoaded(Box::new(settings)),
+            Ok(settings) => Message::RemoteSettingsLoaded(Box::new(Some(settings))),
             Err(e) => {
                 log::warn!("Failed to load settings and fallback to default. e={}", e);
                 Message::Nothing
@@ -841,9 +841,11 @@ impl State {
                 }
             }
             #[cfg(client)]
-            Message::RemoteSettingsLoaded(settings) => {
-                self.apply_preferences(Preferences::from(&*settings));
-                self.remote_settings.apply(*settings);
+            Message::RemoteSettingsLoaded(result) => {
+                if let Some(settings) = *result {
+                    self.apply_preferences(Preferences::from(&settings));
+                    self.remote_settings.apply(settings);
+                }
                 match self.autoconnect.take() {
                     Some(request) => self.connect_to(request),
                     None => Task::none(),
