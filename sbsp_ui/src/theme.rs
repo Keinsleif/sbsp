@@ -18,6 +18,7 @@ pub mod palette;
 /// it can be serialized directly into `crate::settings` without making the
 /// settings types depend on iced.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
 pub enum ThemeMode {
     #[default]
     Dark,
