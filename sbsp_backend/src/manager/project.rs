@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
+#[cfg(feature = "backend")]
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::model::cue::{Cue, CueList};
-use crate::model::{ShowModel, cue::CueParam};
+#[cfg(feature = "backend")]
+use crate::model::{
+    ShowModel, cue::CueParam,
+    cue::{Cue, CueList}
+};
 use crate::model::{
     cue::{
         CueChain, CueColor, CueCursorAdvanceTriggerOverride, FadeCueParam, LoadCueParam,
@@ -144,6 +148,7 @@ pub enum ProjectCueParam {
     },
 }
 
+#[cfg(feature = "backend")]
 fn flatten_cue(
     cue: ProjectCue,
     parent_id: Option<Uuid>,
@@ -190,6 +195,7 @@ fn flatten_cue(
     Ok(())
 }
 
+#[cfg(feature = "backend")]
 fn reconstruct_cue(
     flat_list: &HashMap<Uuid, Cue>,
     cue_ids: &[Uuid],
@@ -233,6 +239,7 @@ fn reconstruct_cue(
     Ok(())
 }
 
+#[cfg(feature = "backend")]
 impl TryFrom<Vec<ProjectCue>> for CueList {
     type Error = anyhow::Error;
     fn try_from(value: Vec<ProjectCue>) -> Result<Self, Self::Error> {
@@ -245,6 +252,7 @@ impl TryFrom<Vec<ProjectCue>> for CueList {
     }
 }
 
+#[cfg(feature = "backend")]
 impl TryFrom<CueList> for Vec<ProjectCue> {
     type Error = anyhow::Error;
     fn try_from(value: CueList) -> Result<Self, Self::Error> {
