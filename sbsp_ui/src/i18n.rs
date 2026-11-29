@@ -40,7 +40,7 @@ pub fn system_language() -> Option<Language> {
     let lang = i18n_embed::DesktopLanguageRequester::requested_languages();
     #[cfg(target_arch = "wasm32")]
     let lang = i18n_embed::WebLanguageRequester::requested_languages();
-    lang.iter().find_map(|li| Language::from_setting(Some(li)))
+    lang.iter().find_map(|li| Language::from_identifier(li))
 }
 
 /// Switch the active language. The fallback language is always kept.
@@ -80,6 +80,16 @@ impl Language {
                 Self::FALLBACK_LANGUAGE
             }
         })
+    }
+
+    pub fn from_identifier(lang_id: &LanguageIdentifier) -> Option<Self> {
+        if lang_id.matches(&Self::Ja.langid(), false, true) {
+            Some(Self::Ja)
+        } else if lang_id.matches(&Self::En.langid(), false, true) {
+            Some(Self::En)
+        } else {
+            None
+        }
     }
 
     pub fn langid(self) -> LanguageIdentifier {
