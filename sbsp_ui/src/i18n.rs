@@ -16,8 +16,9 @@ struct Localizations;
 
 pub static LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {
     let loader: FluentLanguageLoader = fluent_language_loader!();
+    let initial = system_language().unwrap_or_default();
     loader
-        .load_languages(&Localizations, &[Language::default().langid()])
+        .load_languages(&Localizations, &[initial.langid()])
         .expect("failed to load the fallback language");
     loader
 });
