@@ -34,6 +34,7 @@ fn main() {
     // (without a connection) as before.
     let web_connection = std::env::var_os("CARGO_FEATURE_WEB").is_some()
         && std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "wasm32");
+
     if std::env::var_os("CARGO_FEATURE_HOST").is_some()
         || std::env::var_os("CARGO_FEATURE_REMOTE").is_some()
         || web_connection

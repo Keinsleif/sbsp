@@ -12,15 +12,18 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use sbsp_backend::api::{
-    FileList, Permissions,
-    client::{
-        FULL_STATE_TIMEOUT, FileListHandle, ServiceEntry, create_remote_backend, start_discovery,
-    },
+use sbsp_backend::{
+    FullShowState,
+    api::{
+        FileList, Permissions,
+        client::{
+            FULL_STATE_TIMEOUT, FileListHandle, ServiceEntry, create_remote_backend, start_discovery,
+        },
+    }
 };
 use tokio::sync::mpsc;
 
-use crate::port::{FullState, Link};
+use crate::port::Link;
 
 /// Numbers the connections, so each has its own event subscription.
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
@@ -50,7 +53,7 @@ impl RemotePort {
     pub async fn connect(
         address: String,
         password: Option<String>,
-    ) -> anyhow::Result<(Self, FullState)> {
+    ) -> anyhow::Result<(Self, FullShowState)> {
         let (handle, event_tx, file_list, disconnect_tx, permission) =
             create_remote_backend(address.clone(), password).await?;
         let full_state = match handle.get_full_state_within(FULL_STATE_TIMEOUT).await {

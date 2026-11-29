@@ -29,17 +29,17 @@ use crate::platform::time::{Duration, Instant};
 #[cfg(installer)]
 use crate::platform::update;
 #[cfg(feature = "host")]
-use crate::settings::manager::{SettingsManager, config_path};
+use crate::settings::manager::SettingsManager;
 #[cfg(all(client, not(feature = "host")))]
-use crate::settings::manager::{SettingsManager, config_path};
+use crate::settings::manager::SettingsManager;
 
 use iced::widget::{column, container, row};
 use iced::{Element, Length, Subscription, Task, event, keyboard, mouse};
 #[cfg(feature = "host")]
-use sbsp_backend::{BackendSettings, FullShowState};
+use sbsp_backend::BackendSettings;
 use sbsp_backend::controller::ControllerCommand;
 #[cfg(backend)]
-use sbsp_backend::event::BackendEvent;
+use sbsp_backend::{FullShowState, event::BackendEvent};
 use sbsp_backend::manager::ModelCommand;
 use sbsp_backend::model::cue::audio::Decibels;
 
@@ -384,7 +384,7 @@ pub enum Message {
     #[cfg(client)]
     Discovered(Vec<sbsp_backend::api::client::ServiceEntry>),
     #[cfg(client)]
-    RemoteConnected(RemotePort, Box<FullState>),
+    RemoteConnected(RemotePort, Box<FullShowState>),
     #[cfg(client)]
     RemoteFailed(String),
     /// The connection ended.
@@ -475,7 +475,7 @@ impl State {
 
         #[cfg(feature = "host")]
         let mut host_settings: SettingsManager<GlobalHostSettings, BackendSettings> =
-            SettingsManager::new(config_path());
+            SettingsManager::default();
         #[cfg(feature = "host")]
         let boot_task = Task::perform(host_settings.load_task(), |result| match result {
             Ok(settings) => Message::HostSettingsLoaded(Box::new(settings)),
@@ -493,7 +493,7 @@ impl State {
         ));
         #[cfg(all(client, not(feature = "host")))]
         let remote_settings: SettingsManager<GlobalRemoteSettings> =
-            SettingsManager::new(config_path());
+            SettingsManager::default();
         #[cfg(all(client, not(feature = "host")))]
         let boot_task = Task::perform(remote_settings.load_task(), |result| match result {
             Ok(settings) => Message::RemoteSettingsLoaded(Box::new(settings)),
@@ -1749,7 +1749,7 @@ impl State {
     /// Takes in the host's state, like the host does for its own backend,
     /// with the permissions the host granted.
     #[cfg(client)]
-    fn remote_connected(&mut self, port: RemotePort, state: FullState) -> Task<Message> {
+    fn remote_connected(&mut self, port: RemotePort, state: FullShowState) -> Task<Message> {
         log::info!(
             "connected to {}, {} active cue(s)",
             port.address(),
@@ -2526,7 +2526,7 @@ impl State {
 
     /// The web build has no backend connection.
     #[cfg(not(backend))]
-    fn send(&self, controls: Vec<Control>) -> Task<Message> {
+    fn send(&self, controls: Vec<ControllerCommand>) -> Task<Message> {
         if !controls.is_empty() {
             log::warn!("no backend to send {controls:?} to");
         }
@@ -2543,7 +2543,7 @@ impl State {
 
     /// The web build has no backend connection.
     #[cfg(not(backend))]
-    fn send_edit(&self, edit: ModelEdit) -> Task<Message> {
+    fn send_edit(&self, edit: ModelCommand) -> Task<Message> {
         log::warn!("no backend to send {edit:?} to");
         Task::none()
     }

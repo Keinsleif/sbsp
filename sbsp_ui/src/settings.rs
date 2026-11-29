@@ -2,8 +2,14 @@
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 pub mod hotkey;
-#[cfg(any(feature = "host", feature = "remote"))]
+#[cfg(feature = "host")]
 pub mod manager;
+#[cfg(all(client, not(feature = "remote")))]
+pub mod web_manager;
+#[cfg(all(client, not(feature = "remote")))]
+pub mod manager {
+    pub use super::web_manager::*;
+}
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;

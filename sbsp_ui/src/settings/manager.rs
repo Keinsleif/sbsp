@@ -40,19 +40,24 @@ pub struct SettingsManager<T, B = NoSubscribe> {
     settings_tx: Option<watch::Sender<B>>,
 }
 
+impl<T, B> Default for SettingsManager<T, B>
+where
+    T: Serialize + DeserializeOwned + Clone + Default + Send + Sync + 'static
+{
+    fn default() -> Self {
+        Self {
+            path: config_path(),
+            settings: T::default(),
+            settings_tx: None,
+        }
+    }
+}
+
 impl<T, B> SettingsManager<T, B>
 where
     T: Serialize + DeserializeOwned + Clone + Default + Send + Sync + 'static,
     for<'a> B: From<&'a T> + Send + Sync + 'static,
 {
-    pub fn new(path: Option<PathBuf>) -> Self {
-        Self {
-            path,
-            settings: T::default(),
-            settings_tx: None,
-        }
-    }
-
     pub fn subscribe(&mut self) -> watch::Receiver<B> {
         if let Some(tx) = &self.settings_tx {
             tx.subscribe()
@@ -108,9 +113,8 @@ where
         }
     }
 
-    pub async fn import_task(path: PathBuf) -> anyhow::Result<T> {
-        let content = fs::read_to_string(path).await?;
-        let settings = task::spawn_blocking(move || serde_json::from_str::<T>(&content)).await??;
+    pub async fn import_task() -> anyhow::Result<T> {
+        let settings = serde_json::from_str::<T>(&content);
         Ok(settings)
     }
 
