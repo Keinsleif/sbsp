@@ -47,7 +47,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # The browser build, once; the host of every OS embeds it (sbsp_ui/web_dist).
+  # The browser build, once; the host of every OS embeds it (target/web/dist).
   web:
     runs-on: ubuntu-latest
     env:
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: web_dist
-          path: sbsp_ui/web_dist
+          path: target/web/dist
           if-no-files-found: error
 
   build:
@@ -110,7 +110,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: web_dist
-          path: sbsp_ui/web_dist
+          path: target/web/dist
 
       # Rust, Python for the scripts, .NET and vpk for the packages.
       - uses: jdx/mise-action@v4

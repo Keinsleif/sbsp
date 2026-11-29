@@ -4,7 +4,7 @@
 //! Serves the web build to browsers that open the server's address, in
 //! place of the Tauri build's `ServeDir` over a resource folder.
 //!
-//! The files are embedded in the host binary from `web_dist/` (the web
+//! The files are embedded in the host binary from `target/web/dist/` (the web
 //! build's output; see `build.rs`). The lookup, content types, caching and
 //! the single-page fallback are in plain functions over a [`Source`], so
 //! they are tested without embedding anything; the axum handler at the end
@@ -29,7 +29,7 @@ use axum::{
 };
 
 #[derive(rust_embed::RustEmbed)]
-#[folder = "$CARGO_MANIFEST_DIR/web_dist/"]
+#[folder = "$CARGO_TARGET_DIR/web/dist/"]
 struct WebDist;
 
 /// One embedded file.
