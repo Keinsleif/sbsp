@@ -858,7 +858,7 @@ impl State {
                     self.host_settings.apply(*settings);
                     Task::perform(self.host_settings.save_task(), backend_result)
                 }
-                Ok(None) => {}
+                Ok(None) => Task::none(),
                 Err(message) => {
                     log::error!("settings import failed: {message}");
                     self.toasts.push(
@@ -868,6 +868,7 @@ impl State {
                             fl!("notification-failed-to-apply-settings")
                         ),
                     );
+                    Task::none()
                 }
             },
             #[cfg(client)]
