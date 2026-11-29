@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-//! `target/web/dist/` is where the web build's output goes, and the host embeds
+//! `sbsp_ui/dist/` is where the web build's output goes, and the host embeds
 //! whatever is there (`src/host/web_assets.rs`). `rust-embed` refuses to
 //! compile when the folder is missing, so make sure it exists: that way
 //! `cargo check` works without building the web target first.
@@ -58,11 +58,11 @@ fn main() {
         println!("cargo::rustc-cfg=installer");
     }
 
-    let _ = std::fs::create_dir_all("../target/web/dist");
-    // Only the host embeds `target/web/dist/`. Watching it for the browser
+    let _ = std::fs::create_dir_all("dist");
+    // Only the host embeds `sbsp_ui/dist/`. Watching it for the browser
     // build would rerun this on every trunk output, and with it the build.
     if std::env::var_os("CARGO_FEATURE_HOST").is_some() {
-        println!("cargo::rerun-if-changed=../target/web/dist");
+        println!("cargo::rerun-if-changed=dist");
     } else {
         println!("cargo::rerun-if-changed=build.rs");
     }

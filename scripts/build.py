@@ -7,7 +7,7 @@
 
 The binary is target/release/<bin>. On macOS it is built for both
 architectures and joined (target/universal/<bin>), which is what
-scripts/pack.py packs there. The host embeds the web build (target/web/dist):
+scripts/pack.py packs there. The host embeds the web build (sbsp_ui/dist):
 build that first (`mise run build_web`).
 """
 
