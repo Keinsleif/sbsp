@@ -498,7 +498,7 @@ impl State {
             Ok(settings) => Message::RemoteSettingsLoaded(Box::new(Some(settings))),
             Err(e) => {
                 log::warn!("Failed to load settings and fallback to default. e={}", e);
-                Message::Nothing
+                Message::RemoteSettingsLoaded(Box::new(None))
             }
         });
         #[cfg(not(any(feature = "host", client)))]
