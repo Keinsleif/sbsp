@@ -7,7 +7,7 @@
 //! native global menu instead (see `crate::platform::native_menu`).
 
 use iced::advanced::text::{self as advanced_text, Paragraph as _};
-use iced::widget::{button, container, mouse_area, row, text};
+use iced::widget::{Space, button, container, mouse_area, row, text};
 use iced::{Alignment, Border, Element, Length, Theme, mouse};
 use iced_aw::menu::{Item, Menu, MenuBar};
 use iced_aw::style::Status;
@@ -37,7 +37,7 @@ where
         .menus
         .iter()
         .map(|(label, children)| {
-            let submenu = build_menu(children, on_select.clone());
+            let submenu = build_menu(children, on_select.clone()).offset(6.0);
             Item::with_menu(top_level_button(label.clone()), submenu)
         })
         .collect::<Vec<_>>();
@@ -227,15 +227,19 @@ fn entry_button<'a, Message: Clone + 'a>(
     enabled: bool,
     on_press: impl Fn() -> Message + 'a,
 ) -> Element<'a, Message> {
-    let prefix = match checked {
-        Some(true) => "✓ ",
-        _ => "",
+    let prefix: Element<'a, Message> = match checked {
+        Some(true) => text("✓".to_string()).width(Length::Fixed(20.0)).into(),
+        Some(false) => Space::new().width(Length::Fixed(20.0)).into(),
+        _ => Space::new().into(),
     };
 
     let content = row![
-        text(format!("{prefix}{label}"))
-            .width(Length::Fill)
-            .wrapping(text::Wrapping::None),
+        row![
+            prefix,
+            text(label)
+                .width(Length::Fill)
+                .wrapping(text::Wrapping::None),
+        ],
         text(shortcut.unwrap_or_default())
             .size(SHORTCUT_SIZE)
             .wrapping(text::Wrapping::None),
@@ -245,7 +249,7 @@ fn entry_button<'a, Message: Clone + 'a>(
 
     let btn = button(content)
         .width(Length::Fill)
-        .padding([3, 10])
+        .padding([4, 8])
         .style(button::text);
 
     if enabled {
@@ -268,7 +272,7 @@ fn entry_button_label<'a, Message: Clone + 'a>(label: String) -> Element<'a, Mes
     inert(
         button(content)
             .width(Length::Fill)
-            .padding([3, 10])
+            .padding([4, 8])
             .style(|theme, status| {
                 let status = if status == button::Status::Disabled {
                     button::Status::Active

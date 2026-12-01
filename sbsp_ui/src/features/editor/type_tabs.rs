@@ -19,7 +19,7 @@ use crate::domain::flat_list::FlatCueEntry;
 use crate::fl;
 use crate::widgets::divider;
 use crate::widgets::field;
-use crate::widgets::icon::{Icon, glyph, icon};
+use crate::widgets::icon::{Icon, glyph};
 use crate::widgets::inputs::{
     PanningFader, VolumeFader, labeled, panning_fader, time_input, volume_fader,
 };
@@ -54,7 +54,7 @@ pub(super) fn audio<'a>(ctx: &Context<'a>, cue: &'a Cue) -> Element<'a, Message>
         Some(&fl!("main-bottom-editor-audio-target-file")),
         target.map(Message::Field),
     );
-    let pick = button(icon(Icon::FileMusic, 20.0))
+    let pick = button(glyph(Icon::FileMusic, 20.0))
         .style(button::secondary)
         .on_press_maybe(enabled.then_some(Message::PickAudio));
 
@@ -343,8 +343,8 @@ pub(super) fn levels<'a>(
     .height(WAVE_HEIGHT)
     .style(container::bordered_box);
 
-    let tool = |glyph: Icon, message: Message, enabled: bool| {
-        button(icon(glyph, 18.0))
+    let tool = |icon: Icon, message: Message, enabled: bool| {
+        button(glyph(icon, 18.0))
             .padding(3)
             .style(button::secondary)
             .on_press_maybe(enabled.then_some(message))
@@ -388,13 +388,21 @@ pub(super) fn levels<'a>(
     )
     .map(Message::Volume);
 
-    let match_button = |label: &'static str, message: Message, known: bool, hint_text: String| {
-        tipped(
+    let match_button = |label: &'static str, message: Message, known: bool, hint_text: String, fill: bool| {
+        let button = if fill {
+            button(text(label).width(Length::Fill).center())
+                .padding([2, 8])
+                .width(Length::Fill)
+                .style(button::secondary)
+                .on_press_maybe(known.then_some(message))
+        } else {
             button(text(label).center())
                 .padding([2, 8])
                 .style(button::secondary)
                 .on_press_maybe(known.then_some(message))
-                .into(),
+        };
+        tipped(
+            button.into(),
             hint_text,
             tooltip::Position::Right,
         )
@@ -408,14 +416,17 @@ pub(super) fn levels<'a>(
                 "main-bottom-editor-time-levels-lufs-description",
                 targetLUFS = ctx.lufs_target
             ),
+            false,
         ),
         match_button(
             "MAX",
             Message::VolumeToPeak,
             ctx.file.peak.is_some(),
             fl!("main-bottom-editor-time-levels-peak-description"),
+            true,
         ),
     ]
+    .width(Length::Shrink)
     .spacing(4);
 
     let pan_label = fl!("main-bottom-editor-time-levels-pan");
