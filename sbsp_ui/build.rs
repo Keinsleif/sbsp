@@ -12,12 +12,16 @@ fn embed_icon() {
     if std::env::var_os("CARGO_FEATURE_HOST").is_some() {
         let mut resource = winresource::WindowsResource::new();
         resource.set_icon("assets/icons/host/icon.ico");
-        resource.compile_for("sbsp_host").expect("failed to embed the icon");
+        resource
+            .compile_for("sbsp_host")
+            .expect("failed to embed the icon");
     }
     if std::env::var_os("CARGO_FEATURE_REMOTE").is_some() {
         let mut resource = winresource::WindowsResource::new();
         resource.set_icon("assets/icons/remote/icon.ico");
-        resource.compile_for("sbsp_remote").expect("failed to embed the icon");
+        resource
+            .compile_for("sbsp_remote")
+            .expect("failed to embed the icon");
     }
 }
 

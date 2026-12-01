@@ -17,9 +17,10 @@ use sbsp_backend::{
     api::{
         FileList, Permissions,
         client::{
-            FULL_STATE_TIMEOUT, FileListHandle, ServiceEntry, create_remote_backend, start_discovery,
+            FULL_STATE_TIMEOUT, FileListHandle, ServiceEntry, create_remote_backend,
+            start_discovery,
         },
-    }
+    },
 };
 use tokio::sync::mpsc;
 

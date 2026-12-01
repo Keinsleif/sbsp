@@ -7,7 +7,10 @@
 //! UI sends playback commands and model edits and listens to events through
 //! this, whichever side it runs on.
 
-use sbsp_backend::{BackendHandle, FullShowState, controller::ControllerCommand, event::BackendEvent, manager::ModelCommand};
+use sbsp_backend::{
+    BackendHandle, FullShowState, controller::ControllerCommand, event::BackendEvent,
+    manager::ModelCommand,
+};
 use tokio::sync::broadcast;
 
 #[derive(Clone)]

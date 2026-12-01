@@ -195,9 +195,7 @@ impl ShowModelManager {
                 let group_id = Uuid::new_v4();
                 cue.id = group_id;
 
-                if let Err(e) =
-                    Self::insert_cues_at_position(model.cue_list, vec![cue], position)
-                {
+                if let Err(e) = Self::insert_cues_at_position(model.cue_list, vec![cue], position) {
                     self.send_event(BackendEvent::OperationFailed {
                         error: BackendError::CueEdit {
                             message: format!("Failed to add group cue, {}.", e),
@@ -205,14 +203,16 @@ impl ShowModelManager {
                     });
                     return;
                 }
-                if !children.is_empty() && let Err(e) = Self::move_cues_at_position(
-                    model.cue_list,
-                    children,
-                    InsertPosition::Inside {
-                        target: Some(group_id),
-                        index: None,
-                    },
-                ) {
+                if !children.is_empty()
+                    && let Err(e) = Self::move_cues_at_position(
+                        model.cue_list,
+                        children,
+                        InsertPosition::Inside {
+                            target: Some(group_id),
+                            index: None,
+                        },
+                    )
+                {
                     self.send_event(BackendEvent::OperationFailed {
                         error: BackendError::CueEdit {
                             message: format!(
@@ -268,11 +268,9 @@ impl ShowModelManager {
             ModelCommand::MoveCue { cue_id, position } => {
                 let mut model_lock = self.model.write().await;
                 let mut model = RollbackGuard::from(&mut model_lock.cue_list);
-                if let Err(e) = Self::move_cues_at_position(
-                    model.cue_list,
-                    HashSet::from([cue_id]),
-                    position,
-                ) {
+                if let Err(e) =
+                    Self::move_cues_at_position(model.cue_list, HashSet::from([cue_id]), position)
+                {
                     self.send_event(BackendEvent::OperationFailed {
                         error: BackendError::CueEdit {
                             message: format!("Failed to move cue, {}.", e),

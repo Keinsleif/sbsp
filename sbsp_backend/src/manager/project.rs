@@ -10,8 +10,9 @@ use uuid::Uuid;
 
 #[cfg(feature = "backend")]
 use crate::model::{
-    ShowModel, cue::CueParam,
-    cue::{Cue, CueList}
+    ShowModel,
+    cue::CueParam,
+    cue::{Cue, CueList},
 };
 use crate::model::{
     cue::{

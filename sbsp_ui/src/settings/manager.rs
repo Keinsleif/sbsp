@@ -2,11 +2,20 @@
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 use std::{
-    ops::{Deref, DerefMut}, path::PathBuf, sync::{Arc, atomic::{AtomicU64, Ordering}},
+    ops::{Deref, DerefMut},
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use serde::{Serialize, de::DeserializeOwned};
-use tokio::{fs, sync::{watch, Mutex}, task};
+use tokio::{
+    fs,
+    sync::{Mutex, watch},
+    task,
+};
 
 use crate::platform::atomic_write;
 
@@ -39,11 +48,11 @@ pub struct SettingsManager<T, B = NoSubscribe> {
     settings_tx: Option<watch::Sender<B>>,
     save_gen: Arc<AtomicU64>,
     write_lock: Arc<Mutex<()>>,
-    }
+}
 
 impl<T, B> Default for SettingsManager<T, B>
 where
-    T: Serialize + DeserializeOwned + Clone + Default + Send + Sync + 'static
+    T: Serialize + DeserializeOwned + Clone + Default + Send + Sync + 'static,
 {
     fn default() -> Self {
         Self {
@@ -113,9 +122,9 @@ where
                 if is_stale(gen_num, save_gen.load(Ordering::Acquire)) {
                     return Ok(());
                 }
-    
+
                 let _guard = write_lock.lock().await;
-    
+
                 if is_stale(gen_num, save_gen.load(Ordering::Acquire)) {
                     return Ok(());
                 }

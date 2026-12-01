@@ -7,7 +7,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 /// The settings of this browser, kept in its `localStorage`.
 #[derive(Clone)]
-pub struct SettingsManager<T>{
+pub struct SettingsManager<T> {
     settings: T,
 }
 
@@ -33,11 +33,13 @@ where
     }
 
     #[allow(clippy::manual_async_fn)]
-    pub fn load_task(&self) -> impl std::future::Future<Output = anyhow::Result<T>> + Send + 'static {
+    pub fn load_task(
+        &self,
+    ) -> impl std::future::Future<Output = anyhow::Result<T>> + Send + 'static {
         async move {
             if let Some(content) = crate::platform::browser::get(SETTINGS_KEY) {
                 let new_settings = serde_json::from_str::<T>(&content)?;
-    
+
                 log::info!("GlobalSettings loaded from browser storage");
                 Ok(new_settings)
             } else {

@@ -38,10 +38,10 @@ use iced::{Element, Length, Subscription, Task, event, keyboard, mouse};
 #[cfg(feature = "host")]
 use sbsp_backend::BackendSettings;
 use sbsp_backend::controller::ControllerCommand;
-#[cfg(backend)]
-use sbsp_backend::{FullShowState, event::BackendEvent};
 use sbsp_backend::manager::ModelCommand;
 use sbsp_backend::model::cue::audio::Decibels;
+#[cfg(backend)]
+use sbsp_backend::{FullShowState, event::BackendEvent};
 
 #[cfg(backend)]
 use crate::domain::cursor::{CueEvent, CursorMove, advance};
@@ -492,8 +492,7 @@ impl State {
             },
         ));
         #[cfg(all(client, not(feature = "host")))]
-        let remote_settings: SettingsManager<GlobalRemoteSettings> =
-            SettingsManager::default();
+        let remote_settings: SettingsManager<GlobalRemoteSettings> = SettingsManager::default();
         #[cfg(all(client, not(feature = "host")))]
         let boot_task = Task::perform(remote_settings.load_task(), |result| match result {
             Ok(settings) => Message::RemoteSettingsLoaded(Box::new(Some(settings))),
@@ -1094,9 +1093,9 @@ impl State {
             #[cfg(backend)]
             Message::BackendEvent(event) => self.handle_backend_event(event),
             #[cfg(feature = "host")]
-            Message::HostSettingsImported(_) => {},
+            Message::HostSettingsImported(_) => {}
             #[cfg(client)]
-            Message::RemoteSettingsImported(_) => {},
+            Message::RemoteSettingsImported(_) => {}
             #[cfg(backend)]
             Message::BackendError(message) => {
                 log::error!("backend error: {message}");
@@ -2809,7 +2808,7 @@ impl State {
                 if let Err(error) = crate::platform::browser::set(CLIPBOARD_KEY, &json) {
                     log::warn!("could not keep the clipboard: {error}");
                 }
-            },
+            }
             Err(error) => log::warn!("could not keep the clipboard: {error}"),
         }
     }
@@ -3050,7 +3049,6 @@ impl State {
 
     #[cfg(backend)]
     fn handle_backend_event(&mut self, event: BackendEvent) {
-
         match event {
             BackendEvent::CueStatus(param) => {
                 self.on_cue_status(&param);

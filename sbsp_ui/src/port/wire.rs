@@ -25,9 +25,7 @@ use sbsp_backend::{
 pub fn controls(controls: Vec<ControllerCommand>) -> Vec<WsCommand> {
     controls
         .into_iter()
-        .map(|control| {
-            WsCommand::Control(control)
-        })
+        .map(|control| WsCommand::Control(control))
         .collect()
 }
 
@@ -63,8 +61,11 @@ pub fn decode(text: &str) -> Result<WsFeedback, serde_json::Error> {
 mod tests {
     use std::collections::HashSet;
 
-use super::*;
-    use sbsp_backend::{manager::InsertPosition, model::cue::{Uuid, audio::Decibels}};
+    use super::*;
+    use sbsp_backend::{
+        manager::InsertPosition,
+        model::cue::{Uuid, audio::Decibels},
+    };
     use serde_json::{Value, json};
 
     fn a_cue() -> sbsp_backend::model::cue::Cue {

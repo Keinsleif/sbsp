@@ -13,7 +13,9 @@ use std::sync::{
 };
 
 use iced::futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
-use sbsp_backend::{controller::ControllerCommand, manager::ModelCommand, event::BackendEvent, api::WsCommand};
+use sbsp_backend::{
+    api::WsCommand, controller::ControllerCommand, event::BackendEvent, manager::ModelCommand,
+};
 
 use super::wire;
 

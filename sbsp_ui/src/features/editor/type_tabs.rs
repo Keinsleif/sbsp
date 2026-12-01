@@ -388,25 +388,22 @@ pub(super) fn levels<'a>(
     )
     .map(Message::Volume);
 
-    let match_button = |label: &'static str, message: Message, known: bool, hint_text: String, fill: bool| {
-        let button = if fill {
-            button(text(label).width(Length::Fill).center())
-                .padding([2, 8])
-                .width(Length::Fill)
-                .style(button::secondary)
-                .on_press_maybe(known.then_some(message))
-        } else {
-            button(text(label).center())
-                .padding([2, 8])
-                .style(button::secondary)
-                .on_press_maybe(known.then_some(message))
+    let match_button =
+        |label: &'static str, message: Message, known: bool, hint_text: String, fill: bool| {
+            let button = if fill {
+                button(text(label).width(Length::Fill).center())
+                    .padding([2, 8])
+                    .width(Length::Fill)
+                    .style(button::secondary)
+                    .on_press_maybe(known.then_some(message))
+            } else {
+                button(text(label).center())
+                    .padding([2, 8])
+                    .style(button::secondary)
+                    .on_press_maybe(known.then_some(message))
+            };
+            tipped(button.into(), hint_text, tooltip::Position::Right)
         };
-        tipped(
-            button.into(),
-            hint_text,
-            tooltip::Position::Right,
-        )
-    };
     let matches = column![
         match_button(
             "LUFS",
