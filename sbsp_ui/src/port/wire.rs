@@ -65,10 +65,6 @@ mod tests {
     };
     use serde_json::{Value, json};
 
-    fn a_cue() -> sbsp_backend::model::cue::Cue {
-        crate::settings::TemplateSettings::default().wait
-    }
-
     fn value(command: &WsCommand) -> Value {
         serde_json::from_str(&encode(command).unwrap()).unwrap()
     }
@@ -105,7 +101,6 @@ mod tests {
     #[test]
     fn a_new_group_is_added_and_then_filled() {
         let group = crate::settings::TemplateSettings::default().group;
-        let group_id = group.id;
         let member = Uuid::new_v4();
         let commands = edit(ModelCommand::AddGroupWithChildren {
             cue: group,
