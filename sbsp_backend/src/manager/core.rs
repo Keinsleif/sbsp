@@ -152,6 +152,11 @@ impl ShowModelManager {
                     valid_cues.push(cue);
                 }
                 if valid_cues.is_empty() {
+                    self.send_event(BackendEvent::OperationFailed {
+                        error: BackendError::CueEdit {
+                            message: format!("Failed to add cues, no valid cues to add."),
+                        },
+                    });
                     return;
                 }
                 let mut model = self.model.write().await;
