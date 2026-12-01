@@ -154,7 +154,7 @@ impl ShowModelManager {
                 if valid_cues.is_empty() {
                     self.send_event(BackendEvent::OperationFailed {
                         error: BackendError::CueEdit {
-                            message: format!("Failed to add cues, no valid cues to add."),
+                            message: "Failed to add cues, no valid cues to add.".to_string(),
                         },
                     });
                     return;
@@ -196,7 +196,7 @@ impl ShowModelManager {
                 cue.id = group_id;
 
                 if let Err(e) =
-                    Self::insert_cues_at_position(&mut model.cue_list, vec![cue], position)
+                    Self::insert_cues_at_position(model.cue_list, vec![cue], position)
                 {
                     self.send_event(BackendEvent::OperationFailed {
                         error: BackendError::CueEdit {
@@ -269,7 +269,7 @@ impl ShowModelManager {
                 let mut model_lock = self.model.write().await;
                 let mut model = RollbackGuard::from(&mut model_lock.cue_list);
                 if let Err(e) = Self::move_cues_at_position(
-                    &mut model.cue_list,
+                    model.cue_list,
                     HashSet::from([cue_id]),
                     position,
                 ) {
