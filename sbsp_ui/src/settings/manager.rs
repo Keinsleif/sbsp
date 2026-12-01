@@ -2,12 +2,11 @@
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 use std::{
-    ops::{Deref, DerefMut},
-    path::PathBuf,
+    ops::{Deref, DerefMut}, path::PathBuf, sync::{Arc, atomic::{AtomicU64, Ordering}},
 };
 
 use serde::{Serialize, de::DeserializeOwned};
-use tokio::{fs, sync::watch, task};
+use tokio::{fs, sync::{watch, Mutex}, task};
 
 use crate::platform::atomic_write;
 
@@ -38,7 +37,9 @@ pub struct SettingsManager<T, B = NoSubscribe> {
     path: Option<PathBuf>,
     settings: T,
     settings_tx: Option<watch::Sender<B>>,
-}
+    save_gen: Arc<AtomicU64>,
+    write_lock: Arc<Mutex<()>>,
+    }
 
 impl<T, B> Default for SettingsManager<T, B>
 where
@@ -49,6 +50,8 @@ where
             path: config_path(),
             settings: T::default(),
             settings_tx: None,
+            save_gen: Arc::new(AtomicU64::new(0)),
+            write_lock: Arc::new(Mutex::new(())),
         }
     }
 }
@@ -100,9 +103,23 @@ where
         if let Some(tx) = &self.settings_tx {
             tx.send_replace(B::from(&settings));
         }
-        async move {
 
+        let gen_num = self.save_gen.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        let save_gen = Arc::clone(&self.save_gen);
+        let write_lock = Arc::clone(&self.write_lock);
+
+        async move {
             if let Some(path) = path_opt {
+                if is_stale(gen_num, save_gen.load(Ordering::Acquire)) {
+                    return Ok(());
+                }
+    
+                let _guard = write_lock.lock().await;
+    
+                if is_stale(gen_num, save_gen.load(Ordering::Acquire)) {
+                    return Ok(());
+                }
+
                 Self::export(path, settings).await
             } else {
                 Err(anyhow::anyhow!(
@@ -141,4 +158,9 @@ impl<T, B> DerefMut for SettingsManager<T, B> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.settings
     }
+}
+
+#[inline]
+fn is_stale(gen_num: u64, current: u64) -> bool {
+    (gen_num.wrapping_sub(current) as i64) < 0
 }
