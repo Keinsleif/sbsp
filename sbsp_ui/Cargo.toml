@@ -36,7 +36,7 @@ anyhow = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
-iced = { version = "0.14", features = ["canvas", "image", "svg", "markdown", "qr_code", "advanced"] }
+iced = { version = "0.14", features = ["canvas", "image", "svg", "qr_code", "advanced"] }
 iced_aw = { version = "0.14", default-features = false, features = ["context_menu", "menu", "spinner"] }
 iced_futures = "0.14"
 dark-light = "2"
