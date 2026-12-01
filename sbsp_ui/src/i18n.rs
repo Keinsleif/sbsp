@@ -45,14 +45,9 @@ pub fn system_language() -> Option<Language> {
 
 /// Switch the active language. The fallback language is always kept.
 pub fn select(language: Option<Language>) {
-    let languages = vec![
-        language
-            .or(system_language())
-            .map(|l| l.langid())
-            .unwrap_or(Language::FALLBACK_LANGUAGE.langid()),
-    ];
-    if let Err(e) = LOADER.load_languages(&Localizations, &languages) {
-        log::error!("failed to load language {languages:?}: {e}");
+    let lang = language.or(system_language()).unwrap_or_default();
+    if let Err(e) = LOADER.load_languages(&Localizations, &[lang.langid()]) {
+        log::error!("failed to load language {lang:?}: {e}");
     }
 }
 
