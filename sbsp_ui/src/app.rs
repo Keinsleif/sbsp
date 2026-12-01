@@ -28,9 +28,6 @@ use crate::platform::power::{self, KeepAwake};
 use crate::platform::time::{Duration, Instant};
 #[cfg(installer)]
 use crate::platform::update;
-#[cfg(feature = "host")]
-use crate::settings::manager::SettingsManager;
-#[cfg(all(client, not(feature = "host")))]
 use crate::settings::manager::SettingsManager;
 
 use iced::widget::{column, container, row};
@@ -106,6 +103,11 @@ const METER_MAX_DT: f32 = 0.1;
 #[cfg(backend)]
 const SYNC_INTERVAL: Duration = Duration::from_secs(5);
 
+#[cfg(feature = "host")]
+const ICON_BYTES: &[u8] = include_bytes!("../assets/icons/host/64x64.png");
+#[cfg(feature = "remote")]
+const ICON_BYTES: &[u8] = include_bytes!("../assets/icons/remote/64x64.png");
+
 pub fn run(target: &'static str) -> iced::Result {
     let saved = crate::persist::load(target);
     // The window opens where and how big it was last time, if that still
@@ -119,6 +121,11 @@ pub fn run(target: &'static str) -> iced::Result {
         .map_or(iced::window::Position::Default, |(x, y)| {
             iced::window::Position::Specific(iced::Point::new(x, y))
         });
+
+    #[cfg(any(feature = "host", feature = "remote"))]
+    let icon = iced::window::icon::from_file_data(ICON_BYTES, None).ok();
+    #[cfg(not(any(feature = "host", feature = "remote")))]
+    let icon = None;
 
     let app = iced::application(
         move || State::new(target, &saved),
@@ -142,6 +149,7 @@ pub fn run(target: &'static str) -> iced::Result {
     .window(iced::window::Settings {
         size,
         position,
+        icon,
         maximized: rect.is_some_and(|rect| rect.maximized),
         // Narrower than this the layout stops being usable even with the
         // lists scrolling sideways.
