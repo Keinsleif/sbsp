@@ -23,10 +23,7 @@ use sbsp_backend::{
 
 /// The commands for playback controls, in order.
 pub fn controls(controls: Vec<ControllerCommand>) -> Vec<WsCommand> {
-    controls
-        .into_iter()
-        .map(|control| WsCommand::Control(control))
-        .collect()
+    controls.into_iter().map(WsCommand::Control).collect()
 }
 
 /// The commands for a model edit, in order (a new group is added first and
