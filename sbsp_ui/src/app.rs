@@ -171,6 +171,7 @@ pub struct State {
     /// is connected to.
     #[cfg(backend)]
     backend: Option<Port>,
+    preferences: Preferences,
     /// The settings as loaded (and as last saved).
     #[cfg(feature = "host")]
     host_settings: SettingsManager<GlobalHostSettings, BackendSettings>,
@@ -178,7 +179,6 @@ pub struct State {
     #[cfg(client)]
     remote_settings: SettingsManager<GlobalRemoteSettings>,
     /// The settings as last applied, which the settings dialog starts from.
-    preferences: Preferences,
     hotkeys: hotkeys::Bindings,
     cue_view: cue_list::Viewport,
     /// A question about replacing or closing the show, waiting for an
@@ -186,14 +186,14 @@ pub struct State {
     confirm: Option<file_ops::Confirm>,
     /// Cues waiting for the user to confirm their removal.
     pending_remove: Option<Vec<Uuid>>,
+    /// The credits, while they are open.
+    credits: Option<credits::Dialog>,
+    update_dialog: Option<update_dialog::Dialog>,
     /// What the audio hardware tab lists, once the system has said.
     hardware: Option<Result<SupportedHardware, String>>,
     /// Done was pressed with audio hardware changes while audio cues play;
     /// the question about stopping them is open.
     audio_warning: bool,
-    /// The credits, while they are open.
-    credits: Option<credits::Dialog>,
-    update_dialog: Option<update_dialog::Dialog>,
     /// The update that was found, to download.
     #[cfg(installer)]
     update_found: Option<update::Found>,
@@ -252,13 +252,13 @@ pub struct State {
     /// The host's audio files to choose from (the remote has none of its own).
     #[cfg(client)]
     file_picker: Option<file_list::Dialog>,
-    /// The remote's connect screen (shown while there is no connection).
-    #[cfg(client)]
-    connect: connect::Screen,
     /// The phone layout: the screen shown, and the seek bar while dragged.
     mobile_tab: mobile::Tab,
     /// The cue the drag started on and the position dragged to.
     mobile_seek: Option<(Uuid, f64)>,
+    /// The remote's connect screen (shown while there is no connection).
+    #[cfg(client)]
+    connect: connect::Screen,
     /// The connection is being closed by the user, so its end is not news.
     #[cfg(client)]
     disconnecting: bool,
@@ -474,10 +474,10 @@ impl State {
         log::info!("starting sbsp_ui ({target})");
 
         #[cfg(feature = "host")]
-        let mut host_settings: SettingsManager<GlobalHostSettings, BackendSettings> =
+        let mut settings_manager: SettingsManager<GlobalHostSettings, BackendSettings> =
             SettingsManager::default();
         #[cfg(feature = "host")]
-        let boot_task = Task::perform(host_settings.load_task(), |result| match result {
+        let boot_task = Task::perform(settings_manager.load_task(), |result| match result {
             Ok(settings) => Message::HostSettingsLoaded(Box::new(settings)),
             Err(e) => {
                 log::warn!("Failed to load settings and fallback to default. e={}", e);
@@ -485,16 +485,16 @@ impl State {
             }
         })
         .chain(Task::perform(
-            HostPort::start(host_settings.subscribe()),
+            HostPort::start(settings_manager.subscribe()),
             |result| match result {
                 Ok((backend, state)) => Message::BackendStarted(backend, Box::new(state)),
                 Err(e) => Message::BackendError(e.to_string()),
             },
         ));
         #[cfg(all(client, not(feature = "host")))]
-        let remote_settings: SettingsManager<GlobalRemoteSettings> = SettingsManager::default();
+        let settings_manager: SettingsManager<GlobalRemoteSettings> = SettingsManager::default();
         #[cfg(all(client, not(feature = "host")))]
-        let boot_task = Task::perform(remote_settings.load_task(), |result| match result {
+        let boot_task = Task::perform(settings_manager.load_task(), |result| match result {
             Ok(settings) => Message::RemoteSettingsLoaded(Box::new(Some(settings))),
             Err(e) => {
                 log::warn!("Failed to load settings and fallback to default. e={}", e);
@@ -535,24 +535,29 @@ impl State {
         let (connect, autoconnect) = startup_connection();
 
         let mut state = Self {
-            cue_view: cue_list::Viewport::default(),
+            target,
+            #[cfg(backend)]
+            backend: None,
+            preferences: Preferences::from(&*settings_manager),
+            #[cfg(feature = "host")]
+            host_settings: settings_manager,
+            #[cfg(client)]
+            remote_settings: settings_manager,
             hotkeys: hotkeys::Bindings::from_settings(
                 &crate::settings::hotkey::HotkeySettings::default(),
                 platform::is_mac(),
             ),
-            #[cfg(feature = "host")]
-            host_settings,
+            cue_view: cue_list::Viewport::default(),
             confirm: None,
             pending_remove: None,
-            preferences: Preferences::default(),
             credits: None,
             update_dialog: None,
+            hardware: None,
+            audio_warning: false,
             #[cfg(installer)]
             update_found: None,
             server_panel: None,
             settings_dialog: None,
-            hardware: None,
-            audio_warning: false,
             renumber: renumber::Dialog::default(),
             renumber_open: false,
             dropped_files: Vec::new(),
@@ -567,7 +572,6 @@ impl State {
             blink_origin: None,
             resized_at: None,
             power: KeepAwake::default(),
-            target,
             window_size: saved
                 .window
                 .filter(WindowRect::is_usable)
@@ -593,15 +597,11 @@ impl State {
             template_editor: editor::Editor::default(),
             #[cfg(backend)]
             assets_stale: false,
-            mobile_tab: mobile::Tab::default(),
-            mobile_seek: None,
             toasts: toast::Toasts::new(),
-            #[cfg(backend)]
-            backend: None,
-            #[cfg(client)]
-            remote_settings,
             #[cfg(client)]
             file_picker: None,
+            mobile_tab: mobile::Tab::default(),
+            mobile_seek: None,
             #[cfg(client)]
             connect,
             #[cfg(client)]
