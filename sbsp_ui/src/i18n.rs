@@ -40,7 +40,7 @@ pub fn system_language() -> Option<Language> {
     let lang = i18n_embed::DesktopLanguageRequester::requested_languages();
     #[cfg(target_arch = "wasm32")]
     let lang = i18n_embed::WebLanguageRequester::requested_languages();
-    lang.iter().find_map(|li| Language::from_identifier(li))
+    lang.iter().find_map(Language::from_identifier)
 }
 
 /// Switch the active language. The fallback language is always kept.
