@@ -13,9 +13,11 @@ use std::sync::{
 };
 
 use iced::futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
-use sbsp_backend::api::WsCommand;
+use sbsp_backend::{
+    api::WsCommand, controller::ControllerCommand, event::BackendEvent, manager::ModelCommand,
+};
 
-use super::{Control, ModelEdit, PortEvent, wire};
+use super::wire;
 
 /// The host's output level as it last arrived (the bits of two `f32`s).
 #[derive(Default)]
@@ -45,7 +47,7 @@ pub type Handoff<T> = Arc<Mutex<Option<UnboundedReceiver<T>>>>;
 pub struct Link {
     /// Text frames for the host, in order.
     commands: UnboundedSender<String>,
-    events: Handoff<PortEvent>,
+    events: Handoff<BackendEvent>,
     level: Arc<Levels>,
     /// Which connection this is; the event subscription is keyed on it.
     id: u64,
@@ -54,7 +56,7 @@ pub struct Link {
 impl Link {
     pub fn new(
         commands: UnboundedSender<String>,
-        events: UnboundedReceiver<PortEvent>,
+        events: UnboundedReceiver<BackendEvent>,
         level: Arc<Levels>,
         id: u64,
     ) -> Self {
@@ -84,7 +86,7 @@ impl Link {
 
     pub fn send(
         &self,
-        controls: Vec<Control>,
+        controls: Vec<ControllerCommand>,
     ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send + 'static {
         let result = self.push(wire::controls(controls));
         async move { result }
@@ -92,7 +94,7 @@ impl Link {
 
     pub fn edit(
         &self,
-        edit: ModelEdit,
+        edit: ModelCommand,
     ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send + 'static {
         let result = self.push(wire::edit(edit));
         async move { result }
@@ -134,7 +136,7 @@ impl Link {
     }
 
     /// Every event the host sends, as they arrive.
-    pub fn events(&self) -> iced::Subscription<PortEvent> {
+    pub fn events(&self) -> iced::Subscription<BackendEvent> {
         subscribe(self.events.clone(), self.id, "sbsp-web-events")
     }
 }

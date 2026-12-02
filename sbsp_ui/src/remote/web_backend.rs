@@ -16,7 +16,6 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use crate::settings::GlobalRemoteSettings;
 use gloo_net::websocket::{Message, futures::WebSocket};
 use gloo_timers::future::TimeoutFuture;
 use iced::futures::{
@@ -25,12 +24,13 @@ use iced::futures::{
     future::{self, Either, Shared},
 };
 use sbsp_backend::{
+    FullShowState,
     api::{FileList, Permissions, WsCommand, WsError, WsFeedback, client::ServiceEntry},
     event::{BackendError, BackendEvent},
 };
 
 use crate::port::link::{Handoff, Levels, subscribe};
-use crate::port::{FullState, Link, PortEvent, wire};
+use crate::port::{Link, wire};
 
 /// Numbers the connections, so each has its own event subscription.
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
@@ -64,7 +64,7 @@ impl RemotePort {
     pub async fn connect(
         address: String,
         password: Option<String>,
-    ) -> anyhow::Result<(Self, FullState)> {
+    ) -> anyhow::Result<(Self, FullShowState)> {
         let url = format!("{}://{address}/ws", scheme());
         let socket =
             WebSocket::open(&url).map_err(|e| anyhow::anyhow!("Failed to open {url}: {e}"))?;
@@ -127,7 +127,7 @@ impl RemotePort {
         .await?;
 
         let (commands_tx, commands_rx) = mpsc::unbounded::<String>();
-        let (events_tx, events_rx) = mpsc::unbounded::<PortEvent>();
+        let (events_tx, events_rx) = mpsc::unbounded::<BackendEvent>();
         let (files_tx, files_rx) = mpsc::unbounded::<Vec<FileList>>();
         let (disconnect_tx, disconnect_rx) = mpsc::unbounded::<()>();
         let (closed_tx, closed_rx) = oneshot::channel::<()>();
@@ -229,7 +229,7 @@ async fn pump(
     mut read: iced::futures::stream::SplitStream<WebSocket>,
     mut commands: mpsc::UnboundedReceiver<String>,
     mut disconnect: mpsc::UnboundedReceiver<()>,
-    events: mpsc::UnboundedSender<PortEvent>,
+    events: mpsc::UnboundedSender<BackendEvent>,
     files: mpsc::UnboundedSender<Vec<FileList>>,
     level: Arc<Levels>,
     closed: oneshot::Sender<()>,
@@ -280,7 +280,7 @@ async fn pump(
 /// Puts one message from the host where the UI reads it.
 fn feed(
     text: &str,
-    events: &mpsc::UnboundedSender<PortEvent>,
+    events: &mpsc::UnboundedSender<BackendEvent>,
     files: &mpsc::UnboundedSender<Vec<FileList>>,
     level: &Levels,
 ) {
@@ -309,37 +309,6 @@ fn feed(
         // The snapshot is only asked for at connect time.
         Ok(_) => {}
         Err(e) => log::error!("Invalid message received: {e}"),
-    }
-}
-
-/// The settings of this browser, kept in its `localStorage`.
-#[derive(Clone)]
-pub struct RemoteSettings;
-
-const SETTINGS_KEY: &str = "sbsp.web.settings";
-
-impl RemoteSettings {
-    /// The saved settings, or the defaults (nothing saved, or not readable).
-    pub async fn load() -> (Self, GlobalRemoteSettings) {
-        let settings = crate::platform::browser::get(SETTINGS_KEY)
-            .and_then(|json| {
-                serde_json::from_str(&json)
-                    .map_err(|e| log::warn!("ignoring the saved settings: {e}"))
-                    .ok()
-            })
-            .unwrap_or_default();
-        (Self, settings)
-    }
-
-    pub fn save(
-        &self,
-        new: GlobalRemoteSettings,
-    ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send + 'static {
-        let json = serde_json::to_string(&new).map_err(anyhow::Error::from);
-        async move {
-            crate::platform::browser::set(SETTINGS_KEY, &json?);
-            Ok(())
-        }
     }
 }
 

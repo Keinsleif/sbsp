@@ -17,6 +17,8 @@
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
+
 use crate::features::cue_list::CueListEnv;
 #[cfg(any(feature = "host", feature = "remote"))]
 use crate::platform::files;
@@ -26,10 +28,18 @@ use crate::platform::power::{self, KeepAwake};
 use crate::platform::time::{Duration, Instant};
 #[cfg(installer)]
 use crate::platform::update;
+#[cfg(backend)]
+use crate::settings::manager::SettingsManager;
 
 use iced::widget::{column, container, row};
 use iced::{Element, Length, Subscription, Task, event, keyboard, mouse};
+#[cfg(feature = "host")]
+use sbsp_backend::BackendSettings;
+use sbsp_backend::controller::ControllerCommand;
+use sbsp_backend::manager::ModelCommand;
 use sbsp_backend::model::cue::audio::Decibels;
+#[cfg(backend)]
+use sbsp_backend::{FullShowState, event::BackendEvent};
 
 #[cfg(backend)]
 use crate::domain::cursor::{CueEvent, CursorMove, advance};
@@ -44,10 +54,9 @@ use crate::features::{
     },
     editor, file_ops, header, hotkeys, mobile, side_bar, status_bar, viewer,
 };
-use crate::i18n::Language;
 use crate::menu::{MenuNode, MenuSpec};
 use crate::persist::{Saved, WindowRect};
-use crate::state::preferences::{self, Preferences};
+use crate::state::preferences::Preferences;
 use crate::state::{
     assets::AssetResults,
     level_meter::LevelMeterState,
@@ -55,7 +64,6 @@ use crate::state::{
     playback::PlaybackState,
     ui::{KeepAwakeMode, Mode, SideBarTab, UiState},
 };
-use crate::theme::ThemeMode;
 use crate::widgets::{divider, field, modal, toast};
 
 #[cfg(installer)]
@@ -63,18 +71,15 @@ use crate::features::dialog::update::Stage;
 #[cfg(feature = "host")]
 use crate::host::backend::HostPort;
 #[cfg(backend)]
-use crate::port::FullState;
-use crate::port::{Control, ModelEdit};
-#[cfg(backend)]
-use crate::port::{Port, PortEvent};
+use crate::port::Port;
 #[cfg(client)]
-use crate::remote::backend::{RemotePort, RemoteSettings};
+use crate::remote::backend::RemotePort;
 
+use crate::settings::AudioHardwareSettings;
 #[cfg(feature = "host")]
 use crate::settings::GlobalHostSettings;
 #[cfg(client)]
 use crate::settings::GlobalRemoteSettings;
-use crate::settings::{AudioHardwareSettings, NameFormatSettings, TemplateSettings};
 use sbsp_backend::helper::SupportedHardware;
 use sbsp_backend::model::cue::{Cue, CueParam, Uuid};
 
@@ -99,6 +104,11 @@ const METER_MAX_DT: f32 = 0.1;
 #[cfg(backend)]
 const SYNC_INTERVAL: Duration = Duration::from_secs(5);
 
+#[cfg(feature = "host")]
+const ICON_BYTES: &[u8] = include_bytes!("../assets/icons/host/64x64.png");
+#[cfg(feature = "remote")]
+const ICON_BYTES: &[u8] = include_bytes!("../assets/icons/remote/64x64.png");
+
 pub fn run(target: &'static str) -> iced::Result {
     let saved = crate::persist::load(target);
     // The window opens where and how big it was last time, if that still
@@ -113,19 +123,34 @@ pub fn run(target: &'static str) -> iced::Result {
             iced::window::Position::Specific(iced::Point::new(x, y))
         });
 
+    #[cfg(any(feature = "host", feature = "remote"))]
+    let icon = iced::window::icon::from_file_data(ICON_BYTES, None).ok();
+    #[cfg(not(any(feature = "host", feature = "remote")))]
+    let icon = None;
+
     let app = iced::application(
-        move || State::new(target, saved.clone()),
+        move || State::new(target, &saved),
         State::update,
         State::view,
     )
-    .title(|state: &State| format!("{} - {}", fl!("app-title"), state.model.name))
-    .theme(|state: &State| crate::theme::resolve(state.theme_mode))
+    .title(|state: &State| {
+        #[cfg(feature = "host")]
+        {
+            format!("{} - {}", fl!("app-title"), state.model.name)
+        }
+        #[cfg(not(feature = "host"))]
+        {
+            format!("{} - {}", fl!("app-title-remote"), state.model.name)
+        }
+    })
+    .theme(|state: &State| crate::theme::resolve(state.preferences.appearance.dark_mode))
     .subscription(State::subscription)
     // Closing the window goes through `Message::CloseRequested`, which
     // may ask about unsaved changes first.
     .window(iced::window::Settings {
         size,
         position,
+        icon,
         maximized: rect.is_some_and(|rect| rect.maximized),
         // Narrower than this the layout stops being usable even with the
         // lists scrolling sideways.
@@ -148,41 +173,36 @@ pub fn run(target: &'static str) -> iced::Result {
 }
 
 pub struct State {
-    theme_mode: ThemeMode,
-    lang: Language,
-    // The preferences the screen reads. They are copied here when the
-    // settings are loaded or saved, because the settings live behind an
-    // async lock inside `HostPort`, which the synchronous `view()` cannot
-    // read. Until then they hold the defaults, which is also what a first
-    // run loads.
-    name_format: NameFormatSettings,
-    lock_cursor_to_selection: bool,
-    cue_view: cue_list::Viewport,
-    // Same story as above: seek amount and the hotkey table come from
-    // the settings defaults until Phase 7 loads real ones.
-    seek_amount: f64,
-    hotkeys: hotkeys::Bindings,
-    /// Templates for new cues; the defaults until Phase 7 loads the
-    /// settings.
-    templates: TemplateSettings,
+    /// Which app this is ("host", "remote" or "web"); picks where the
+    /// remembered UI state is kept.
+    target: &'static str,
+    /// What the app talks to: the host's own backend, or the one a remote
+    /// is connected to.
+    #[cfg(backend)]
+    backend: Option<Port>,
+    preferences: Preferences,
     /// The settings as loaded (and as last saved).
     #[cfg(feature = "host")]
-    host_settings: GlobalHostSettings,
+    host_settings: SettingsManager<GlobalHostSettings, BackendSettings>,
+    /// The remote's own settings and where they are kept (loaded at start).
+    #[cfg(client)]
+    remote_settings: SettingsManager<GlobalRemoteSettings>,
+    /// The settings as last applied, which the settings dialog starts from.
+    hotkeys: hotkeys::Bindings,
+    cue_view: cue_list::Viewport,
     /// A question about replacing or closing the show, waiting for an
     /// answer.
     confirm: Option<file_ops::Confirm>,
     /// Cues waiting for the user to confirm their removal.
     pending_remove: Option<Vec<Uuid>>,
-    /// The settings as last applied, which the settings dialog starts from.
-    preferences: Preferences,
+    /// The credits, while they are open.
+    credits: Option<credits::Dialog>,
+    update_dialog: Option<update_dialog::Dialog>,
     /// What the audio hardware tab lists, once the system has said.
     hardware: Option<Result<SupportedHardware, String>>,
     /// Done was pressed with audio hardware changes while audio cues play;
     /// the question about stopping them is open.
     audio_warning: bool,
-    /// The credits, while they are open.
-    credits: Option<credits::Dialog>,
-    update_dialog: Option<update_dialog::Dialog>,
     /// The update that was found, to download.
     #[cfg(installer)]
     update_found: Option<update::Found>,
@@ -215,16 +235,12 @@ pub struct State {
     /// The request that keeps the machine awake, held while
     /// `ui.keep_awake` and the window focus ask for it.
     power: KeepAwake,
-    /// Which app this is ("host", "remote" or "web"); picks where the
-    /// remembered UI state is kept.
-    target: &'static str,
     /// Where the window is and how big, as the OS last reported it.
     window_size: Option<iced::Size>,
     window_position: Option<iced::Point>,
     /// Whether the window is maximized (the size and position above are
     /// from before that).
     window_maximized: bool,
-    hide_controls: bool,
     model: ShowModelState,
     ui: UiState,
     playback: PlaybackState,
@@ -242,25 +258,16 @@ pub struct State {
     #[cfg(backend)]
     assets_stale: bool,
     toasts: toast::Toasts,
-    /// What the app talks to: the host's own backend, or the one a remote
-    /// is connected to.
-    #[cfg(backend)]
-    backend: Option<Port>,
-    /// The remote's own settings and where they are kept (loaded at start).
-    #[cfg(client)]
-    remote_settings: GlobalRemoteSettings,
-    #[cfg(client)]
-    remote_store: Option<RemoteSettings>,
     /// The host's audio files to choose from (the remote has none of its own).
     #[cfg(client)]
     file_picker: Option<file_list::Dialog>,
-    /// The remote's connect screen (shown while there is no connection).
-    #[cfg(client)]
-    connect: connect::Screen,
     /// The phone layout: the screen shown, and the seek bar while dragged.
     mobile_tab: mobile::Tab,
     /// The cue the drag started on and the position dragged to.
     mobile_seek: Option<(Uuid, f64)>,
+    /// The remote's connect screen (shown while there is no connection).
+    #[cfg(client)]
+    connect: connect::Screen,
     /// The connection is being closed by the user, so its end is not news.
     #[cfg(client)]
     disconnecting: bool,
@@ -276,8 +283,6 @@ pub struct State {
 
 #[derive(Clone)]
 pub enum Message {
-    ToggleTheme,
-    ToggleLanguage,
     ModifiersChanged(keyboard::Modifiers),
     KeyPressed(hotkeys::KeyPress),
     CueList(cue_list::Message),
@@ -329,9 +334,6 @@ pub enum Message {
     #[cfg(backend)]
     AssetRequestFailed(std::path::PathBuf, String),
     MeterTick(Instant),
-    /// The browser's fonts arrived (or did not).
-    #[cfg(target_arch = "wasm32")]
-    FontsFetched(Result<std::sync::Arc<(Vec<u8>, Vec<u8>)>, String>),
     #[cfg(target_arch = "wasm32")]
     FontsLoaded(Result<(), String>),
     Header(header::Message),
@@ -366,10 +368,15 @@ pub enum Message {
     /// Result of a fire-and-forget backend call that succeeded.
     Nothing,
     #[cfg(feature = "host")]
-    BackendStarted(HostPort, Box<FullState>, Box<GlobalHostSettings>),
+    BackendStarted(HostPort, Box<FullShowState>),
+    #[cfg(feature = "host")]
+    HostSettingsLoaded(Box<GlobalHostSettings>),
+    /// The settings read from a file the user chose (`None`: cancelled).
+    #[cfg(feature = "host")]
+    HostSettingsImported(Result<Option<Box<GlobalHostSettings>>, String>),
     /// The connect screen.
     #[cfg(client)]
-    RemoteSettingsLoaded(RemoteSettings, Box<GlobalRemoteSettings>),
+    RemoteSettingsLoaded(Box<Option<GlobalRemoteSettings>>),
     #[cfg(client)]
     RemoteSettingsImported(Result<Option<Box<GlobalRemoteSettings>>, String>),
     /// Show the host's files to choose from.
@@ -386,7 +393,7 @@ pub enum Message {
     #[cfg(client)]
     Discovered(Vec<sbsp_backend::api::client::ServiceEntry>),
     #[cfg(client)]
-    RemoteConnected(RemotePort, Box<FullState>),
+    RemoteConnected(RemotePort, Box<FullShowState>),
     #[cfg(client)]
     RemoteFailed(String),
     /// The connection ended.
@@ -396,12 +403,9 @@ pub enum Message {
     #[cfg(backend)]
     SyncTick,
     #[cfg(backend)]
-    PortEvent(PortEvent),
+    BackendEvent(BackendEvent),
     #[cfg(backend)]
     BackendError(String),
-    /// The settings read from a file the user chose (`None`: cancelled).
-    #[cfg(feature = "host")]
-    SettingsImported(Result<Option<Box<GlobalHostSettings>>, String>),
 }
 
 /// What to tell the user about a failed backend operation.
@@ -475,19 +479,36 @@ fn backend_result(result: anyhow::Result<()>) -> Message {
 }
 
 impl State {
-    fn new(target: &'static str, saved: Saved) -> (Self, Task<Message>) {
+    fn new(target: &'static str, saved: &Saved) -> (Self, Task<Message>) {
         log::info!("starting sbsp_ui ({target})");
 
         #[cfg(feature = "host")]
-        let boot_task = Task::perform(HostPort::start(), |result| match result {
-            Ok((backend, state, settings)) => {
-                Message::BackendStarted(backend, Box::new(state), Box::new(settings))
+        let mut settings_manager: SettingsManager<GlobalHostSettings, BackendSettings> =
+            SettingsManager::default();
+        #[cfg(feature = "host")]
+        let boot_task = Task::perform(settings_manager.load_task(), |result| match result {
+            Ok(settings) => Message::HostSettingsLoaded(Box::new(settings)),
+            Err(e) => {
+                log::warn!("Failed to load settings and fallback to default. e={}", e);
+                Message::Nothing
             }
-            Err(e) => Message::BackendError(e.to_string()),
-        });
+        })
+        .chain(Task::perform(
+            HostPort::start(settings_manager.subscribe()),
+            |result| match result {
+                Ok((backend, state)) => Message::BackendStarted(backend, Box::new(state)),
+                Err(e) => Message::BackendError(e.to_string()),
+            },
+        ));
         #[cfg(all(client, not(feature = "host")))]
-        let boot_task = Task::perform(RemoteSettings::load(), |(store, settings)| {
-            Message::RemoteSettingsLoaded(store, Box::new(settings))
+        let settings_manager: SettingsManager<GlobalRemoteSettings> = SettingsManager::default();
+        #[cfg(all(client, not(feature = "host")))]
+        let boot_task = Task::perform(settings_manager.load_task(), |result| match result {
+            Ok(settings) => Message::RemoteSettingsLoaded(Box::new(Some(settings))),
+            Err(e) => {
+                log::warn!("Failed to load settings and fallback to default. e={}", e);
+                Message::RemoteSettingsLoaded(Box::new(None))
+            }
         });
         #[cfg(not(any(feature = "host", client)))]
         let boot_task = Task::none();
@@ -495,8 +516,17 @@ impl State {
         #[cfg(target_arch = "wasm32")]
         let boot_task = Task::batch([
             boot_task,
-            Task::perform(crate::web::fetch_fonts(), Message::FontsFetched),
+            Task::future(crate::web::fetch_fonts()).then(|result| match result {
+                Ok((ui, mono)) => Task::batch([iced::font::load(ui), iced::font::load(mono)])
+                    .map(|result| Message::FontsLoaded(result.map_err(|e| format!("{e:?}")))),
+                Err(error) => Task::done(Message::FontsLoaded(Err(error))),
+            }),
         ]);
+
+        #[cfg(backend)]
+        let preferences = Preferences::from(&*settings_manager);
+        #[cfg(not(backend))]
+        let preferences = Preferences::default();
 
         // At most once a day, and only where the app can update itself.
         #[cfg(installer)]
@@ -514,43 +544,34 @@ impl State {
         };
 
         let is_host = cfg!(feature = "host");
-        let lang = Language::default();
-        // Redundant with LOADER's own lazy initialization today (it loads
-        // the fallback language, which is also Language::default()), but
-        // explicit rather than relying on that coincidence -- if the two
-        // ever diverge this still does the right thing instead of silently
-        // booting in the wrong language.
-        crate::i18n::select(&lang.langid());
 
         #[cfg(client)]
         let (connect, autoconnect) = startup_connection();
 
         let mut state = Self {
-            theme_mode: ThemeMode::default(),
-            lang,
-            name_format: NameFormatSettings::default(),
-            lock_cursor_to_selection: crate::settings::GeneralSettings::default()
-                .lock_cursor_to_selection,
-            cue_view: cue_list::Viewport::default(),
-            seek_amount: crate::settings::GeneralSettings::default().seek_amount,
+            target,
+            #[cfg(backend)]
+            backend: None,
+            preferences,
+            #[cfg(feature = "host")]
+            host_settings: settings_manager,
+            #[cfg(client)]
+            remote_settings: settings_manager,
             hotkeys: hotkeys::Bindings::from_settings(
                 &crate::settings::hotkey::HotkeySettings::default(),
                 platform::is_mac(),
             ),
-            templates: TemplateSettings::default(),
-            #[cfg(feature = "host")]
-            host_settings: GlobalHostSettings::default(),
+            cue_view: cue_list::Viewport::default(),
             confirm: None,
             pending_remove: None,
-            preferences: Preferences::default(),
             credits: None,
             update_dialog: None,
+            hardware: None,
+            audio_warning: false,
             #[cfg(installer)]
             update_found: None,
             server_panel: None,
             settings_dialog: None,
-            hardware: None,
-            audio_warning: false,
             renumber: renumber::Dialog::default(),
             renumber_open: false,
             dropped_files: Vec::new(),
@@ -565,7 +586,6 @@ impl State {
             blink_origin: None,
             resized_at: None,
             power: KeepAwake::default(),
-            target,
             window_size: saved
                 .window
                 .filter(WindowRect::is_usable)
@@ -575,7 +595,6 @@ impl State {
                 .and_then(|rect| rect.position())
                 .map(|(x, y)| iced::Point::new(x, y)),
             window_maximized: saved.window.is_some_and(|rect| rect.maximized),
-            hide_controls: crate::settings::AppearanceSettings::default().hide_controls,
             model: ShowModelState::default(),
             ui: {
                 let mut ui = UiState::new(is_host);
@@ -592,17 +611,11 @@ impl State {
             template_editor: editor::Editor::default(),
             #[cfg(backend)]
             assets_stale: false,
-            mobile_tab: mobile::Tab::default(),
-            mobile_seek: None,
             toasts: toast::Toasts::new(),
-            #[cfg(backend)]
-            backend: None,
-            #[cfg(client)]
-            remote_settings: GlobalRemoteSettings::default(),
-            #[cfg(client)]
-            remote_store: None,
             #[cfg(client)]
             file_picker: None,
+            mobile_tab: mobile::Tab::default(),
+            mobile_seek: None,
             #[cfg(client)]
             connect,
             #[cfg(client)]
@@ -690,15 +703,12 @@ impl State {
                 if old.volume != new.volume
                     && self.playback.active_cues.contains_key(&edited.id) =>
             {
-                Some(Control::SetVolume(
-                    edited.id,
-                    f64::from(f32::from(new.volume)),
-                ))
+                Some(ControllerCommand::set_volume(edited.id, new.volume))
             }
             _ => None,
         };
         let live = self.send(volume.into_iter().collect());
-        Task::batch([self.send_edit(ModelEdit::UpdateCue(edited)), live])
+        Task::batch([self.send_edit(ModelCommand::UpdateCue(edited)), live])
     }
 
     fn update_inner(&mut self, message: Message) -> Task<Message> {
@@ -752,18 +762,6 @@ impl State {
                 }
                 Task::none()
             }
-            #[cfg(target_arch = "wasm32")]
-            Message::FontsFetched(Ok(fonts)) => {
-                let mono = fonts.1.clone();
-                iced::font::load(fonts.0.clone())
-                    .then(move |first| match first {
-                        Ok(()) => iced::font::load(mono.clone()),
-                        Err(error) => Task::done(Err(error)),
-                    })
-                    .map(|result| Message::FontsLoaded(result.map_err(|e| format!("{e:?}"))))
-            }
-            #[cfg(target_arch = "wasm32")]
-            Message::FontsFetched(Err(error)) => Task::done(Message::FontsLoaded(Err(error))),
             #[cfg(target_arch = "wasm32")]
             Message::FontsLoaded(result) => {
                 if let Err(error) = result {
@@ -852,29 +850,60 @@ impl State {
                 if self.ui.mode == Mode::View {
                     Task::none()
                 } else {
-                    self.send(vec![Control::SeekTo(id, seconds)])
+                    self.send(vec![ControllerCommand::SeekTo(id, seconds)])
                 }
             }
-            #[cfg(feature = "host")]
-            message @ (Message::ToggleTheme | Message::ToggleLanguage) => {
-                self.apply(message);
-                self.save_appearance()
-            }
-            #[cfg(all(client, not(feature = "host")))]
-            message @ (Message::ToggleTheme | Message::ToggleLanguage) => {
-                self.apply(message);
-                self.save_remote_appearance()
-            }
             #[cfg(client)]
-            Message::RemoteSettingsLoaded(store, settings) => {
-                self.apply_preferences(&Preferences::from(&*settings));
-                self.remote_settings = *settings;
-                self.remote_store = Some(store);
+            Message::RemoteSettingsLoaded(result) => {
+                if let Some(settings) = *result {
+                    self.apply_preferences(Preferences::from(&settings));
+                    self.remote_settings.apply(settings);
+                }
                 match self.autoconnect.take() {
                     Some(request) => self.connect_to(request),
                     None => Task::none(),
                 }
             }
+            #[cfg(feature = "host")]
+            Message::HostSettingsImported(result) => match result {
+                Ok(Some(settings)) => {
+                    self.apply_preferences(Preferences::from(&*settings));
+                    self.host_settings.apply(*settings);
+                    Task::perform(self.host_settings.save_task(), backend_result)
+                }
+                Ok(None) => Task::none(),
+                Err(message) => {
+                    log::error!("settings import failed: {message}");
+                    self.toasts.push(
+                        toast::Kind::Danger,
+                        format!(
+                            "{}: {message}",
+                            fl!("notification-failed-to-apply-settings")
+                        ),
+                    );
+                    Task::none()
+                }
+            },
+            #[cfg(client)]
+            Message::RemoteSettingsImported(result) => match result {
+                Ok(Some(settings)) => {
+                    self.apply_preferences(Preferences::from(&*settings));
+                    self.remote_settings.apply(*settings);
+                    Task::perform(self.remote_settings.save_task(), backend_result)
+                }
+                Ok(None) => Task::none(),
+                Err(message) => {
+                    log::error!("settings import failed: {message}");
+                    self.toasts.push(
+                        toast::Kind::Danger,
+                        format!(
+                            "{}: {message}",
+                            fl!("notification-failed-to-apply-settings")
+                        ),
+                    );
+                    Task::none()
+                }
+            },
             #[cfg(backend)]
             Message::SyncTick => {
                 // A browser tab is closed without a word, so what the next
@@ -897,7 +926,7 @@ impl State {
                 self.request_assets()
             }
             #[cfg(backend)]
-            message @ Message::PortEvent(_) => {
+            message @ Message::BackendEvent(_) => {
                 self.apply(message);
                 self.request_assets()
             }
@@ -911,63 +940,16 @@ impl State {
     /// Takes in loaded (or edited) settings: everything the UI reads from
     /// them without asking the settings again.
     #[cfg_attr(not(any(feature = "host", test)), allow(dead_code))]
-    fn apply_preferences(&mut self, preferences: &Preferences) {
-        self.preferences = preferences.clone();
-        self.name_format = preferences.name_format.clone();
-        self.lock_cursor_to_selection = preferences.general.lock_cursor_to_selection;
-        self.seek_amount = preferences.general.seek_amount;
-        self.hotkeys = hotkeys::Bindings::from_settings(&preferences.hotkey, platform::is_mac());
-        self.hide_controls = preferences.appearance.hide_controls;
-        self.templates = preferences.template.clone();
-        self.theme_mode = preferences::theme_mode(preferences.appearance.dark_mode);
-        self.lang = Language::from_setting(
-            preferences.appearance.language.as_deref(),
-            crate::i18n::system_language().as_deref(),
-        );
-        crate::i18n::select(&self.lang.langid());
-    }
+    fn apply_preferences(&mut self, preferences: Preferences) {
+        self.preferences = preferences;
+        self.hotkeys =
+            hotkeys::Bindings::from_settings(&self.preferences.hotkey, platform::is_mac());
 
-    /// The View menu's theme and language switches are kept in the
-    /// settings.
-    #[cfg(feature = "host")]
-    fn save_appearance(&mut self) -> Task<Message> {
-        let appearance = &mut self.host_settings.appearance;
-        appearance.dark_mode = preferences::dark_mode(self.theme_mode);
-        appearance.language = Some(self.lang.setting().to_owned());
-        match self.backend.as_ref().and_then(Port::host) {
-            Some(backend) => Task::perform(
-                backend.save_settings(self.host_settings.clone()),
-                backend_result,
-            ),
-            None => Task::none(),
-        }
-    }
-
-    /// The remote's View menu choices go into its own settings file.
-    #[cfg(client)]
-    fn save_remote_appearance(&mut self) -> Task<Message> {
-        let appearance = &mut self.remote_settings.appearance;
-        appearance.dark_mode = preferences::dark_mode(self.theme_mode);
-        appearance.language = Some(self.lang.setting().to_owned());
-        match &self.remote_store {
-            Some(store) => Task::perform(store.save(self.remote_settings.clone()), backend_result),
-            None => Task::none(),
-        }
+        crate::i18n::select(self.preferences.appearance.lang);
     }
 
     fn apply(&mut self, message: Message) {
         match message {
-            Message::ToggleTheme => {
-                self.theme_mode = match self.theme_mode {
-                    ThemeMode::System => ThemeMode::Dark,
-                    ThemeMode::Dark => ThemeMode::Light,
-                    ThemeMode::Light => ThemeMode::System,
-                };
-            }
-            Message::ToggleLanguage => {
-                self.lang = self.lang.toggle();
-                crate::i18n::select(&self.lang.langid());
-            }
             Message::ModifiersChanged(modifiers) => self.modifiers = modifiers,
             Message::CueList(message) => self.handle_cue_list(message),
             Message::StatusBar(status_bar::Message::ModeSelected(mode)) => {
@@ -1087,7 +1069,7 @@ impl State {
             Message::SyncTick => {}
             Message::Toast(message) => self.toasts.update(message),
             #[cfg(target_arch = "wasm32")]
-            Message::FontsFetched(_) | Message::FontsLoaded(_) => {}
+            Message::FontsLoaded(_) => {}
             Message::Nothing => {}
             Message::Tick(now) => {
                 let _ = self.playback.calculate_position(true, now);
@@ -1095,9 +1077,12 @@ impl State {
                 self.blink = crate::widgets::blink::level(now.duration_since(origin));
             }
             #[cfg(feature = "host")]
-            Message::BackendStarted(backend, state, settings) => {
-                self.apply_preferences(&Preferences::from(&*settings));
-                self.host_settings = *settings;
+            Message::HostSettingsLoaded(settings) => {
+                self.apply_preferences(Preferences::from(&*settings));
+                self.host_settings.apply(*settings);
+            }
+            #[cfg(feature = "host")]
+            Message::BackendStarted(backend, state) => {
                 log::info!(
                     "backend started, {} active cue(s) at connect",
                     state.show_state.active_cues.len()
@@ -1106,7 +1091,7 @@ impl State {
                 self.model = state.show_model;
                 self.ui.set_playback_cursor(
                     self.model.cue_list.root_ids.first().copied(),
-                    self.lock_cursor_to_selection,
+                    self.preferences.general.lock_cursor_to_selection,
                     &self.model.cue_list.cues,
                 );
                 self.ui
@@ -1120,43 +1105,11 @@ impl State {
                 self.assets.add_error(path);
             }
             #[cfg(backend)]
-            Message::PortEvent(event) => self.handle_port_event(event),
+            Message::BackendEvent(event) => self.handle_backend_event(event),
             #[cfg(feature = "host")]
-            Message::SettingsImported(result) => match result {
-                Ok(Some(settings)) => {
-                    self.apply_preferences(&Preferences::from(&*settings));
-                    self.host_settings = *settings;
-                }
-                Ok(None) => {}
-                Err(message) => {
-                    log::error!("settings import failed: {message}");
-                    self.toasts.push(
-                        toast::Kind::Danger,
-                        format!(
-                            "{}: {message}",
-                            fl!("notification-failed-to-apply-settings")
-                        ),
-                    );
-                }
-            },
+            Message::HostSettingsImported(_) => {}
             #[cfg(client)]
-            Message::RemoteSettingsImported(result) => match result {
-                Ok(Some(settings)) => {
-                    self.apply_preferences(&Preferences::from(&*settings));
-                    self.remote_settings = *settings;
-                }
-                Ok(None) => {}
-                Err(message) => {
-                    log::error!("settings import failed: {message}");
-                    self.toasts.push(
-                        toast::Kind::Danger,
-                        format!(
-                            "{}: {message}",
-                            fl!("notification-failed-to-apply-settings")
-                        ),
-                    );
-                }
-            },
+            Message::RemoteSettingsImported(_) => {}
             #[cfg(backend)]
             Message::BackendError(message) => {
                 log::error!("backend error: {message}");
@@ -1191,7 +1144,7 @@ impl State {
     }
 
     fn handle_cue_list(&mut self, message: cue_list::Message) {
-        let lock = self.lock_cursor_to_selection;
+        let lock = self.preferences.general.lock_cursor_to_selection;
 
         match message {
             cue_list::Message::ToggleExpand(id) => self.ui.toggle_expand(id),
@@ -1286,7 +1239,7 @@ impl State {
 
     /// Whether the header's transport buttons are shown.
     fn show_controls(&self) -> bool {
-        !self.hide_controls && self.ui.mode != Mode::View
+        !self.preferences.appearance.hide_controls && self.ui.mode != Mode::View
     }
 
     fn handle_header(&mut self, message: header::Message) -> Task<Message> {
@@ -1434,7 +1387,7 @@ impl State {
         use hotkeys::Action as A;
         use sbsp_backend::controller::state::PlaybackStatus as S;
 
-        let lock = self.lock_cursor_to_selection;
+        let lock = self.preferences.general.lock_cursor_to_selection;
 
         match action {
             A::CursorUp | A::ExtendUp | A::CursorDown | A::ExtendDown => {
@@ -1498,34 +1451,36 @@ impl State {
                 .map(|cue| (id, cue.status))
         });
 
-        let controls: Vec<Control> = match action {
+        let controls: Vec<ControllerCommand> = match action {
             A::Execute => self
                 .ui
                 .playback_cursor
-                .map(Control::Execute)
+                .map(ControllerCommand::Execute)
                 .into_iter()
                 .collect(),
-            A::Load => selected_rows().map(Control::Load).collect(),
-            A::Stop => selected_rows().map(Control::Stop).collect(),
-            A::FadeOut => selected_rows().map(Control::SoftStop).collect(),
-            A::HardStop => selected_rows().map(Control::HardStop).collect(),
-            A::ToggleRepeat => selected_rows().map(Control::ToggleRepeat).collect(),
+            A::Load => selected_rows().map(ControllerCommand::Load).collect(),
+            A::Stop => selected_rows().map(ControllerCommand::Stop).collect(),
+            A::FadeOut => selected_rows().map(ControllerCommand::SoftStop).collect(),
+            A::HardStop => selected_rows().map(ControllerCommand::HardStop).collect(),
+            A::ToggleRepeat => selected_rows()
+                .map(ControllerCommand::toggle_repeat)
+                .collect(),
             A::PauseAndResume => match selected_active {
-                Some((id, S::PreWaiting | S::Playing)) => vec![Control::Pause(id)],
-                Some((id, S::PreWaitPaused | S::Paused)) => vec![Control::Resume(id)],
+                Some((id, S::PreWaiting | S::Playing)) => vec![ControllerCommand::Pause(id)],
+                Some((id, S::PreWaitPaused | S::Paused)) => vec![ControllerCommand::Resume(id)],
                 _ => Vec::new(),
             },
-            A::PauseAll => vec![Control::PauseAll],
-            A::ResumeAll => vec![Control::ResumeAll],
-            A::StopAll => vec![Control::StopAll],
-            A::FadeAllOut => vec![Control::SoftStopAll],
-            A::HardStopAll => vec![Control::HardStopAll],
+            A::PauseAll => vec![ControllerCommand::PauseAll],
+            A::ResumeAll => vec![ControllerCommand::ResumeAll],
+            A::StopAll => vec![ControllerCommand::StopAll],
+            A::FadeAllOut => vec![ControllerCommand::SoftStopAll],
+            A::HardStopAll => vec![ControllerCommand::HardStopAll],
             A::SeekForward => selected_active
-                .map(|(id, _)| Control::SeekBy(id, self.seek_amount))
+                .map(|(id, _)| ControllerCommand::SeekBy(id, self.preferences.general.seek_amount))
                 .into_iter()
                 .collect(),
             A::SeekBackward => selected_active
-                .map(|(id, _)| Control::SeekBy(id, -self.seek_amount))
+                .map(|(id, _)| ControllerCommand::SeekBy(id, -self.preferences.general.seek_amount))
                 .into_iter()
                 .collect(),
             // Handled above.
@@ -1817,7 +1772,7 @@ impl State {
     /// Takes in the host's state, like the host does for its own backend,
     /// with the permissions the host granted.
     #[cfg(client)]
-    fn remote_connected(&mut self, port: RemotePort, state: FullState) -> Task<Message> {
+    fn remote_connected(&mut self, port: RemotePort, state: FullShowState) -> Task<Message> {
         log::info!(
             "connected to {}, {} active cue(s)",
             port.address(),
@@ -1829,7 +1784,7 @@ impl State {
         self.model = state.show_model;
         self.ui.set_playback_cursor(
             self.model.cue_list.root_ids.first().copied(),
-            self.lock_cursor_to_selection,
+            self.preferences.general.lock_cursor_to_selection,
             &self.model.cue_list.cues,
         );
         self.ui.set_permission(port.permission());
@@ -2115,22 +2070,17 @@ impl State {
     /// Edit > Import global settings: replaces the settings with a file's.
     #[cfg(feature = "host")]
     fn import_settings(&self) -> Task<Message> {
-        let Some(backend) = self.backend.as_ref().and_then(Port::host).cloned() else {
-            return Task::none();
-        };
         files::dialog().then(move |dialog| {
-            let backend = backend.clone();
             Task::perform(
                 async move {
                     let Some(path) = files::pick_settings(dialog).await else {
                         return Ok(None);
                     };
-                    backend
-                        .import_settings(path)
+                    SettingsManager::<GlobalHostSettings, BackendSettings>::import_task(path)
                         .await
                         .map(|s| Some(Box::new(s)))
                 },
-                |result| Message::SettingsImported(result.map_err(|e| e.to_string())),
+                |result| Message::HostSettingsImported(result.map_err(|e| e.to_string())),
             )
         })
     }
@@ -2138,17 +2088,23 @@ impl State {
     /// Edit > Export global settings: writes the settings to a file.
     #[cfg(feature = "host")]
     fn export_settings(&self) -> Task<Message> {
-        let Some(backend) = self.backend.as_ref().and_then(Port::host).cloned() else {
-            return Task::none();
+        let mut snapshot = {
+            let mut settings = self.host_settings.clone();
+            // Reset machine specific audio device settings before export.
+            settings.audio = Default::default();
+            Some(settings)
         };
         files::dialog().then(move |dialog| {
-            let backend = backend.clone();
+            let Some(snapshot) = snapshot.take() else {
+                return Task::none();
+            };
             Task::perform(
                 async move {
                     let Some(path) = files::settings_destination(dialog).await else {
                         return Ok(());
                     };
-                    backend.export_settings(path).await
+                    SettingsManager::<GlobalHostSettings, BackendSettings>::export(path, snapshot)
+                        .await
                 },
                 backend_result,
             )
@@ -2157,17 +2113,15 @@ impl State {
 
     #[cfg(all(feature = "remote", not(feature = "host")))]
     fn import_settings(&self) -> Task<Message> {
-        let Some(store) = self.remote_store.clone() else {
-            return Task::none();
-        };
         files::dialog().then(move |dialog| {
-            let store = store.clone();
             Task::perform(
                 async move {
                     let Some(path) = files::pick_settings(dialog).await else {
                         return Ok(None);
                     };
-                    store.import(path).await.map(|s| Some(Box::new(s)))
+                    SettingsManager::<GlobalRemoteSettings>::import_task(path)
+                        .await
+                        .map(|s| Some(Box::new(s)))
                 },
                 |result| Message::RemoteSettingsImported(result.map_err(|e| e.to_string())),
             )
@@ -2176,17 +2130,18 @@ impl State {
 
     #[cfg(all(feature = "remote", not(feature = "host")))]
     fn export_settings(&self) -> Task<Message> {
-        let Some(store) = self.remote_store.clone() else {
-            return Task::none();
-        };
+        let mut snapshot = Some(self.remote_settings.clone());
         files::dialog().then(move |dialog| {
-            let store = store.clone();
+            let Some(snapshot) = snapshot.take() else {
+                return Task::none();
+            };
+
             Task::perform(
                 async move {
                     let Some(path) = files::settings_destination(dialog).await else {
                         return Ok(());
                     };
-                    store.export(path).await
+                    SettingsManager::<GlobalRemoteSettings>::export(path, snapshot).await
                 },
                 backend_result,
             )
@@ -2279,22 +2234,13 @@ impl State {
         Task::none()
     }
 
-    /// The settings as they are right now: the View menu's switches may
-    /// have changed the theme and the language since they were applied.
-    fn current_preferences(&self) -> Preferences {
-        let mut preferences = self.preferences.clone();
-        preferences.appearance.dark_mode = preferences::dark_mode(self.theme_mode);
-        preferences.appearance.language = Some(self.lang.setting().to_owned());
-        preferences
-    }
-
     fn open_settings(&mut self) -> Task<Message> {
         self.template_editor = editor::Editor::default();
         self.hardware = None;
         let dialog = settings_dialog::SettingsDialog::new(
             &self.model.name,
             &self.model.settings,
-            &self.current_preferences(),
+            &self.preferences,
         );
         self.settings_dialog = Some(match self.audio_settings() {
             Some(audio) => dialog.with_audio(audio),
@@ -2363,18 +2309,18 @@ impl State {
         };
 
         let mut tasks = Vec::new();
-        let preferences_changed = dialog.preferences != self.current_preferences();
+        let preferences_changed = dialog.preferences != self.preferences;
         if preferences_changed {
-            self.apply_preferences(&dialog.preferences);
+            self.apply_preferences(dialog.preferences);
         }
         if preferences_changed || audio_changed {
             tasks.push(self.save_preferences(dialog.audio));
         }
         if dialog.show != self.model.settings {
-            tasks.push(self.send_edit(ModelEdit::UpdateShowSettings(dialog.show)));
+            tasks.push(self.send_edit(ModelCommand::UpdateSettings(Box::new(dialog.show))));
         }
         if dialog.show_name != self.model.name {
-            tasks.push(self.send_edit(ModelEdit::RenameShow(dialog.show_name)));
+            tasks.push(self.send_edit(ModelCommand::UpdateModelName(dialog.show_name)));
         }
         Task::batch(tasks)
     }
@@ -2385,20 +2331,14 @@ impl State {
         let p = self.preferences.clone();
         let settings = &mut self.host_settings;
         settings.general = p.general;
-        settings.appearance = p.appearance;
+        settings.appearance = (&p.appearance).into();
         settings.hotkey = p.hotkey;
         settings.template = p.template;
         settings.name_format = p.name_format;
         if let Some(audio) = audio {
             settings.audio = audio;
         }
-        match self.backend.as_ref().and_then(Port::host) {
-            Some(backend) => Task::perform(
-                backend.save_settings(self.host_settings.clone()),
-                backend_result,
-            ),
-            None => Task::none(),
-        }
+        Task::perform(self.host_settings.save_task(), backend_result)
     }
 
     #[cfg(all(client, not(feature = "host")))]
@@ -2406,14 +2346,11 @@ impl State {
         let p = self.preferences.clone();
         let settings = &mut self.remote_settings;
         settings.general = p.general;
-        settings.appearance = p.appearance;
+        settings.appearance = (&p.appearance).into();
         settings.hotkey = p.hotkey;
         settings.template = p.template;
         settings.name_format = p.name_format;
-        match &self.remote_store {
-            Some(store) => Task::perform(store.save(self.remote_settings.clone()), backend_result),
-            None => Task::none(),
-        }
+        Task::perform(self.remote_settings.save_task(), backend_result)
     }
 
     #[cfg(not(any(feature = "host", client)))]
@@ -2459,8 +2396,8 @@ impl State {
         if ids.is_empty() {
             return Task::none();
         }
-        self.send_edit(ModelEdit::RenumberCues {
-            ids,
+        self.send_edit(ModelCommand::RenumberCues {
+            cues: ids,
             start_from: request.start,
             increment: request.increment,
             prefix: request.prefix,
@@ -2491,7 +2428,9 @@ impl State {
                 None => Task::none(),
             },
             editor::Update::PickAudio(id) => self.pick_audio_target(id),
-            editor::Update::Seek(id, seconds) => self.send(vec![Control::SeekTo(id, seconds)]),
+            editor::Update::Seek(id, seconds) => {
+                self.send(vec![ControllerCommand::SeekTo(id, seconds)])
+            }
             editor::Update::MatchVolume(kind) => {
                 let Some(before) = cue else {
                     return Task::none();
@@ -2552,7 +2491,7 @@ impl State {
             return Task::none();
         };
         match crate::domain::cue_edit::set_audio_target(cue, file) {
-            Some(edited) => self.send_edit(ModelEdit::UpdateCue(edited)),
+            Some(edited) => self.send_edit(ModelCommand::UpdateCue(edited)),
             None => Task::none(),
         }
     }
@@ -2597,7 +2536,7 @@ impl State {
     }
 
     #[cfg(backend)]
-    fn send(&self, controls: Vec<Control>) -> Task<Message> {
+    fn send(&self, controls: Vec<ControllerCommand>) -> Task<Message> {
         let Some(backend) = &self.backend else {
             return Task::none();
         };
@@ -2610,7 +2549,7 @@ impl State {
 
     /// The web build has no backend connection.
     #[cfg(not(backend))]
-    fn send(&self, controls: Vec<Control>) -> Task<Message> {
+    fn send(&self, controls: Vec<ControllerCommand>) -> Task<Message> {
         if !controls.is_empty() {
             log::warn!("no backend to send {controls:?} to");
         }
@@ -2618,7 +2557,7 @@ impl State {
     }
 
     #[cfg(backend)]
-    fn send_edit(&self, edit: ModelEdit) -> Task<Message> {
+    fn send_edit(&self, edit: ModelCommand) -> Task<Message> {
         let Some(backend) = &self.backend else {
             return Task::none();
         };
@@ -2627,7 +2566,7 @@ impl State {
 
     /// The web build has no backend connection.
     #[cfg(not(backend))]
-    fn send_edit(&self, edit: ModelEdit) -> Task<Message> {
+    fn send_edit(&self, edit: ModelCommand) -> Task<Message> {
         log::warn!("no backend to send {edit:?} to");
         Task::none()
     }
@@ -2643,11 +2582,9 @@ impl State {
             return self.pick_audio_files();
         }
 
-        let id = Uuid::new_v4();
         let Some(new) = new_cue::build(
             kind,
-            id,
-            &self.templates,
+            &self.preferences.template,
             self.ui.selected,
             &self.model.cue_list.cues,
         ) else {
@@ -2655,17 +2592,13 @@ impl State {
         };
 
         if kind == CueKind::Group {
-            let members = self.ui.selected_rows.clone();
-            if !members.is_empty() {
-                self.ui.expanded_rows.insert(id);
-            }
-            return self.send_edit(ModelEdit::AddGroup {
-                group: new.cue,
+            return self.send_edit(ModelCommand::AddGroupWithChildren {
+                cue: new.cue,
                 position: new.position,
-                members,
+                children: self.ui.selected_rows.iter().copied().collect(),
             });
         }
-        self.send_edit(ModelEdit::AddCues {
+        self.send_edit(ModelCommand::AddCues {
             cues: vec![new.cue],
             position: new.position,
         })
@@ -2716,12 +2649,12 @@ impl State {
         let Some((cues, position)) = new_cue::audio_cues(
             files,
             std::iter::repeat_with(Uuid::new_v4),
-            &self.templates,
+            &self.preferences.template,
             self.ui.selected,
         ) else {
             return Task::none();
         };
-        self.send_edit(ModelEdit::AddCues { cues, position })
+        self.send_edit(ModelCommand::AddCues { cues, position })
     }
 
     /// The batch of dropped files: audio files become cues after the
@@ -2846,14 +2779,14 @@ impl State {
         if self.ui.mode != Mode::Edit {
             return Task::none();
         }
-        let ids: Vec<Uuid> = ids
+        let ids: HashSet<Uuid> = ids
             .into_iter()
             .filter(|id| self.model.cue_list.cues.contains_key(id))
             .collect();
         if ids.is_empty() {
             return Task::none();
         }
-        self.send_edit(ModelEdit::RemoveCues(ids))
+        self.send_edit(ModelCommand::RemoveCues { cue_ids: ids })
     }
 
     /// The cue list's rows in display order, for the clipboard.
@@ -2885,7 +2818,11 @@ impl State {
     fn store_clipboard(&self) {
         #[cfg(target_arch = "wasm32")]
         match serde_json::to_string(&self.clipboard) {
-            Ok(json) => crate::platform::browser::set(CLIPBOARD_KEY, &json),
+            Ok(json) => {
+                if let Err(error) = crate::platform::browser::set(CLIPBOARD_KEY, &json) {
+                    log::warn!("could not keep the clipboard: {error}");
+                }
+            }
             Err(error) => log::warn!("could not keep the clipboard: {error}"),
         }
     }
@@ -2909,7 +2846,7 @@ impl State {
         if self.ui.mode != Mode::Edit {
             return Task::none();
         }
-        let ids: Vec<Uuid> = self
+        let ids: HashSet<Uuid> = self
             .ui
             .selected_rows
             .iter()
@@ -2919,7 +2856,7 @@ impl State {
         if ids.is_empty() {
             return Task::none();
         }
-        self.send_edit(ModelEdit::RemoveCues(ids))
+        self.send_edit(ModelCommand::RemoveCues { cue_ids: ids })
     }
 
     /// Paste: copies of the clipboard's cues after the selected one (at the
@@ -2933,7 +2870,7 @@ impl State {
             .ui
             .selected
             .filter(|id| self.model.cue_list.cues.contains_key(id));
-        self.send_edit(ModelEdit::AddCues {
+        self.send_edit(ModelCommand::AddCues {
             cues: clipboard::for_paste(&self.clipboard, Uuid::new_v4),
             position: new_cue::position_after(target),
         })
@@ -2954,7 +2891,7 @@ impl State {
         if cues.is_empty() {
             return Task::none();
         }
-        self.send_edit(ModelEdit::AddCues {
+        self.send_edit(ModelCommand::AddCues {
             cues: clipboard::for_paste(&cues, Uuid::new_v4),
             position,
         })
@@ -2973,15 +2910,15 @@ impl State {
         else {
             return Task::none();
         };
-        let ids: Vec<Uuid> = drag
+        let cue_ids: HashSet<Uuid> = drag
             .ids
             .into_iter()
             .filter(|id| self.model.cue_list.cues.contains_key(id))
             .collect();
-        if ids.is_empty() {
+        if cue_ids.is_empty() {
             return Task::none();
         }
-        self.send_edit(ModelEdit::MoveCues { ids, position })
+        self.send_edit(ModelCommand::MoveCues { cue_ids, position })
     }
 
     /// A tick of a drag: scrolls the list if the pointer is at its edge.
@@ -3079,7 +3016,7 @@ impl State {
             .flatten();
         self.ui.set_playback_cursor(
             first,
-            self.lock_cursor_to_selection,
+            self.preferences.general.lock_cursor_to_selection,
             &self.model.cue_list.cues,
         );
     }
@@ -3118,16 +3055,14 @@ impl State {
             event,
         );
         if let CursorMove::To(next) = moved {
-            let lock = self.lock_cursor_to_selection;
+            let lock = self.preferences.general.lock_cursor_to_selection;
             self.ui
                 .set_playback_cursor(next, lock, &self.model.cue_list.cues);
         }
     }
 
     #[cfg(backend)]
-    fn handle_port_event(&mut self, event: PortEvent) {
-        use sbsp_backend::event::BackendEvent;
-
+    fn handle_backend_event(&mut self, event: BackendEvent) {
         match event {
             BackendEvent::CueStatus(param) => {
                 self.on_cue_status(&param);
@@ -3147,7 +3082,7 @@ impl State {
                 self.replace_model(model, false);
             }
             BackendEvent::CueRemoved { cue_ids } => {
-                let lock = self.lock_cursor_to_selection;
+                let lock = self.preferences.general.lock_cursor_to_selection;
                 let ids: Vec<_> = cue_ids.iter().copied().collect();
                 self.ui.remove_from_selected(&ids, lock);
                 if self
@@ -3196,7 +3131,7 @@ impl State {
         let backend_events = self
             .backend
             .as_ref()
-            .map(|backend| backend.events().map(Message::PortEvent))
+            .map(|backend| backend.events().map(Message::BackendEvent))
             .unwrap_or(Subscription::none());
         #[cfg(not(backend))]
         let backend_events = Subscription::none();
@@ -3530,7 +3465,7 @@ impl State {
             editor::Context {
                 cue,
                 model: &self.model,
-                name_format: &self.name_format,
+                name_format: &self.preferences.name_format,
                 drafts: &self.fields,
                 duration: crate::domain::cue::get_duration(cue, |_| {
                     cue.and_then(|cue| cue_list::asset_duration(cue, &self.assets))
@@ -3592,7 +3527,7 @@ impl State {
                     crate::domain::cue::display_name(
                         cue,
                         &self.model.cue_list.cues,
-                        &self.name_format,
+                        &self.preferences.name_format,
                     )
                 })
                 .unwrap_or_default(),
@@ -3612,7 +3547,7 @@ impl State {
                     &self.ui,
                     &self.playback,
                     &self.assets,
-                    &self.name_format,
+                    &self.preferences.name_format,
                     (self.ui.mode == Mode::Edit).then_some(cue_list::EditMode {
                         can_paste: !self.clipboard.is_empty(),
                         drag: self.cue_drag.as_ref(),
@@ -3659,7 +3594,7 @@ impl State {
                     &self.ui,
                     &self.playback,
                     &self.meter,
-                    &self.name_format,
+                    &self.preferences.name_format,
                 )
                 .map(Message::SideBar),
             )
@@ -3706,7 +3641,7 @@ impl State {
                     &self.ui,
                     &self.playback,
                     &self.assets,
-                    &self.name_format,
+                    &self.preferences.name_format,
                     None,
                 ),
                 self.cue_view,
@@ -3714,10 +3649,13 @@ impl State {
             )
             .map(Message::CueList),
             mobile::Tab::Controls => mobile::controls(self.mobile_controls()).map(Message::Mobile),
-            mobile::Tab::Active => {
-                side_bar::active_cues(&self.model, &self.ui, &self.playback, &self.name_format)
-                    .map(Message::SideBar)
-            }
+            mobile::Tab::Active => side_bar::active_cues(
+                &self.model,
+                &self.ui,
+                &self.playback,
+                &self.preferences.name_format,
+            )
+            .map(Message::SideBar),
         };
         mobile::frame(self.clock, tab, can_control, body, |tab| {
             Message::Mobile(mobile::Message::Tab(tab))
@@ -3742,7 +3680,7 @@ impl State {
                     let name = crate::domain::cue::display_name(
                         cue,
                         &self.model.cue_list.cues,
-                        &self.name_format,
+                        &self.preferences.name_format,
                     );
                     header::cue_title(cue, name)
                 })
@@ -3782,7 +3720,7 @@ impl State {
                 if let Some(id) = target {
                     self.ui.set_playback_cursor(
                         Some(id),
-                        self.lock_cursor_to_selection,
+                        self.preferences.general.lock_cursor_to_selection,
                         &self.model.cue_list.cues,
                     );
                 }
@@ -3791,16 +3729,16 @@ impl State {
             mobile::Message::Rewind | mobile::Message::FastForward => match cursor {
                 Some(id) if running => {
                     let amount = if message == mobile::Message::Rewind {
-                        -self.seek_amount
+                        -self.preferences.general.seek_amount
                     } else {
-                        self.seek_amount
+                        self.preferences.general.seek_amount
                     };
-                    self.send(vec![Control::SeekBy(id, amount)])
+                    self.send(vec![ControllerCommand::SeekBy(id, amount)])
                 }
                 _ => Task::none(),
             },
             mobile::Message::ToggleRepeat => match cursor {
-                Some(id) if running => self.send(vec![Control::ToggleRepeat(id)]),
+                Some(id) if running => self.send(vec![ControllerCommand::toggle_repeat(id)]),
                 _ => Task::none(),
             },
             mobile::Message::Seek(position) => {
@@ -4042,7 +3980,8 @@ fn released_seek(
     seek: Option<(Uuid, f64)>,
     cursor: Option<Uuid>,
     active: &std::collections::HashMap<Uuid, sbsp_backend::controller::state::ActiveCue>,
-) -> Option<Control> {
+) -> Option<ControllerCommand> {
     let (id, position) = seek?;
-    (cursor == Some(id) && active.contains_key(&id)).then_some(Control::SeekTo(id, position))
+    (cursor == Some(id) && active.contains_key(&id))
+        .then_some(ControllerCommand::SeekTo(id, position))
 }

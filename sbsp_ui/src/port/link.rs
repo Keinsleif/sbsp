@@ -7,22 +7,23 @@
 //! UI sends playback commands and model edits and listens to events through
 //! this, whichever side it runs on.
 
-use sbsp_backend::BackendHandle;
+use sbsp_backend::{
+    BackendHandle, FullShowState, controller::ControllerCommand, event::BackendEvent,
+    manager::ModelCommand,
+};
 use tokio::sync::broadcast;
-
-use super::{Control, FullState, ModelEdit, PortEvent};
 
 #[derive(Clone)]
 pub struct Link {
     handle: BackendHandle,
-    event_tx: broadcast::Sender<PortEvent>,
+    event_tx: broadcast::Sender<BackendEvent>,
     /// Which connection this is (0 for the host's one backend). A remote
     /// connects more than once; the event subscription is keyed on this.
     id: u64,
 }
 
 impl Link {
-    pub fn new(handle: BackendHandle, event_tx: broadcast::Sender<PortEvent>, id: u64) -> Self {
+    pub fn new(handle: BackendHandle, event_tx: broadcast::Sender<BackendEvent>, id: u64) -> Self {
         Self {
             handle,
             event_tx,
@@ -35,11 +36,11 @@ impl Link {
         self.id
     }
 
-    pub fn event_tx(&self) -> broadcast::Sender<PortEvent> {
+    pub fn event_tx(&self) -> broadcast::Sender<BackendEvent> {
         self.event_tx.clone()
     }
 
-    pub async fn get_full_state(&self) -> anyhow::Result<FullState> {
+    pub async fn get_full_state(&self) -> anyhow::Result<FullShowState> {
         self.handle.get_full_state().await
     }
 
@@ -57,44 +58,12 @@ impl Link {
     /// be handed straight to `Task::perform` without borrowing `self`.
     pub fn send(
         &self,
-        controls: Vec<Control>,
+        controls: Vec<ControllerCommand>,
     ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send + 'static {
-        use sbsp_backend::action::{AudioAction, CueAction};
-
-        let controller = self.handle.controller_handle.clone();
+        let handle = self.handle.controller_handle.clone();
         async move {
             for control in controls {
-                match control {
-                    Control::Execute(id) => controller.execute(id).await?,
-                    Control::Load(id) => controller.load(id).await?,
-                    Control::Pause(id) => controller.pause(id).await?,
-                    Control::Resume(id) => controller.resume(id).await?,
-                    Control::Stop(id) => controller.stop(id).await?,
-                    Control::SoftStop(id) => controller.soft_stop(id).await?,
-                    Control::HardStop(id) => controller.hard_stop(id).await?,
-                    Control::SeekBy(id, amount) => controller.seek_by(id, amount).await?,
-                    Control::SeekTo(id, position) => controller.seek_to(id, position).await?,
-                    Control::ToggleRepeat(id) => {
-                        controller
-                            .perform_action(id, CueAction::Audio(AudioAction::ToggleRepeat))
-                            .await?
-                    }
-                    Control::SetVolume(id, volume) => {
-                        controller
-                            .perform_action(
-                                id,
-                                CueAction::Audio(AudioAction::SetVolume(
-                                    sbsp_backend::model::cue::audio::Decibels::from(volume as f32),
-                                )),
-                            )
-                            .await?
-                    }
-                    Control::PauseAll => controller.pause_all().await?,
-                    Control::ResumeAll => controller.resume_all().await?,
-                    Control::StopAll => controller.stop_all().await?,
-                    Control::SoftStopAll => controller.soft_stop_all().await?,
-                    Control::HardStopAll => controller.hard_stop_all().await?,
-                }
+                handle.send_command(control).await?;
             }
             Ok(())
         }
@@ -105,56 +74,12 @@ impl Link {
     /// whether the backend took the command.
     pub fn edit(
         &self,
-        edit: ModelEdit,
+        edit: ModelCommand,
     ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send + 'static {
         let handle = self.handle.clone();
         async move {
             let model = &handle.model_handle;
-            match edit {
-                ModelEdit::AddCues { mut cues, position } => match cues.len() {
-                    0 => Ok(()),
-                    1 => model.add_cue(cues.remove(0), position).await,
-                    _ => model.add_cues(cues, position).await,
-                },
-                ModelEdit::AddGroup {
-                    group,
-                    position,
-                    members,
-                } => {
-                    let group_id = group.id;
-                    model.add_cue(group, position).await?;
-                    if members.is_empty() {
-                        return Ok(());
-                    }
-                    model
-                        .move_cues(
-                            members.into_iter().collect(),
-                            sbsp_backend::manager::InsertPosition::Inside {
-                                target: Some(group_id),
-                                index: Some(0),
-                            },
-                        )
-                        .await
-                }
-                ModelEdit::RemoveCues(ids) => model.remove_cues(ids.into_iter().collect()).await,
-                ModelEdit::MoveCues { ids, position } => {
-                    model.move_cues(ids.into_iter().collect(), position).await
-                }
-                ModelEdit::RenumberCues {
-                    ids,
-                    start_from,
-                    increment,
-                    prefix,
-                    suffix,
-                } => {
-                    model
-                        .renumber_cues(ids, start_from, increment, prefix, suffix)
-                        .await
-                }
-                ModelEdit::UpdateCue(cue) => model.update_cue(cue).await,
-                ModelEdit::UpdateShowSettings(settings) => model.update_settings(settings).await,
-                ModelEdit::RenameShow(name) => model.update_model_name(name).await,
-            }
+            model.send_command(edit).await
         }
     }
 
@@ -202,8 +127,8 @@ impl Link {
     /// (recomputed) from `subscription()` on every call: `Source`'s `Hash`
     /// impl is a constant, so iced treats every call as the same logical
     /// subscription and only spawns the listener once.
-    pub fn events(&self) -> iced::Subscription<PortEvent> {
-        struct Source(broadcast::Sender<PortEvent>, u64);
+    pub fn events(&self) -> iced::Subscription<BackendEvent> {
+        struct Source(broadcast::Sender<BackendEvent>, u64);
 
         // Deliberately hashes the connection's number rather than the
         // sender itself: it only needs to say "the same logical

@@ -192,7 +192,9 @@ mod storage {
     }
 
     pub fn save(target: &str, saved: &Saved) {
-        crate::platform::browser::set(&key(target), &saved.to_json());
+        if let Err(e) = crate::platform::browser::set(&key(target), &saved.to_json()) {
+            log::warn!("Failed to persist state e={}", e);
+        }
     }
 }
 

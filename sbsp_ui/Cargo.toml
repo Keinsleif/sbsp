@@ -36,7 +36,7 @@ anyhow = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
-iced = { version = "0.14", features = ["canvas", "image", "svg", "markdown", "qr_code", "advanced"] }
+iced = { version = "0.14", features = ["canvas", "image", "svg", "qr_code", "advanced"] }
 iced_aw = { version = "0.14", default-features = false, features = ["context_menu", "menu", "spinner"] }
 iced_futures = "0.14"
 dark-light = "2"
@@ -47,7 +47,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 i18n-embed = { version = "0.16", features = ["fluent-system"] }
 i18n-embed-fl = "0.10"
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
-unic-langid = { version = "0.9", features = ["macros"] }
+unic-langid = { version = "0.9", features = ["macros", "serde"] }
 log = { workspace = true }
 # Keeps the machine awake while a show is run (host and remote).
 keepawake = { version = "0.6", optional = true }

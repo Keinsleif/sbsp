@@ -23,6 +23,7 @@ use super::{
     guard::RollbackGuard,
     project::{ProjectFile, ProjectStatus, ProjectType},
 };
+use crate::model::cue::CueList;
 use crate::model::cue::audio::AudioCueParam;
 use crate::{
     BackendSettings,
@@ -106,20 +107,16 @@ impl ShowModelManager {
                 });
             }
             ModelCommand::AddCue { mut cue, position } => {
-                if self.is_cue_exists(&cue.id).await {
-                    self.send_event(BackendEvent::OperationFailed {
-                        error: BackendError::CueEdit {
-                            message: "Failed to add cue, id already exists.".into(),
-                        },
-                    });
-                    return;
-                }
+                cue.id = Uuid::new_v4();
                 if let CueParam::Audio(p) = &mut cue.params {
                     let model_path_option = self.project_status.read().await.to_model_path_option();
                     self.import_cue_asset(p, model_path_option.as_deref()).await;
                 }
 
-                if let Err(e) = self.insert_cues_at_position(vec![cue], position).await {
+                let mut model = self.model.write().await;
+                if let Err(e) =
+                    Self::insert_cues_at_position(&mut model.cue_list, vec![cue], position)
+                {
                     self.send_event(BackendEvent::OperationFailed {
                         error: BackendError::CueEdit {
                             message: format!("Failed to add cue, {}.", e),
@@ -129,7 +126,7 @@ impl ShowModelManager {
                 }
                 self.modify_status.store(true, Ordering::Release);
                 self.send_event(BackendEvent::CueListUpdated {
-                    cue_list: self.model.read().await.cue_list.clone(),
+                    cue_list: model.cue_list.clone(),
                 });
             }
             ModelCommand::AddCues { cues, position } => {
@@ -137,14 +134,8 @@ impl ShowModelManager {
                 let mut valid_cue_ids = HashSet::new();
 
                 for mut cue in cues {
-                    if self.is_cue_exists(&cue.id).await {
-                        self.send_event(BackendEvent::OperationFailed {
-                            error: BackendError::CueEdit {
-                                message: "Failed to add cue, id already exists.".into(),
-                            },
-                        });
-                        continue;
-                    } else if !valid_cue_ids.insert(cue.id) {
+                    cue.id = Uuid::new_v4();
+                    if !valid_cue_ids.insert(cue.id) {
                         self.send_event(BackendEvent::OperationFailed {
                             error: BackendError::CueEdit {
                                 message: "Failed to add cue, duplicate id found.".into(),
@@ -161,11 +152,16 @@ impl ShowModelManager {
                     valid_cues.push(cue);
                 }
                 if valid_cues.is_empty() {
+                    self.send_event(BackendEvent::OperationFailed {
+                        error: BackendError::CueEdit {
+                            message: "Failed to add cues, no valid cues to add.".to_string(),
+                        },
+                    });
                     return;
                 }
-                if let Err(e) = self
-                    .insert_cues_at_position(valid_cues, position.clone())
-                    .await
+                let mut model = self.model.write().await;
+                if let Err(e) =
+                    Self::insert_cues_at_position(&mut model.cue_list, valid_cues, position.clone())
                 {
                     self.send_event(BackendEvent::OperationFailed {
                         error: BackendError::CueEdit {
@@ -177,7 +173,60 @@ impl ShowModelManager {
 
                 self.modify_status.store(true, Ordering::Release);
                 self.send_event(BackendEvent::CueListUpdated {
-                    cue_list: self.model.read().await.cue_list.clone(),
+                    cue_list: model.cue_list.clone(),
+                });
+            }
+            ModelCommand::AddGroupWithChildren {
+                mut cue,
+                position,
+                children,
+            } => {
+                if !matches!(cue.params, CueParam::Group { .. }) {
+                    self.send_event(BackendEvent::OperationFailed {
+                        error: BackendError::CueEdit {
+                            message: "Adding cue is not Group Cue".into(),
+                        },
+                    });
+                    return;
+                }
+                let mut model_lock = self.model.write().await;
+                let mut model = RollbackGuard::from(&mut model_lock.cue_list);
+
+                let group_id = Uuid::new_v4();
+                cue.id = group_id;
+
+                if let Err(e) = Self::insert_cues_at_position(model.cue_list, vec![cue], position) {
+                    self.send_event(BackendEvent::OperationFailed {
+                        error: BackendError::CueEdit {
+                            message: format!("Failed to add group cue, {}.", e),
+                        },
+                    });
+                    return;
+                }
+                if !children.is_empty()
+                    && let Err(e) = Self::move_cues_at_position(
+                        model.cue_list,
+                        children,
+                        InsertPosition::Inside {
+                            target: Some(group_id),
+                            index: None,
+                        },
+                    )
+                {
+                    self.send_event(BackendEvent::OperationFailed {
+                        error: BackendError::CueEdit {
+                            message: format!(
+                                "Failed to move children to inside group cues, {}.",
+                                e
+                            ),
+                        },
+                    });
+                    return;
+                }
+                model.success = true;
+                self.modify_status.store(true, Ordering::Release);
+                self.send_event(BackendEvent::CueListUpdated {
+                    cue_list: model.cue_list.clone(),
                 });
             }
             ModelCommand::RemoveCue { cue_id } => {
@@ -217,9 +266,10 @@ impl ShowModelManager {
                 }
             }
             ModelCommand::MoveCue { cue_id, position } => {
-                if let Err(e) = self
-                    .move_cues_at_position(HashSet::from([cue_id]), position)
-                    .await
+                let mut model_lock = self.model.write().await;
+                let mut model = RollbackGuard::from(&mut model_lock.cue_list);
+                if let Err(e) =
+                    Self::move_cues_at_position(model.cue_list, HashSet::from([cue_id]), position)
                 {
                     self.send_event(BackendEvent::OperationFailed {
                         error: BackendError::CueEdit {
@@ -228,13 +278,16 @@ impl ShowModelManager {
                     });
                     return;
                 }
+                model.success = true;
                 self.modify_status.store(true, Ordering::Release);
                 self.send_event(BackendEvent::CueListUpdated {
-                    cue_list: self.model.read().await.cue_list.clone(),
+                    cue_list: model.cue_list.clone(),
                 });
             }
             ModelCommand::MoveCues { cue_ids, position } => {
-                if let Err(e) = self.move_cues_at_position(cue_ids, position).await {
+                let mut model_lock = self.model.write().await;
+                let mut model = RollbackGuard::from(&mut model_lock.cue_list);
+                if let Err(e) = Self::move_cues_at_position(model.cue_list, cue_ids, position) {
                     self.send_event(BackendEvent::OperationFailed {
                         error: BackendError::CueEdit {
                             message: format!("Failed to move cues, {}.", e),
@@ -242,10 +295,10 @@ impl ShowModelManager {
                     });
                     return;
                 }
+                model.success = true;
                 self.modify_status.store(true, Ordering::Release);
-
                 self.send_event(BackendEvent::CueListUpdated {
-                    cue_list: self.model.read().await.cue_list.clone(),
+                    cue_list: model.cue_list.clone(),
                 });
             }
             ModelCommand::RenumberCues {
@@ -510,10 +563,6 @@ impl ShowModelManager {
         }
     }
 
-    async fn is_cue_exists(&self, cue_id: &Uuid) -> bool {
-        self.read().await.cue_list.cues.contains_key(cue_id)
-    }
-
     async fn remove_cues_by_id(&self, cue_ids: HashSet<Uuid>) -> HashSet<Uuid> {
         let mut model = self.model.write().await;
         let mut removed_cues = HashSet::new();
@@ -608,16 +657,14 @@ impl ShowModelManager {
         Ok(())
     }
 
-    async fn move_cues_at_position(
-        &self,
+    fn move_cues_at_position(
+        cue_list: &mut CueList,
         mut cue_ids: HashSet<Uuid>,
         position: InsertPosition,
     ) -> anyhow::Result<()> {
-        let mut model_guard = self.model.write().await;
-        let mut model = RollbackGuard::from(&mut model_guard.cue_list);
         let mut move_ids = Vec::new();
 
-        let mut queue: VecDeque<_> = model.cue_list.root_ids.iter().rev().copied().collect();
+        let mut queue: VecDeque<_> = cue_list.root_ids.iter().rev().copied().collect();
         while let Some(target_id) = queue.pop_back() {
             if cue_ids.remove(&target_id) {
                 move_ids.push(target_id);
@@ -625,7 +672,7 @@ impl ShowModelManager {
                 if cue_ids.is_empty() {
                     break;
                 }
-            } else if let Some(cue) = model.cue_list.cues.get(&target_id)
+            } else if let Some(cue) = cue_list.cues.get(&target_id)
                 && let CueParam::Group { children, .. } = &cue.params
             {
                 queue.extend(children.iter().rev());
@@ -638,26 +685,21 @@ impl ShowModelManager {
         let move_set: HashSet<Uuid> = move_ids.iter().copied().collect();
 
         for id in &move_ids {
-            if let Some(parent_id) = model.cue_list.cues.get(id).and_then(|cue| cue.parent_id) {
-                if let Some(parent) = model.cue_list.cues.get_mut(&parent_id)
+            if let Some(parent_id) = cue_list.cues.get(id).and_then(|cue| cue.parent_id) {
+                if let Some(parent) = cue_list.cues.get_mut(&parent_id)
                     && let CueParam::Group { children, .. } = &mut parent.params
                 {
                     children.retain(|x| !move_set.contains(x));
                 }
             } else {
-                model.cue_list.root_ids.retain(|x| !move_set.contains(x));
+                cue_list.root_ids.retain(|x| !move_set.contains(x));
             }
         }
 
         let (new_parent_id, start_idx) = match position {
             InsertPosition::Before { target } => {
-                if let Some(parent_id) = model
-                    .cue_list
-                    .cues
-                    .get(&target)
-                    .and_then(|cue| cue.parent_id)
-                {
-                    if let Some(parent) = model.cue_list.cues.get(&parent_id)
+                if let Some(parent_id) = cue_list.cues.get(&target).and_then(|cue| cue.parent_id) {
+                    if let Some(parent) = cue_list.cues.get(&parent_id)
                         && let CueParam::Group { children, .. } = &parent.params
                         && let Some(index) = children.iter().position(|&id| id == target)
                     {
@@ -666,8 +708,7 @@ impl ShowModelManager {
                         return Err(anyhow::anyhow!("Invalid tree structure"));
                     }
                 } else {
-                    if let Some(index) = model.cue_list.root_ids.iter().position(|&id| id == target)
-                    {
+                    if let Some(index) = cue_list.root_ids.iter().position(|&id| id == target) {
                         (None, index)
                     } else {
                         return Err(anyhow::anyhow!("Invalid tree structure"));
@@ -675,13 +716,8 @@ impl ShowModelManager {
                 }
             }
             InsertPosition::After { target } => {
-                if let Some(parent_id) = model
-                    .cue_list
-                    .cues
-                    .get(&target)
-                    .and_then(|cue| cue.parent_id)
-                {
-                    if let Some(parent) = model.cue_list.cues.get_mut(&parent_id)
+                if let Some(parent_id) = cue_list.cues.get(&target).and_then(|cue| cue.parent_id) {
+                    if let Some(parent) = cue_list.cues.get_mut(&parent_id)
                         && let CueParam::Group { children, .. } = &mut parent.params
                         && let Some(mut index) = children.iter().position(|&id| id == target)
                     {
@@ -691,9 +727,7 @@ impl ShowModelManager {
                         return Err(anyhow::anyhow!("Invalid tree structure"));
                     }
                 } else {
-                    if let Some(mut index) =
-                        model.cue_list.root_ids.iter().position(|&id| id == target)
-                    {
+                    if let Some(mut index) = cue_list.root_ids.iter().position(|&id| id == target) {
                         index += 1;
                         (None, index)
                     } else {
@@ -703,7 +737,7 @@ impl ShowModelManager {
             }
             InsertPosition::Inside { target, index } => {
                 if let Some(parent_id) = target {
-                    if let Some(parent) = model.cue_list.cues.get_mut(&parent_id)
+                    if let Some(parent) = cue_list.cues.get_mut(&parent_id)
                         && let CueParam::Group { children, .. } = &mut parent.params
                     {
                         let idx = match index {
@@ -717,9 +751,9 @@ impl ShowModelManager {
                     }
                 } else {
                     let idx = match index {
-                        Some(idx) if idx <= model.cue_list.root_ids.len() => idx,
+                        Some(idx) if idx <= cue_list.root_ids.len() => idx,
                         Some(_) => return Err(anyhow::anyhow!("insert index out of range.")),
-                        None => model.cue_list.root_ids.len(),
+                        None => cue_list.root_ids.len(),
                     };
                     (None, idx)
                 }
@@ -733,82 +767,61 @@ impl ShowModelManager {
                     "Cannot move a cue into its own descendant."
                 ));
             }
-            ancestor_id = model
-                .cue_list
-                .cues
-                .get(&ancestor)
-                .and_then(|cue| cue.parent_id);
+            ancestor_id = cue_list.cues.get(&ancestor).and_then(|cue| cue.parent_id);
         }
 
         for id in &move_ids {
-            if let Some(cue) = model.cue_list.cues.get_mut(id) {
+            if let Some(cue) = cue_list.cues.get_mut(id) {
                 cue.parent_id = new_parent_id;
             }
         }
 
         if let Some(pid) = new_parent_id {
-            if let Some(parent) = model.cue_list.cues.get_mut(&pid)
+            if let Some(parent) = cue_list.cues.get_mut(&pid)
                 && let CueParam::Group { children, .. } = &mut parent.params
             {
                 children.splice(start_idx..start_idx, move_ids);
             }
         } else {
-            model
-                .cue_list
-                .root_ids
-                .splice(start_idx..start_idx, move_ids);
+            cue_list.root_ids.splice(start_idx..start_idx, move_ids);
         }
 
-        model.success = true;
         Ok(())
     }
 
-    async fn insert_cues_at_position(
-        &self,
+    fn insert_cues_at_position(
+        cue_list: &mut CueList,
         insert_cues: Vec<Cue>,
         position: InsertPosition,
     ) -> anyhow::Result<()> {
         let insert_ids = insert_cues.iter().map(|cue| cue.id);
-        let mut model = self.model.write().await;
         match position {
             InsertPosition::Before { target } => {
-                if let Some(parent_id) = model
-                    .cue_list
-                    .cues
-                    .get(&target)
-                    .and_then(|cue| cue.parent_id)
-                {
-                    if let Some(parent) = model.cue_list.cues.get_mut(&parent_id)
+                if let Some(parent_id) = cue_list.cues.get(&target).and_then(|cue| cue.parent_id) {
+                    if let Some(parent) = cue_list.cues.get_mut(&parent_id)
                         && let CueParam::Group { children, .. } = &mut parent.params
                         && let Some(index) = children.iter().position(|&id| id == target)
                     {
                         children.splice(index..index, insert_ids);
-                        model
-                            .cue_list
-                            .cues
-                            .extend(insert_cues.into_iter().map(|mut cue| {
-                                cue.parent_id = Some(parent_id);
-                                if let CueParam::Group { children, .. } = &mut cue.params {
-                                    children.clear();
-                                }
-                                (cue.id, cue)
-                            }));
+                        cue_list.cues.extend(insert_cues.into_iter().map(|mut cue| {
+                            cue.parent_id = Some(parent_id);
+                            if let CueParam::Group { children, .. } = &mut cue.params {
+                                children.clear();
+                            }
+                            (cue.id, cue)
+                        }));
                         return Ok(());
                     }
                 } else {
-                    if let Some(index) = model.cue_list.root_ids.iter().position(|&id| id == target)
-                    {
-                        model.cue_list.root_ids.splice(index..index, insert_ids);
-                        model
-                            .cue_list
-                            .cues
-                            .extend(insert_cues.into_iter().map(|mut cue| {
-                                cue.parent_id = None;
-                                if let CueParam::Group { children, .. } = &mut cue.params {
-                                    children.clear();
-                                }
-                                (cue.id, cue)
-                            }));
+                    if let Some(index) = cue_list.root_ids.iter().position(|&id| id == target) {
+                        cue_list.root_ids.splice(index..index, insert_ids);
+                        cue_list.cues.extend(insert_cues.into_iter().map(|mut cue| {
+                            cue.parent_id = None;
+                            if let CueParam::Group { children, .. } = &mut cue.params {
+                                children.clear();
+                            }
+                            (cue.id, cue)
+                        }));
                         return Ok(());
                     }
                 }
@@ -816,46 +829,33 @@ impl ShowModelManager {
                 Err(anyhow::anyhow!("target id not found."))
             }
             InsertPosition::After { target } => {
-                if let Some(parent_id) = model
-                    .cue_list
-                    .cues
-                    .get(&target)
-                    .and_then(|cue| cue.parent_id)
-                {
-                    if let Some(parent) = model.cue_list.cues.get_mut(&parent_id)
+                if let Some(parent_id) = cue_list.cues.get(&target).and_then(|cue| cue.parent_id) {
+                    if let Some(parent) = cue_list.cues.get_mut(&parent_id)
                         && let CueParam::Group { children, .. } = &mut parent.params
                         && let Some(mut index) = children.iter().position(|&id| id == target)
                     {
                         index += 1;
                         children.splice(index..index, insert_ids);
-                        model
-                            .cue_list
-                            .cues
-                            .extend(insert_cues.into_iter().map(|mut cue| {
-                                cue.parent_id = Some(parent_id);
-                                if let CueParam::Group { children, .. } = &mut cue.params {
-                                    children.clear();
-                                }
-                                (cue.id, cue)
-                            }));
+                        cue_list.cues.extend(insert_cues.into_iter().map(|mut cue| {
+                            cue.parent_id = Some(parent_id);
+                            if let CueParam::Group { children, .. } = &mut cue.params {
+                                children.clear();
+                            }
+                            (cue.id, cue)
+                        }));
                         return Ok(());
                     }
                 } else {
-                    if let Some(mut index) =
-                        model.cue_list.root_ids.iter().position(|&id| id == target)
-                    {
+                    if let Some(mut index) = cue_list.root_ids.iter().position(|&id| id == target) {
                         index += 1;
-                        model.cue_list.root_ids.splice(index..index, insert_ids);
-                        model
-                            .cue_list
-                            .cues
-                            .extend(insert_cues.into_iter().map(|mut cue| {
-                                cue.parent_id = None;
-                                if let CueParam::Group { children, .. } = &mut cue.params {
-                                    children.clear();
-                                }
-                                (cue.id, cue)
-                            }));
+                        cue_list.root_ids.splice(index..index, insert_ids);
+                        cue_list.cues.extend(insert_cues.into_iter().map(|mut cue| {
+                            cue.parent_id = None;
+                            if let CueParam::Group { children, .. } = &mut cue.params {
+                                children.clear();
+                            }
+                            (cue.id, cue)
+                        }));
                         return Ok(());
                     }
                 }
@@ -863,7 +863,7 @@ impl ShowModelManager {
             }
             InsertPosition::Inside { target, index } => {
                 if let Some(parent_id) = target {
-                    if let Some(parent) = model.cue_list.cues.get_mut(&parent_id)
+                    if let Some(parent) = cue_list.cues.get_mut(&parent_id)
                         && let CueParam::Group { children, .. } = &mut parent.params
                     {
                         let idx = match index {
@@ -872,37 +872,31 @@ impl ShowModelManager {
                             None => children.len(),
                         };
                         children.splice(idx..idx, insert_ids);
-                        model
-                            .cue_list
-                            .cues
-                            .extend(insert_cues.into_iter().map(|mut cue| {
-                                cue.parent_id = Some(parent_id);
-                                if let CueParam::Group { children, .. } = &mut cue.params {
-                                    children.clear();
-                                }
-                                (cue.id, cue)
-                            }));
+                        cue_list.cues.extend(insert_cues.into_iter().map(|mut cue| {
+                            cue.parent_id = Some(parent_id);
+                            if let CueParam::Group { children, .. } = &mut cue.params {
+                                children.clear();
+                            }
+                            (cue.id, cue)
+                        }));
                         Ok(())
                     } else {
                         Err(anyhow::anyhow!("target id not found."))
                     }
                 } else {
                     let idx = match index {
-                        Some(idx) if idx <= model.cue_list.root_ids.len() => idx,
+                        Some(idx) if idx <= cue_list.root_ids.len() => idx,
                         Some(_) => return Err(anyhow::anyhow!("insert index out of range.")),
-                        None => model.cue_list.root_ids.len(),
+                        None => cue_list.root_ids.len(),
                     };
-                    model.cue_list.root_ids.splice(idx..idx, insert_ids);
-                    model
-                        .cue_list
-                        .cues
-                        .extend(insert_cues.into_iter().map(|mut cue| {
-                            cue.parent_id = None;
-                            if let CueParam::Group { children, .. } = &mut cue.params {
-                                children.clear();
-                            }
-                            (cue.id, cue)
-                        }));
+                    cue_list.root_ids.splice(idx..idx, insert_ids);
+                    cue_list.cues.extend(insert_cues.into_iter().map(|mut cue| {
+                        cue.parent_id = None;
+                        if let CueParam::Group { children, .. } = &mut cue.params {
+                            children.clear();
+                        }
+                        (cue.id, cue)
+                    }));
                     Ok(())
                 }
             }
