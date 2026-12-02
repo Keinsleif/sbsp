@@ -20,7 +20,7 @@ use crate::fl;
 use crate::platform::text_prompt::InputMode;
 use crate::widgets::divider;
 use crate::widgets::field::{self, tap_prompt};
-use crate::widgets::icon::{Icon, glyph, icon};
+use crate::widgets::icon::{Icon, glyph};
 use crate::widgets::inputs::{
     PanningFader, VolumeFader, labeled, panning_fader, time_input, volume_fader,
 };
