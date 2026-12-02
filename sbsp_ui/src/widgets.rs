@@ -15,6 +15,7 @@ pub mod min_width;
 pub mod modal;
 pub mod progress;
 pub mod scroll_space;
+pub mod tap_prompt;
 pub mod toast;
 pub mod touch_gate;
 pub mod tree_guide;

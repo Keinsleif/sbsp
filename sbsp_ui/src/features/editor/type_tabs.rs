@@ -17,9 +17,10 @@ use crate::domain::cue_edit::{self, FadeSlot, GroupModeKind};
 use crate::domain::field::TimeSpec;
 use crate::domain::flat_list::FlatCueEntry;
 use crate::fl;
+use crate::platform::text_prompt::InputMode;
 use crate::widgets::divider;
-use crate::widgets::field;
-use crate::widgets::icon::{Icon, glyph};
+use crate::widgets::field::{self, tap_prompt};
+use crate::widgets::icon::{Icon, glyph, icon};
 use crate::widgets::inputs::{
     PanningFader, VolumeFader, labeled, panning_fader, time_input, volume_fader,
 };
@@ -41,19 +42,20 @@ pub(super) fn audio<'a>(ctx: &Context<'a>, cue: &'a Cue) -> Element<'a, Message>
     };
     let enabled = !ctx.is_active;
 
-    let target: Element<'a, field::Message> = crate::widgets::field::text_field(
+    let target_label = fl!("main-bottom-editor-audio-target-file");
+    let target_shown = audio.target.to_string_lossy();
+    let target: Element<'a, field::Message> = tap_prompt(
+        crate::widgets::field::text_field(AUDIO_TARGET, &target_shown, ctx.drafts, enabled)
+            .align_x(Horizontal::Center)
+            .width(Length::Fill),
         AUDIO_TARGET,
-        &audio.target.to_string_lossy(),
+        &target_label,
+        &target_shown,
         ctx.drafts,
+        InputMode::Text,
         enabled,
-    )
-    .align_x(Horizontal::Center)
-    .width(Length::Fill)
-    .into();
-    let target = labeled(
-        Some(&fl!("main-bottom-editor-audio-target-file")),
-        target.map(Message::Field),
     );
+    let target = labeled(Some(&target_label), target.map(Message::Field));
     let pick = button(glyph(Icon::FileMusic, 20.0))
         .style(button::secondary)
         .on_press_maybe(enabled.then_some(Message::PickAudio));

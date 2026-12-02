@@ -12,6 +12,7 @@ pub mod logging;
 #[cfg(all(target_os = "macos", backend))]
 pub mod native_menu;
 pub mod power;
+pub mod text_prompt;
 pub mod time;
 #[cfg(installer)]
 pub mod update;

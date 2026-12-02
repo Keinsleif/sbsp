@@ -30,7 +30,8 @@ use crate::domain::field::{Commit, NumberSpec, commit_number, step_number};
 use crate::fl;
 use crate::state::preferences::Preferences;
 use crate::widgets::divider;
-use crate::widgets::field::{self, Drafts, FieldId, Outcome, text_field};
+use crate::platform::text_prompt::InputMode;
+use crate::widgets::field::{self, Drafts, FieldId, Outcome, tap_prompt, text_field};
 use crate::widgets::inputs::{NumberInput, labeled, number_input};
 
 const SHOW_NAME: FieldId = FieldId("settings.show-name");
@@ -525,11 +526,16 @@ fn text_row<'a>(
     help: Option<String>,
     drafts: &Drafts,
 ) -> Element<'a, Message> {
-    let input = labeled(
-        Some(label.as_str()),
+    let field = tap_prompt(
         text_field(id, shown, drafts, true).width(Length::Fill),
-    )
-    .map(Message::Field);
+        id,
+        &label,
+        shown,
+        drafts,
+        InputMode::Text,
+        true,
+    );
+    let input = labeled(Some(label.as_str()), field).map(Message::Field);
 
     match help {
         Some(help) => column![input, muted(help)].spacing(2).into(),

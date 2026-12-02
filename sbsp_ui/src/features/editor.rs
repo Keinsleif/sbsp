@@ -36,11 +36,13 @@ use crate::domain::field::{Commit, commit_volume};
 use crate::domain::flat_list::FlatCueEntry;
 use crate::features::viewer::TimeRange;
 use crate::fl;
+use crate::platform::text_prompt::{InputMode, Spec};
 use crate::state::model::ShowModelState;
 use crate::widgets::field::{
-    self, Drafts, FieldId, Outcome, text_field, text_field_with_placeholder,
+    self, Drafts, FieldId, Outcome, tap_prompt, text_field, text_field_with_placeholder,
 };
 use crate::widgets::inputs::{DoubleRelease, FaderMessage, labeled, time_input};
+use crate::widgets::tap_prompt::tap_to_prompt;
 use crate::widgets::{divider, waveform_editor};
 
 mod parts;
@@ -776,10 +778,17 @@ fn basics<'a>(
     let drafts = ctx.drafts;
     let spec = TimeSpec::default();
 
-    let number: Element<'a, field::Message> = text_field(NUMBER, &cue.number, drafts, true)
-        .align_x(iced::alignment::Horizontal::Center)
-        .into();
-    let number = labeled(Some(&fl!("main-number")), number.map(Message::Field));
+    let number_label = fl!("main-number");
+    let number: Element<'a, field::Message> = tap_prompt(
+        text_field(NUMBER, &cue.number, drafts, true).align_x(iced::alignment::Horizontal::Center),
+        NUMBER,
+        &number_label,
+        &cue.number,
+        drafts,
+        InputMode::Text,
+        true,
+    );
+    let number = labeled(Some(&number_label), number.map(Message::Field));
 
     let duration = time_input(
         DURATION,
@@ -824,29 +833,55 @@ fn basics<'a>(
         .spacing(4)
         .width(Length::Fixed(160.0));
 
-    let name: Element<'a, field::Message> = text_field_with_placeholder(
-        NAME,
-        &display_name(
-            &Cue {
-                name: None,
-                ..cue.clone()
-            },
-            &ctx.model.cue_list.cues,
-            ctx.name_format,
+    let name_label = fl!("main-name");
+    let name_shown = cue.name.as_deref().unwrap_or("");
+    let name: Element<'a, field::Message> = tap_prompt(
+        text_field_with_placeholder(
+            NAME,
+            &display_name(
+                &Cue {
+                    name: None,
+                    ..cue.clone()
+                },
+                &ctx.model.cue_list.cues,
+                ctx.name_format,
+            ),
+            name_shown,
+            drafts,
+            true,
         ),
-        cue.name.as_deref().unwrap_or(""),
+        NAME,
+        &name_label,
+        name_shown,
         drafts,
+        InputMode::Text,
         true,
-    )
-    .into();
-    let name = labeled(Some(&fl!("main-name")), name.map(Message::Field));
+    );
+    let name = labeled(Some(&name_label), name.map(Message::Field));
 
+    // A tap of a finger asks the browser for the whole text (see
+    // `widgets::tap_prompt`); the answer ends the edit like the other fields.
+    let notes_label = fl!("main-notes");
+    let notes_editor: Element<'a, Message> = text_editor(&editor.notes)
+        .id(NOTES.0)
+        .on_action(Message::Notes)
+        .height(Length::Fill)
+        .into();
     let notes = labeled(
-        Some(&fl!("main-notes")),
-        text_editor(&editor.notes)
-            .id(NOTES.0)
-            .on_action(Message::Notes)
-            .height(Length::Fill),
+        Some(&notes_label),
+        tap_to_prompt(
+            notes_editor,
+            Message::Field(field::Message::Prompt(
+                NOTES,
+                Spec {
+                    title: notes_label.clone(),
+                    value: plain(editor.notes.text()),
+                    secure: false,
+                    multiline: true,
+                    input_mode: InputMode::Text,
+                },
+            )),
+        ),
     );
 
     // The cue to continue with: any other cue, or the next in the list.

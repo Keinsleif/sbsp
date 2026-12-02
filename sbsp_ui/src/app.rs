@@ -1750,6 +1750,18 @@ impl State {
     /// connection is made.
     #[cfg(client)]
     fn handle_connect(&mut self, message: connect::Message) -> Task<Message> {
+        // A tap of a finger on a field: the browser is asked for the text.
+        if let connect::Message::Edit(target) = message {
+            let spec = self.connect.prompt_spec(target);
+            return Task::perform(
+                crate::platform::text_prompt::open(spec),
+                move |text| match text {
+                    Some(text) => Message::Connect(target.typed(text)),
+                    None => Message::Nothing,
+                },
+            );
+        }
+
         let Some(request) = self.connect.update(message) else {
             return Task::none();
         };
