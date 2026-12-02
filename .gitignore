@@ -26,6 +26,7 @@ dist-ssr
 # tmp files
 /stats.html
 
+dist
 /target
 
 *.bak
