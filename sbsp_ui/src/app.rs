@@ -28,6 +28,7 @@ use crate::platform::power::{self, KeepAwake};
 use crate::platform::time::{Duration, Instant};
 #[cfg(installer)]
 use crate::platform::update;
+#[cfg(backend)]
 use crate::settings::manager::SettingsManager;
 
 use iced::widget::{column, container, row};
@@ -522,6 +523,11 @@ impl State {
             }),
         ]);
 
+        #[cfg(backend)]
+        let preferences = Preferences::from(&*settings_manager);
+        #[cfg(not(backend))]
+        let preferences = Preferences::default();
+
         // At most once a day, and only where the app can update itself.
         #[cfg(installer)]
         let boot_task = if update::due(saved.last_update_check.unwrap_or(0), update::now_ms())
@@ -546,7 +552,7 @@ impl State {
             target,
             #[cfg(backend)]
             backend: None,
-            preferences: Preferences::from(&*settings_manager),
+            preferences,
             #[cfg(feature = "host")]
             host_settings: settings_manager,
             #[cfg(client)]
