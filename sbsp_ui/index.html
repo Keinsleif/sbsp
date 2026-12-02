@@ -2,7 +2,7 @@
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
     <title>SBSP</title>
     <link data-trunk rel="icon" type="image/svg+xml" href="assets/icons/remote/icon.svg" />
     <link data-trunk rel="rust" data-bin="sbsp_web" data-cargo-no-default-features data-cargo-features="web" data-wasm-opt="z" data-wasm-opt-params="--all-features" />
@@ -146,12 +146,14 @@
             el.inputMode = options.inputMode;
             el.value = options.value;
             if (!dialog.open) dialog.showModal();
-            el.focus();
-            if (multiline) {
-              el.setSelectionRange(el.value.length, el.value.length);
-            } else {
-              el.select();
-            }
+            requestAnimationFrame(() => {
+              el.focus();
+              if (multiline) {
+                el.setSelectionRange(el.value.length, el.value.length);
+              } else {
+                el.select();
+              }
+            });
           });
       })();
     </script>
