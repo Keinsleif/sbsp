@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 
 use iced::widget::{Space, button, column, container, row, slider, text};
-use iced::{Alignment, Element, Length, Theme};
+use iced::{Alignment, Element, Length, Size, Theme};
 
 use sbsp_backend::controller::state::PlaybackStatus;
 use sbsp_backend::model::cue::{Cue, CueParam, Uuid};
@@ -27,6 +27,24 @@ use crate::widgets::icon::{Icon, colored};
 
 /// The layout is used below this width
 pub const MAX_WIDTH: f32 = 640.0;
+
+/// The layout is used below this height too: a phone held sideways is wider
+/// than `MAX_WIDTH`, but the desktop's editor and bars would leave the list
+/// no height.
+pub const MAX_HEIGHT: f32 = 500.0;
+
+/// The width of the column of the clock and the tabs, sideways.
+const RAIL_WIDTH: f32 = 160.0;
+
+/// Whether a window of this size gets the phone layout.
+pub fn is_phone(size: Size) -> bool {
+    size.width < MAX_WIDTH || size.height < MAX_HEIGHT
+}
+
+/// Whether a window is wider than it is tall.
+pub fn is_landscape(size: Size) -> bool {
+    size.width > size.height
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
@@ -112,29 +130,36 @@ pub fn skip(
 
 /// The clock, the screen, and the bar of screens. `body` is the chosen
 /// screen, already made by the caller (the list and the running cues are
-/// the desktop's views, with their own messages).
+/// the desktop's views, with their own messages). `landscape`: the clock
+/// and the tabs are a column at the left instead of the top and bottom.
 pub fn frame<'a, M: Clone + 'a>(
     clock: ClockTime,
     tab: Tab,
     can_control: bool,
+    landscape: bool,
     body: Element<'a, M>,
     on_tab: impl Fn(Tab) -> M + 'a,
 ) -> Element<'a, M> {
+    let (hour_size, second_size, clock_padding) = if landscape {
+        (32, 22, [8, 8])
+    } else {
+        (56, 36, [16, 12])
+    };
     let clock = container(
         row![
             text(format!("{:02}:{:02}.", clock.hour, clock.minute))
-                .size(56)
+                .size(hour_size)
                 .line_height(1.0)
                 .font(crate::theme::fonts::MONO),
             text(format!("{:02}", clock.second))
-                .size(36)
+                .size(second_size)
                 .line_height(1.0)
                 .font(crate::theme::fonts::MONO),
         ]
         .align_y(Alignment::End),
     )
     .center_x(Length::Fill)
-    .padding([16, 12]);
+    .padding(clock_padding);
 
     let tab_button = |glyph: Icon, label: String, target: Tab| {
         let selected = tab == target;
@@ -163,31 +188,34 @@ pub fn frame<'a, M: Clone + 'a>(
         .on_press(on_tab(target))
     };
 
-    let mut tabs = row![tab_button(
-        Icon::FormatListBulleted,
-        fl!("main-mobile-list"),
-        Tab::List
-    )];
+    let mut tabs: Vec<Element<'a, M>> = vec![
+        tab_button(Icon::FormatListBulleted, fl!("main-mobile-list"), Tab::List).into(),
+    ];
     if can_control {
-        tabs = tabs.push(tab_button(
-            Icon::Remote,
-            fl!("main-mobile-controls"),
-            Tab::Controls,
-        ));
+        tabs.push(tab_button(Icon::Remote, fl!("main-mobile-controls"), Tab::Controls).into());
     }
-    tabs = tabs.push(tab_button(
-        Icon::Monitor,
-        fl!("main-mobile-active"),
-        Tab::Active,
-    ));
+    tabs.push(tab_button(Icon::Monitor, fl!("main-mobile-active"), Tab::Active).into());
 
-    column![
-        clock,
-        divider::horizontal(),
-        container(body).width(Length::Fill).height(Length::Fill),
-        tabs.spacing(1),
-    ]
-    .into()
+    let body = container(body).width(Length::Fill).height(Length::Fill);
+
+    if landscape {
+        let rail = column![
+            clock,
+            divider::horizontal(),
+            Space::new().height(Length::Fill),
+            column(tabs).spacing(1),
+        ]
+        .width(RAIL_WIDTH);
+        row![rail, divider::vertical(), body].into()
+    } else {
+        column![
+            clock,
+            divider::horizontal(),
+            body,
+            row(tabs).spacing(1)
+        ]
+        .into()
+    }
 }
 
 /// What the controls screen shows.
@@ -210,7 +238,9 @@ pub struct Playing {
     pub repeating: bool,
 }
 
-pub fn controls<'a>(c: Controls) -> Element<'a, Message> {
+/// `landscape`: two columns side by side, the cue and the skips at the
+/// left, the playback at the right.
+pub fn controls<'a>(c: Controls, landscape: bool) -> Element<'a, Message> {
     let status = c.status;
 
     let skips = row![
@@ -321,12 +351,29 @@ pub fn controls<'a>(c: Controls) -> Element<'a, Message> {
     ]
     .spacing(2);
 
+    let title = text(c.title).size(20);
+    let duration = row![
+        Space::new().width(Length::Fill),
+        text(format_seconds(c.duration)).font(crate::theme::fonts::MONO),
+    ];
+
+    if landscape {
+        return row![
+            column![title, duration, skips]
+                .spacing(12)
+                .width(Length::FillPortion(1)),
+            column![Space::new().height(Length::Fill), bar, times, seeks, buttons]
+                .spacing(12)
+                .width(Length::FillPortion(1)),
+        ]
+        .spacing(16)
+        .padding(12)
+        .into();
+    }
+
     column![
-        text(c.title).size(20),
-        row![
-            Space::new().width(Length::Fill),
-            text(format_seconds(c.duration)).font(crate::theme::fonts::MONO),
-        ],
+        title,
+        duration,
         skips,
         Space::new().height(Length::Fill),
         bar,
@@ -403,6 +450,21 @@ fn key<'a>(
 mod tests {
     use super::*;
     use crate::settings::TemplateSettings;
+
+    #[test]
+    fn a_phone_is_narrow_or_short() {
+        let phone = |w, h| is_phone(Size::new(w, h));
+        assert!(phone(393.0, 852.0));
+        assert!(phone(852.0, 393.0));
+        assert!(!phone(1280.0, 800.0));
+        assert!(!phone(768.0, 1024.0));
+    }
+
+    #[test]
+    fn landscape_is_wider_than_tall() {
+        assert!(is_landscape(Size::new(852.0, 393.0)));
+        assert!(!is_landscape(Size::new(393.0, 852.0)));
+    }
 
     fn wait(id: Uuid) -> Cue {
         let mut cue = TemplateSettings::default().wait;

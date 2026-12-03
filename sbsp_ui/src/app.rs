@@ -3564,6 +3564,7 @@ impl State {
                         can_paste: !self.clipboard.is_empty(),
                         drag: self.cue_drag.as_ref(),
                     }),
+                    cue_list::ListLayout::Desktop,
                 ),
                 self.cue_view,
                 cue_list::min_width(&self.ui.column_widths),
@@ -3640,7 +3641,7 @@ impl State {
     }
 
     /// The main screen of a phone.
-    fn mobile_view(&self) -> Element<'_, Message> {
+    fn mobile_view(&self, landscape: bool) -> Element<'_, Message> {
         let can_control = self
             .ui
             .permission
@@ -3655,12 +3656,15 @@ impl State {
                     &self.assets,
                     &self.preferences.name_format,
                     None,
+                    cue_list::ListLayout::Phone,
                 ),
                 self.cue_view,
                 0.0,
             )
             .map(Message::CueList),
-            mobile::Tab::Controls => mobile::controls(self.mobile_controls()).map(Message::Mobile),
+            mobile::Tab::Controls => {
+                mobile::controls(self.mobile_controls(), landscape).map(Message::Mobile)
+            }
             mobile::Tab::Active => side_bar::active_cues(
                 &self.model,
                 &self.ui,
@@ -3669,7 +3673,7 @@ impl State {
             )
             .map(Message::SideBar),
         };
-        mobile::frame(self.clock, tab, can_control, body, |tab| {
+        mobile::frame(self.clock, tab, can_control, landscape, body, |tab| {
             Message::Mobile(mobile::Message::Tab(tab))
         })
     }
@@ -3788,8 +3792,8 @@ impl State {
         // one it has however narrow the window is).
         let content: Element<'_, Message> = if cfg!(target_arch = "wasm32") {
             iced::widget::responsive(move |size| {
-                if size.width < mobile::MAX_WIDTH {
-                    self.mobile_view()
+                if mobile::is_phone(size) {
+                    self.mobile_view(mobile::is_landscape(size))
                 } else {
                     self.desktop_view()
                 }
