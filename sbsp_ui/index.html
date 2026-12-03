@@ -123,6 +123,10 @@
           finish(null);
         });
         input.addEventListener("keydown", (event) => {
+          // ignore IME composition
+          if (event.isComposing || event.keyCode === 229) {
+            return;
+          }
           if (event.key === "Enter") {
             event.preventDefault();
             finish(input.value);
