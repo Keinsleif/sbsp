@@ -157,10 +157,12 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TapPrompt<'_, Message>
         viewport: &Rectangle,
     ) {
         if let Event::Touch(touch_event) = event {
+            let translated_event = translate_touch(touch_event, cursor, viewport);
+            let visible_bounds = visible_field_bounds(layout.bounds(), viewport);
             match tree
                 .state
                 .downcast_mut::<Tap>()
-                .step(touch_event, layout.bounds())
+                .step(&translated_event, visible_bounds)
             {
                 Step::Pass => {}
                 Step::Swallow => {
@@ -241,6 +243,51 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for TapPrompt<'_, Message>
             translation,
         )
     }
+}
+
+/// Convert the screen coordinates of a touch event into the same content
+/// coordinate system as `layout.bounds()`.
+fn translate_touch(
+    event: &touch::Event,
+    cursor: mouse::Cursor,
+    viewport: &Rectangle,
+) -> touch::Event {
+    let offset = match *event {
+        touch::Event::FingerPressed { position, .. }
+        | touch::Event::FingerMoved { position, .. }
+        | touch::Event::FingerLifted { position, .. }
+        | touch::Event::FingerLost { position, .. } => {
+            if let Some(cursor_pos) = cursor.position() {
+                cursor_pos - position
+            } else {
+                Vector::new(viewport.x, viewport.y)
+            }
+        }
+    };
+
+    match *event {
+        touch::Event::FingerPressed { id, position } => touch::Event::FingerPressed {
+            id,
+            position: position + offset,
+        },
+        touch::Event::FingerMoved { id, position } => touch::Event::FingerMoved {
+            id,
+            position: position + offset,
+        },
+        touch::Event::FingerLifted { id, position } => touch::Event::FingerLifted {
+            id,
+            position: position + offset,
+        },
+        touch::Event::FingerLost { id, position } => touch::Event::FingerLost {
+            id,
+            position: position + offset,
+        },
+    }
+}
+
+/// Returns the intersection of the field's layout area and the visible viewport.
+fn visible_field_bounds(bounds: Rectangle, viewport: &Rectangle) -> Rectangle {
+    bounds.intersection(viewport).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -340,5 +387,116 @@ mod tests {
         assert_eq!(tap.step(&moved(2, OUTSIDE), FIELD), Step::Pass);
         assert_eq!(tap.step(&lifted(2, INSIDE), FIELD), Step::Pass);
         assert_eq!(tap.step(&lifted(1, INSIDE), FIELD), Step::Tap);
+    }
+
+    #[test]
+    fn scrolled_tap_hits_field_when_cursor_is_translated() {
+        let mut tap = Tap::default();
+        // On the layout, the field is located at y = 300.0–320.0.
+        let field = Rectangle {
+            x: 100.0,
+            y: 300.0,
+            width: 80.0,
+            height: 20.0,
+        };
+        // Scrolled down by 200px (y = 110.0 on the screen corresponds to y = 310.0 within the content)
+        let viewport = Rectangle {
+            x: 0.0,
+            y: 200.0,
+            width: 400.0,
+            height: 300.0,
+        };
+        let screen_pos = Point::new(120.0, 110.0);
+        let translated_cursor = mouse::Cursor::Available(Point::new(120.0, 310.0));
+
+        let visible_bounds = visible_field_bounds(field, &viewport);
+        let p = translate_touch(&pressed(1, screen_pos), translated_cursor, &viewport);
+        let l = translate_touch(&lifted(1, screen_pos), translated_cursor, &viewport);
+
+        assert_eq!(tap.step(&p, visible_bounds), Step::Swallow);
+        assert_eq!(tap.step(&l, visible_bounds), Step::Tap);
+    }
+
+    #[test]
+    fn scrolled_tap_falls_back_to_viewport_offset_when_cursor_unavailable() {
+        let mut tap = Tap::default();
+        let field = Rectangle {
+            x: 100.0,
+            y: 300.0,
+            width: 80.0,
+            height: 20.0,
+        };
+        let viewport = Rectangle {
+            x: 0.0,
+            y: 200.0,
+            width: 400.0,
+            height: 300.0,
+        };
+        let screen_pos = Point::new(120.0, 110.0);
+        let unavailable_cursor = mouse::Cursor::Unavailable;
+
+        let visible_bounds = visible_field_bounds(field, &viewport);
+        let p = translate_touch(&pressed(1, screen_pos), unavailable_cursor, &viewport);
+        let l = translate_touch(&lifted(1, screen_pos), unavailable_cursor, &viewport);
+
+        assert_eq!(tap.step(&p, visible_bounds), Step::Swallow);
+        assert_eq!(tap.step(&l, visible_bounds), Step::Tap);
+    }
+
+    #[test]
+    fn tap_on_unscrolled_position_does_not_hit_scrolled_out_field() {
+        let mut tap = Tap::default();
+        // A field that was located at y = 100.0–120.0 before scrolling
+        let scrolled_out_field = FIELD;
+        // Because it was scrolled down 200px, this field is outside the viewport.
+        let viewport = Rectangle {
+            x: 0.0,
+            y: 200.0,
+            width: 400.0,
+            height: 300.0,
+        };
+        // Tap y = 110.0 (the original position) on the screen.
+        let screen_pos = INSIDE;
+        let translated_cursor = mouse::Cursor::Available(Point::new(120.0, 310.0));
+
+        let visible_bounds = visible_field_bounds(scrolled_out_field, &viewport);
+        let p = translate_touch(&pressed(1, screen_pos), translated_cursor, &viewport);
+        let l = translate_touch(&lifted(1, screen_pos), translated_cursor, &viewport);
+
+        assert_eq!(tap.step(&p, visible_bounds), Step::Pass);
+        assert_eq!(tap.step(&l, visible_bounds), Step::Pass);
+    }
+
+    #[test]
+    fn partially_clipped_field_only_accepts_taps_inside_viewport() {
+        let mut tap = Tap::default();
+        // Field spanning y = 190.0–210.0 (the upper half, 190–200, is cut off outside the viewport)
+        let field = Rectangle {
+            x: 100.0,
+            y: 190.0,
+            width: 80.0,
+            height: 20.0,
+        };
+        let viewport = Rectangle {
+            x: 0.0,
+            y: 200.0,
+            width: 400.0,
+            height: 300.0,
+        };
+        let visible_bounds = visible_field_bounds(field, &viewport);
+
+        // Taps in the upper, partially cut-off portion (content coordinate y = 195.0, screen coordinate y = -5.0) are ignored.
+        let clipped_screen = Point::new(120.0, -5.0);
+        let clipped_cursor = mouse::Cursor::Available(Point::new(120.0, 195.0));
+        let p_clipped = translate_touch(&pressed(1, clipped_screen), clipped_cursor, &viewport);
+        assert_eq!(tap.step(&p_clipped, visible_bounds), Step::Pass);
+
+        // Taps on the visible lower half (content coordinate y = 205.0, screen coordinate y = 5.0) are valid.
+        let visible_screen = Point::new(120.0, 5.0);
+        let visible_cursor = mouse::Cursor::Available(Point::new(120.0, 205.0));
+        let p_visible = translate_touch(&pressed(2, visible_screen), visible_cursor, &viewport);
+        let l_visible = translate_touch(&lifted(2, visible_screen), visible_cursor, &viewport);
+        assert_eq!(tap.step(&p_visible, visible_bounds), Step::Swallow);
+        assert_eq!(tap.step(&l_visible, visible_bounds), Step::Tap);
     }
 }
