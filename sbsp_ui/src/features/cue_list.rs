@@ -40,6 +40,7 @@ use crate::widgets::divider;
 use crate::widgets::grab::grab;
 use crate::widgets::icon::{Icon, Tone, icon, toned};
 use crate::widgets::progress;
+use crate::widgets::tap::tap;
 use crate::widgets::tree_guide::{self, Kind as GuideKind};
 
 /// Rows are a fixed height so the scroll position of any row is just
@@ -927,26 +928,34 @@ fn row_view<'a>(
 
     // The line under the row is part of its height, so a row stays
     // `ROW_HEIGHT` tall (the scroll position is computed from that).
-    let area = mouse_area(column![
+    let line = column![
         container(content)
             .center_y(ROW_HEIGHT - 1.0)
             .width(Length::Fill)
             .style(move |theme: &Theme| row_style(theme, is_selected, is_cursor, color)),
         divider::horizontal(),
-    ])
-    .on_press(row_press(layout, id));
+    ];
 
-    let row: Element<'a, Message> = match edit {
-        Some(edit) => {
-            let can_paste = edit.can_paste;
-            AwContextMenu::new(
-                area.on_enter(Message::Hover(id))
-                    .on_exit(Message::HoverEnd(id)),
-                move || context_menu_view(can_paste),
-            )
-            .into()
+    let row: Element<'a, Message> = match layout {
+        // A phone's list is scrolled by a finger, which a row that answers
+        // the press would keep from starting (and would act on every touch
+        // that starts on it): the row answers a tap instead.
+        ListLayout::Phone => tap(line, row_press(layout, id)),
+        ListLayout::Desktop => {
+            let area = mouse_area(line).on_press(row_press(layout, id));
+            match edit {
+                Some(edit) => {
+                    let can_paste = edit.can_paste;
+                    AwContextMenu::new(
+                        area.on_enter(Message::Hover(id))
+                            .on_exit(Message::HoverEnd(id)),
+                        move || context_menu_view(can_paste),
+                    )
+                    .into()
+                }
+                None => area.into(),
+            }
         }
-        None => area.into(),
     };
     drop_marker(row, is_drop)
 }
