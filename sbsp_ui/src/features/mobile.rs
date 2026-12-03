@@ -188,9 +188,8 @@ pub fn frame<'a, M: Clone + 'a>(
         .on_press(on_tab(target))
     };
 
-    let mut tabs: Vec<Element<'a, M>> = vec![
-        tab_button(Icon::FormatListBulleted, fl!("main-mobile-list"), Tab::List).into(),
-    ];
+    let mut tabs: Vec<Element<'a, M>> =
+        vec![tab_button(Icon::FormatListBulleted, fl!("main-mobile-list"), Tab::List).into()];
     if can_control {
         tabs.push(tab_button(Icon::Remote, fl!("main-mobile-controls"), Tab::Controls).into());
     }
@@ -208,13 +207,7 @@ pub fn frame<'a, M: Clone + 'a>(
         .width(RAIL_WIDTH);
         row![rail, divider::vertical(), body].into()
     } else {
-        column![
-            clock,
-            divider::horizontal(),
-            body,
-            row(tabs).spacing(1)
-        ]
-        .into()
+        column![clock, divider::horizontal(), body, row(tabs).spacing(1)].into()
     }
 }
 
@@ -362,9 +355,15 @@ pub fn controls<'a>(c: Controls, landscape: bool) -> Element<'a, Message> {
             column![title, duration, skips]
                 .spacing(12)
                 .width(Length::FillPortion(1)),
-            column![Space::new().height(Length::Fill), bar, times, seeks, buttons]
-                .spacing(12)
-                .width(Length::FillPortion(1)),
+            column![
+                Space::new().height(Length::Fill),
+                bar,
+                times,
+                seeks,
+                buttons
+            ]
+            .spacing(12)
+            .width(Length::FillPortion(1)),
         ]
         .spacing(16)
         .padding(12)

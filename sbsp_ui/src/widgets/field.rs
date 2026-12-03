@@ -116,15 +116,16 @@ impl Drafts {
             }
             Message::Prompt(id, spec) => {
                 let before = spec.value.clone();
-                let task = Task::perform(text_prompt::open(spec), |text| text).then(
-                    move |text| match text {
-                        // Cancelled, or left as it was: nothing to edit.
-                        None => Task::none(),
-                        Some(text) if text == before => Task::none(),
-                        Some(text) => Task::done(Message::Input(id, text))
-                            .chain(Task::done(Message::FocusChecked(id, false))),
-                    },
-                );
+                let task =
+                    Task::perform(text_prompt::open(spec), |text| text).then(
+                        move |text| match text {
+                            // Cancelled, or left as it was: nothing to edit.
+                            None => Task::none(),
+                            Some(text) if text == before => Task::none(),
+                            Some(text) => Task::done(Message::Input(id, text))
+                                .chain(Task::done(Message::FocusChecked(id, false))),
+                        },
+                    );
                 (None, task)
             }
         }

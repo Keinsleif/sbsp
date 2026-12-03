@@ -28,9 +28,9 @@ use sbsp_backend::model::settings::{CursorAdvanceTrigger, ShowSettings};
 
 use crate::domain::field::{Commit, NumberSpec, commit_number, step_number};
 use crate::fl;
+use crate::platform::text_prompt::InputMode;
 use crate::state::preferences::Preferences;
 use crate::widgets::divider;
-use crate::platform::text_prompt::InputMode;
 use crate::widgets::field::{self, Drafts, FieldId, Outcome, tap_prompt, text_field};
 use crate::widgets::inputs::{NumberInput, labeled, number_input};
 

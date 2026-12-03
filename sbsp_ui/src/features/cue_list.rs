@@ -517,7 +517,10 @@ fn list_view<'a>(
     drag: Option<&'a Drag>,
 ) -> Element<'a, Message> {
     let CueListEnv {
-        model, ui, layout: list_layout, ..
+        model,
+        ui,
+        layout: list_layout,
+        ..
     } = env;
     let rows: Vec<Element<'a, Message>> = layout
         .iter()
