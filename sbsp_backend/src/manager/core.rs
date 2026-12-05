@@ -1197,7 +1197,11 @@ fn hash_file(path: &Path) -> std::io::Result<String> {
     let mut buffer = [0u8; 64 * 1024];
 
     loop {
-        let bytes_read = file.read(&mut buffer)?;
+        let bytes_read = match file.read(&mut buffer) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
         if bytes_read == 0 {
             break;
         }
