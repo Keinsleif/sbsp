@@ -38,6 +38,8 @@ pub enum Message {
     },
     /// The drag ended: save what `Changed` showed.
     Commit,
+    /// The drag was cancelled: drop what `Changed` showed.
+    Cancel,
     /// A click on a segment.
     Select(usize),
     /// A double click, at this position within the played part (0..1).
@@ -240,7 +242,31 @@ pub struct State {
     last_press: Option<(Instant, Point)>,
 }
 
+/// What a drag belongs to. Only that can move or end it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pointer {
+    Mouse,
+    Finger(touch::Finger),
+}
+
+/// The pointer a press, move or release comes from, and where it is. A
+/// finger's position is its own, from the event (the cursor is the latest of
+/// any pointer); the widget must be inside a `scroll_space` where it is in a
+/// scrollable.
+fn pointer_of(event: &iced::Event, cursor: mouse::Cursor) -> (Pointer, Option<Point>) {
+    match event {
+        iced::Event::Touch(
+            touch::Event::FingerPressed { id, position }
+            | touch::Event::FingerMoved { id, position }
+            | touch::Event::FingerLifted { id, position }
+            | touch::Event::FingerLost { id, position },
+        ) => (Pointer::Finger(*id), Some(*position)),
+        _ => (Pointer::Mouse, cursor.position()),
+    }
+}
+
 struct Drag {
+    pointer: Pointer,
     kind: Kind,
     index: usize,
     /// Where the pointer went down, within the widget.
@@ -416,8 +442,12 @@ impl canvas::Program<Message> for Editor<'_> {
         match event {
             iced::Event::Mouse(mouse::Event::CursorMoved { .. })
             | iced::Event::Touch(touch::Event::FingerMoved { .. }) => {
+                let (pointer, position) = pointer_of(event, cursor);
                 if let Some(drag) = &mut state.drag {
-                    let position = cursor.position()?;
+                    if drag.pointer != pointer {
+                        return None;
+                    }
+                    let position = position?;
                     let point = Point::new(
                         (position.x - bounds.x).clamp(0.0, size.width),
                         (position.y - bounds.y).clamp(0.0, size.height),
@@ -452,7 +482,18 @@ impl canvas::Program<Message> for Editor<'_> {
             }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | iced::Event::Touch(touch::Event::FingerPressed { .. }) => {
-                let point = cursor.position_in(bounds)?;
+                let (pointer, position) = pointer_of(event, cursor);
+                // No cursor: something else is over the widget there.
+                cursor.position()?;
+                let position = position.filter(|position| bounds.contains(*position))?;
+                let point = Point::new(position.x - bounds.x, position.y - bounds.y);
+                if state
+                    .drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.pointer != pointer)
+                {
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
 
                 // While it plays, a click seeks.
                 if let Some(duration) = self.props.seek_duration {
@@ -488,6 +529,7 @@ impl canvas::Program<Message> for Editor<'_> {
                     Hit::Locked => Some(canvas::Action::request_redraw().and_capture()),
                     Hit::Drag(kind, index) => {
                         state.drag = Some(Drag {
+                            pointer,
                             kind,
                             index,
                             origin: point,
@@ -501,7 +543,13 @@ impl canvas::Program<Message> for Editor<'_> {
             | iced::Event::Touch(
                 touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. },
             ) => {
-                let drag = state.drag.take()?;
+                let (pointer, _) = pointer_of(event, cursor);
+                let drag = state.drag.take_if(|drag| drag.pointer == pointer)?;
+                if matches!(event, iced::Event::Touch(touch::Event::FingerLost { .. })) {
+                    return drag
+                        .moved
+                        .then(|| canvas::Action::publish(Message::Cancel));
+                }
                 let message = if drag.moved {
                     Message::Commit
                 } else if matches!(drag.kind, Kind::Volume | Kind::Start | Kind::End) {
@@ -729,5 +777,99 @@ mod tests {
             end: 0.5,
         };
         assert!(dragged(Kind::End, 0, Point::new(100.0, 0.0), SIZE, &segments, empty).is_none());
+    }
+
+    fn finger(event: fn(touch::Finger, Point) -> touch::Event, id: u64, x: f32) -> iced::Event {
+        iced::Event::Touch(event(touch::Finger(id), Point::new(x, 50.0)))
+    }
+
+    fn down(id: u64, x: f32) -> iced::Event {
+        finger(
+            |id, position| touch::Event::FingerPressed { id, position },
+            id,
+            x,
+        )
+    }
+
+    fn slide(id: u64, x: f32) -> iced::Event {
+        finger(
+            |id, position| touch::Event::FingerMoved { id, position },
+            id,
+            x,
+        )
+    }
+
+    fn up(id: u64, x: f32) -> iced::Event {
+        finger(
+            |id, position| touch::Event::FingerLifted { id, position },
+            id,
+            x,
+        )
+    }
+
+    fn lost(id: u64, x: f32) -> iced::Event {
+        finger(
+            |id, position| touch::Event::FingerLost { id, position },
+            id,
+            x,
+        )
+    }
+
+    /// Feeds `events` to an editor with only the played part to drag, and
+    /// returns what it publishes.
+    fn published(events: &[iced::Event]) -> Vec<Message> {
+        let surface = Surface::default();
+        let editor = Editor {
+            props: Props {
+                surface: &surface,
+                path: PathBuf::new(),
+                waveform: None,
+                gain: None,
+                segments: Vec::new(),
+                range: FULL,
+                envelope_visible: false,
+                selected: None,
+                duration: None,
+                playhead: None,
+                seek_duration: None,
+                height: SIZE.height,
+                frozen: false,
+            },
+        };
+        let bounds = Rectangle::new(Point::ORIGIN, SIZE);
+        let cursor = mouse::Cursor::Available(Point::new(1.0, 50.0));
+        let mut state = State::default();
+        events
+            .iter()
+            .filter_map(|event| {
+                canvas::Program::update(&editor, &mut state, event, bounds, cursor)
+                    .and_then(|action| action.into_inner().0)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn another_finger_cannot_move_or_end_a_drag() {
+        let messages = published(&[
+            down(1, 1.0),
+            slide(1, 100.0),
+            down(2, 500.0),
+            slide(2, 300.0),
+            up(2, 500.0),
+            up(1, 100.0),
+        ]);
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Changed { .. }, Message::Commit]
+        ));
+    }
+
+    #[test]
+    fn a_lost_finger_cancels_its_drag() {
+        let messages = published(&[down(1, 1.0), slide(1, 100.0), lost(1, 100.0)]);
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Changed { .. }, Message::Cancel]
+        ));
     }
 }

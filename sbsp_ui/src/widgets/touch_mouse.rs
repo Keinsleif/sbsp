@@ -4,32 +4,48 @@
 //! Hands touches to content that only knows the mouse (`iced_aw`'s menu
 //! bar), as the events of the left button. The content's overlay is treated
 //! the same. A touch is replaced, not repeated, so nothing inside acts on it
-//! twice.
+//! twice; only a lost finger is passed on as well, to cancel it.
 
 use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, touch};
 
-/// The mouse events that stand for `event`; any other event as it is. A
-/// press is preceded by a move, as the content may follow the pointer to
-/// know what is pressed.
-fn as_mouse(event: &Event) -> Vec<Event> {
+/// The events that stand for `event`, each with the cursor to give it; any
+/// other event as it is. A press is preceded by a move, as the content may
+/// follow the pointer to know what is pressed.
+///
+/// A lost finger must not activate anything. It is passed on as it is first,
+/// which makes a button forget the press. The menu bar only knows the
+/// release, so one follows, and a move, both without a cursor: nothing is
+/// under it, and the menu closes.
+fn as_mouse(event: &Event, cursor: mouse::Cursor) -> Vec<(Event, mouse::Cursor)> {
     let Event::Touch(touch) = event else {
-        return vec![event.clone()];
+        return vec![(event.clone(), cursor)];
     };
+    let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     match *touch {
         touch::Event::FingerPressed { position, .. } => vec![
-            Event::Mouse(mouse::Event::CursorMoved { position }),
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            (
+                Event::Mouse(mouse::Event::CursorMoved { position }),
+                cursor,
+            ),
+            (
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                cursor,
+            ),
         ],
         touch::Event::FingerMoved { position, .. } => {
-            vec![Event::Mouse(mouse::Event::CursorMoved { position })]
+            vec![(Event::Mouse(mouse::Event::CursorMoved { position }), cursor)]
         }
-        touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. } => {
-            vec![Event::Mouse(mouse::Event::ButtonReleased(
-                mouse::Button::Left,
-            ))]
-        }
+        touch::Event::FingerLifted { .. } => vec![(release, cursor)],
+        touch::Event::FingerLost { position, .. } => vec![
+            (event.clone(), cursor),
+            (release, mouse::Cursor::Unavailable),
+            (
+                Event::Mouse(mouse::Event::CursorMoved { position }),
+                mouse::Cursor::Unavailable,
+            ),
+        ],
     }
 }
 
@@ -37,13 +53,14 @@ fn as_mouse(event: &Event) -> Vec<Event> {
 /// of its own: the capture of one must not hide the next.
 fn forward<Message>(
     event: &Event,
+    cursor: mouse::Cursor,
     shell: &mut Shell<'_, Message>,
-    mut update: impl FnMut(&Event, &mut Shell<'_, Message>),
+    mut update: impl FnMut(&Event, mouse::Cursor, &mut Shell<'_, Message>),
 ) {
-    for event in as_mouse(event) {
+    for (event, cursor) in as_mouse(event, cursor) {
         let mut messages = Vec::new();
         let mut local = Shell::new(&mut messages);
-        update(&event, &mut local);
+        update(&event, cursor, &mut local);
         shell.merge(local, |message| message);
     }
 }
@@ -112,7 +129,7 @@ impl<Message> Widget<Message, Theme, Renderer> for TouchMouse<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        forward(event, shell, |event, shell| {
+        forward(event, cursor, shell, |event, cursor, shell| {
             self.content.as_widget_mut().update(
                 &mut tree.children[0],
                 event,
@@ -228,7 +245,7 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for TouchOverlay<'_, Me
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
     ) {
-        forward(event, shell, |event, shell| {
+        forward(event, cursor, shell, |event, cursor, shell| {
             self.inner
                 .as_overlay_mut()
                 .update(event, layout, cursor, renderer, clipboard, shell);
@@ -268,6 +285,15 @@ mod tests {
     use iced::Point;
 
     const HERE: Point = Point::new(12.0, 8.0);
+    const CURSOR: mouse::Cursor = mouse::Cursor::Available(HERE);
+
+    fn moved() -> Event {
+        Event::Mouse(mouse::Event::CursorMoved { position: HERE })
+    }
+
+    fn released() -> Event {
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+    }
 
     #[test]
     fn a_finger_going_down_moves_the_pointer_and_presses() {
@@ -275,12 +301,10 @@ mod tests {
             id: touch::Finger(1),
             position: HERE,
         });
+        let pressed = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
         assert_eq!(
-            as_mouse(&event),
-            vec![
-                Event::Mouse(mouse::Event::CursorMoved { position: HERE }),
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-            ]
+            as_mouse(&event, CURSOR),
+            vec![(moved(), CURSOR), (pressed, CURSOR)]
         );
     }
 
@@ -290,17 +314,28 @@ mod tests {
             id: touch::Finger(1),
             position: HERE,
         });
+        assert_eq!(as_mouse(&event, CURSOR), vec![(released(), CURSOR)]);
+    }
+
+    #[test]
+    fn a_lost_finger_is_never_released_over_anything() {
+        let event = Event::Touch(touch::Event::FingerLost {
+            id: touch::Finger(1),
+            position: HERE,
+        });
+        let nowhere = mouse::Cursor::Unavailable;
         assert_eq!(
-            as_mouse(&event),
-            vec![Event::Mouse(mouse::Event::ButtonReleased(
-                mouse::Button::Left
-            ))]
+            as_mouse(&event, CURSOR),
+            vec![
+                (event.clone(), CURSOR),
+                (released(), nowhere),
+                (moved(), nowhere),
+            ]
         );
     }
 
     #[test]
     fn the_mouse_is_passed_on_as_it_is() {
-        let event = Event::Mouse(mouse::Event::CursorMoved { position: HERE });
-        assert_eq!(as_mouse(&event), vec![event.clone()]);
+        assert_eq!(as_mouse(&moved(), CURSOR), vec![(moved(), CURSOR)]);
     }
 }

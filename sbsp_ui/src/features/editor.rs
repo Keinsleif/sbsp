@@ -396,6 +396,10 @@ impl Editor {
                 }
                 edit(edited)
             }
+            Message::Wave(waveform_editor::Message::Cancel) => {
+                self.working = None;
+                Update::None
+            }
             Message::Wave(waveform_editor::Message::Select(index)) => {
                 self.selected_segment = cue.map(|cue| (cue.id, index));
                 Update::None
