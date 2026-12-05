@@ -24,13 +24,14 @@ use crate::widgets::icon::{Icon, glyph};
 use crate::widgets::inputs::{
     PanningFader, VolumeFader, labeled, panning_fader, time_input, volume_fader,
 };
+use crate::widgets::scroll_space::scroll_space;
 
 use super::parts::{Choice, FadeInput, check, cue_choices, fade_param_input, picker};
 use super::{AUDIO_TARGET, Context, END, Editor, Message, PAN, START, VOLUME};
 use crate::widgets::waveform_editor;
 
 fn body<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    scrollable(container(content).width(Length::Fill))
+    scrollable(scroll_space(container(content).width(Length::Fill)))
         .width(Length::Fill)
         .height(Length::Fill)
         .into()

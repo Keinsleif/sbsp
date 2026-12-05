@@ -476,9 +476,11 @@ pub fn view<'a>(
             row![
                 tabs,
                 divider::vertical(),
-                scrollable(scroll_space(container(page).padding([0, 16]).width(Length::Fill)))
-                    .width(Length::Fill)
-                    .height(Length::Fill),
+                scrollable(scroll_space(
+                    container(page).padding([0, 16]).width(Length::Fill)
+                ))
+                .width(Length::Fill)
+                .height(Length::Fill),
             ]
             .spacing(8)
             .height(Length::Fill),
