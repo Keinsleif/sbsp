@@ -24,7 +24,7 @@ use iced::widget::canvas::{self, Cache, Canvas, LineDash, Path, Stroke};
 
 use crate::widgets::clip::clip;
 use crate::widgets::held_size::HeldSize;
-use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
+use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, touch};
 
 use crate::domain::envelope::{self, Segment};
 use crate::features::viewer::{self, TimeRange};
@@ -414,7 +414,8 @@ impl canvas::Program<Message> for Editor<'_> {
         let size = bounds.size();
 
         match event {
-            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. })
+            | iced::Event::Touch(touch::Event::FingerMoved { .. }) => {
                 if let Some(drag) = &mut state.drag {
                     let position = cursor.position()?;
                     let point = Point::new(
@@ -449,7 +450,8 @@ impl canvas::Program<Message> for Editor<'_> {
                 }
                 None
             }
-            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | iced::Event::Touch(touch::Event::FingerPressed { .. }) => {
                 let point = cursor.position_in(bounds)?;
 
                 // While it plays, a click seeks.
@@ -495,7 +497,10 @@ impl canvas::Program<Message> for Editor<'_> {
                     }
                 }
             }
-            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | iced::Event::Touch(
+                touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. },
+            ) => {
                 let drag = state.drag.take()?;
                 let message = if drag.moved {
                     Message::Commit

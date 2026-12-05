@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 use iced::mouse;
 use iced::widget::canvas::{self, Cache, Canvas, Path as CanvasPath, Stroke};
-use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
+use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, touch};
 
 use sbsp_backend::controller::state::{ActiveCue, PlaybackStatus};
 use sbsp_backend::model::cue::{CueParam, Uuid, audio::AudioCueParam};
@@ -407,7 +407,8 @@ impl canvas::Program<Message> for Waveform<'_> {
                 }
                 None
             }
-            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | iced::Event::Touch(touch::Event::FingerPressed { .. }) => {
                 let target = self.target.as_ref().filter(|target| target.can_seek)?;
                 let active = target.active?;
                 let point = cursor.position_in(bounds)?;
