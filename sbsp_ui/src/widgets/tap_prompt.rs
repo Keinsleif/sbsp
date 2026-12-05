@@ -70,9 +70,9 @@ impl Tap {
                 _ => Step::Pass,
             },
             touch::Event::FingerLifted { id, position } => match self.pressed {
-                Some((finger, _)) if finger == id => {
+                Some((finger, start)) if finger == id => {
                     self.pressed = None;
-                    if bounds.contains(position) {
+                    if bounds.contains(position) && start.distance(position) <= TAP_SLOP {
                         Step::Tap
                     } else {
                         Step::Swallow
