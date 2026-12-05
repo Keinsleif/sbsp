@@ -35,8 +35,9 @@ fn menu_about_shows_a_toast() {
     let mut state = new_state();
 
     let mut ui = iced_test::simulator(state.view());
-    ui.click("Help").expect("the Help menu should be clickable");
-    ui.click("About")
+    ui.click(fl!("menu-help"))
+        .expect("the Help menu should be clickable");
+    ui.click(fl!("menu-help-about"))
         .expect("the About item should be clickable");
 
     for message in ui.into_messages() {

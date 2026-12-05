@@ -22,6 +22,7 @@ use std::fmt;
 use crate::i18n::Language;
 use crate::settings::AudioHardwareSettings;
 use crate::theme::ThemeMode;
+use crate::widgets::scroll_space::scroll_space;
 use iced::widget::{Space, button, checkbox, column, container, pick_list, row, scrollable, text};
 use iced::{Alignment, Element, Length, Theme};
 use sbsp_backend::model::settings::{CursorAdvanceTrigger, ShowSettings};
@@ -475,7 +476,7 @@ pub fn view<'a>(
             row![
                 tabs,
                 divider::vertical(),
-                scrollable(container(page).padding([0, 16]).width(Length::Fill))
+                scrollable(scroll_space(container(page).padding([0, 16]).width(Length::Fill)))
                     .width(Length::Fill)
                     .height(Length::Fill),
             ]
