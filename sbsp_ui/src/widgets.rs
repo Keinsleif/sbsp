@@ -19,5 +19,6 @@ pub mod tap;
 pub mod tap_prompt;
 pub mod toast;
 pub mod touch_gate;
+pub mod touch_mouse;
 pub mod tree_guide;
 pub mod waveform_editor;
