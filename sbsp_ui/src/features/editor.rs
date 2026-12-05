@@ -511,7 +511,7 @@ impl Editor {
     /// a step button), applied to the cue it was made on.
     pub fn apply(&self, outcome: &Outcome, cue: &Cue) -> Option<Cue> {
         match outcome {
-            Outcome::Commit(commit) => self.apply_commit(commit.field, commit.text.as_str(), cue),
+            Outcome::Commit(commit) => self.apply_to(commit, cue, self.file.duration),
             Outcome::Step(id, direction) => FADE_SLOTS.into_iter().find_map(|slot| {
                 let (_, power) = fade_fields(slot);
                 if *id != power {
@@ -524,7 +524,19 @@ impl Editor {
         }
     }
 
-    fn apply_commit(&self, id: FieldId, text: &str, cue: &Cue) -> Option<Cue> {
+    /// [`Editor::apply`] for a finished edit of a cue that need not be the
+    /// one shown: `duration` is that of its file.
+    pub fn apply_to(&self, commit: &field::Commit, cue: &Cue, duration: Option<f64>) -> Option<Cue> {
+        self.apply_commit(commit.field, commit.text.as_str(), cue, duration)
+    }
+
+    fn apply_commit(
+        &self,
+        id: FieldId,
+        text: &str,
+        cue: &Cue,
+        duration: Option<f64>,
+    ) -> Option<Cue> {
         match id {
             NUMBER => return cue_edit::set_number(cue, text),
             NAME => return cue_edit::set_name(cue, text),
@@ -539,8 +551,8 @@ impl Editor {
                     Commit::Unchanged | Commit::Null => None,
                 };
             }
-            START => return cue_edit::set_start_time(cue, text, self.file.duration),
-            END => return cue_edit::set_end_time(cue, text, self.file.duration),
+            START => return cue_edit::set_start_time(cue, text, duration),
+            END => return cue_edit::set_end_time(cue, text, duration),
             PAN => return cue_edit::set_pan_text(cue, text),
             _ => {}
         }

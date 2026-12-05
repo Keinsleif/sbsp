@@ -1127,6 +1127,29 @@ fn an_edit_belongs_to_the_cue_selected_when_it_began() {
 
 #[test]
 #[serial]
+fn a_prompt_answer_goes_to_the_cue_selected_when_it_was_asked() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+
+    for id in ["editor.number", "editor.name", "editor.notes"] {
+        let id = field::FieldId(id);
+        let owner = state.prompt_owner(id);
+        state.ui.set_selected(ids[1], false);
+
+        let commit = field::Commit {
+            field: id,
+            text: "answer".to_owned(),
+        };
+        let (_, edited) = state
+            .answered_cue(owner, &commit)
+            .expect("the answer changes the cue");
+        assert_eq!(edited.id, ids[0]);
+        state.ui.set_selected(ids[0], false);
+    }
+}
+
+#[test]
+#[serial]
 fn a_name_the_user_gave_is_what_the_list_shows() {
     let (mut state, ids) = populated_state();
     state.model.cue_list.cues.get_mut(&ids[0]).unwrap().name = Some("Opening".to_string());

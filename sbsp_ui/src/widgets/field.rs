@@ -23,7 +23,9 @@
 //!
 //! On a touch screen the canvas cannot bring up the on-screen keyboard, so
 //! a tap on a field ([`tap_prompt`]) asks the browser for the text instead
-//! ([`Message::Prompt`]); the answer is a finished edit.
+//! ([`Message::Prompt`]); the answer is a finished edit. It can come long
+//! after the question, so the owner of the values asks ([`ask`]) and keeps
+//! with the question whom the answer is for.
 
 use iced::widget::{TextInput, text_input};
 use iced::{Element, Task, widget::operation};
@@ -48,8 +50,8 @@ pub enum Message {
     FocusChecked(FieldId, bool),
     /// Escape reached a focused field.
     Escape,
-    /// A finger tapped the field: ask the browser for its text. The answer
-    /// is typed into the field and the edit is finished at once.
+    /// A finger tapped the field: its text is to be asked of the browser
+    /// (see [`ask`]).
     Prompt(FieldId, Spec),
 }
 
@@ -114,21 +116,14 @@ impl Drafts {
                 self.active = None;
                 (None, Task::none())
             }
-            Message::Prompt(id, spec) => {
-                let before = spec.value.clone();
-                let task =
-                    Task::perform(text_prompt::open(spec), |text| text).then(
-                        move |text| match text {
-                            // Cancelled, or left as it was: nothing to edit.
-                            None => Task::none(),
-                            Some(text) if text == before => Task::none(),
-                            Some(text) => Task::done(Message::Input(id, text))
-                                .chain(Task::done(Message::FocusChecked(id, false))),
-                        },
-                    );
-                (None, task)
-            }
+            // The owner of the values asks: see `ask`.
+            Message::Prompt(..) => (None, Task::none()),
         }
+    }
+
+    /// Throws away the draft of `id`, if that is the one being edited.
+    pub fn discard(&mut self, id: FieldId) {
+        let _ = self.take_if(id);
     }
 
     /// Finishes whatever is being edited now. For a button that acts on
@@ -144,6 +139,16 @@ impl Drafts {
             _ => None,
         }
     }
+}
+
+/// Asks the browser for the text of `id`: the edit it finishes. Nothing
+/// when cancelled, or left as it was.
+pub fn ask(id: FieldId, spec: Spec) -> Task<Commit> {
+    let before = spec.value.clone();
+    Task::perform(text_prompt::open(spec), |text| text).then(move |text| match text {
+        Some(text) if text != before => Task::done(Commit { field: id, text }),
+        _ => Task::none(),
+    })
 }
 
 fn commit_of((field, text): (FieldId, String)) -> Outcome {

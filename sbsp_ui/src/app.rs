@@ -281,6 +281,16 @@ pub struct State {
     autoconnect: Option<connect::Request>,
 }
 
+/// Whom the answer to a text prompt is for: what the field edited when the
+/// question was asked. The selection can change before the answer comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptOwner {
+    /// The main screen and its dialogs; an editor field belongs to this cue.
+    Screen(Option<Uuid>),
+    /// The settings dialog.
+    Settings,
+}
+
 #[derive(Clone)]
 pub enum Message {
     ModifiersChanged(keyboard::Modifiers),
@@ -292,6 +302,8 @@ pub enum Message {
     SideBar(side_bar::Message),
     Viewer(viewer::Message),
     Field(field::Message),
+    /// The browser's answer to a text prompt.
+    PromptAnswered(PromptOwner, field::Commit),
     Editor(editor::Message),
     Renumber(renumber::Message),
     Settings(settings_dialog::Message),
@@ -732,6 +744,7 @@ impl State {
             Message::Mobile(message) => self.handle_mobile(message),
             Message::KeyPressed(press) => self.handle_key(press),
             Message::Field(message) => self.handle_field(message),
+            Message::PromptAnswered(owner, commit) => self.answer_prompt(owner, commit),
             Message::Editor(message) => self.handle_editor(message),
             Message::Renumber(message) => self.handle_renumber(message),
             Message::Settings(message) => self.handle_settings(message),
@@ -1006,6 +1019,7 @@ impl State {
             | Message::Mobile(_)
             | Message::Viewer(_)
             | Message::Field(_)
+            | Message::PromptAnswered(..)
             | Message::Editor(_)
             | Message::Renumber(_)
             | Message::Settings(_)
@@ -1507,6 +1521,12 @@ impl State {
     /// A text field's typing, Enter, focus loss or step button. A finished
     /// edit goes to whichever part owns that field's value.
     fn handle_field(&mut self, message: field::Message) -> Task<Message> {
+        if let field::Message::Prompt(id, spec) = message {
+            let owner = self.prompt_owner(id);
+            return field::ask(id, spec)
+                .map(move |commit| Message::PromptAnswered(owner, commit));
+        }
+
         // An editor field's edit belongs to the cue selected when it began.
         let begins_editor_edit = matches!(
             &message,
@@ -1558,6 +1578,57 @@ impl State {
         };
 
         Task::batch([task.map(Message::Field), edit, run])
+    }
+
+    /// Whom a prompt for `id`, asked now, is for.
+    fn prompt_owner(&self, id: field::FieldId) -> PromptOwner {
+        if self.settings_dialog.is_some() {
+            PromptOwner::Settings
+        } else if self.fields.is_editing(id) && editor::owns(id) {
+            // The prompt starts with the draft, so it is that edit's cue.
+            PromptOwner::Screen(self.editor.draft_cue)
+        } else {
+            PromptOwner::Screen(self.ui.selected)
+        }
+    }
+
+    /// The cue of an editor field's answer, before and after it.
+    fn answered_cue(&self, owner: PromptOwner, commit: &field::Commit) -> Option<(&Cue, Cue)> {
+        let PromptOwner::Screen(Some(id)) = owner else {
+            return None;
+        };
+        let cue = self.model.cue_list.cues.get(&id)?;
+        let duration = self.file_info(Some(cue)).duration;
+        let edited = self.editor.apply_to(commit, cue, duration)?;
+        Some((cue, edited))
+    }
+
+    /// A finished edit from a text prompt. It does not go through the draft
+    /// or the selection: both may be about something else by now.
+    fn answer_prompt(&mut self, owner: PromptOwner, commit: field::Commit) -> Task<Message> {
+        // The draft the prompt started with is replaced by the answer.
+        let replaces_draft = match owner {
+            PromptOwner::Settings => self.settings_dialog.is_some(),
+            PromptOwner::Screen(cue) => {
+                self.settings_dialog.is_none()
+                    && (!editor::owns(commit.field) || self.editor.draft_cue == cue)
+            }
+        };
+        if replaces_draft {
+            self.fields.discard(commit.field);
+        }
+
+        let outcome = field::Outcome::Commit(commit.clone());
+        self.renumber.apply(&outcome);
+        if owner == PromptOwner::Settings {
+            // Nothing happens if the dialog was closed meanwhile.
+            self.apply_settings_outcome(&outcome);
+            return Task::none();
+        }
+        match self.answered_cue(owner, &commit) {
+            Some((before, edited)) => self.send_cue_edit(before, edited),
+            None => Task::none(),
+        }
     }
 
     /// Whether the show has changes that were not saved.
