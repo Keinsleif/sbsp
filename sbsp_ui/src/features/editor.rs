@@ -231,6 +231,9 @@ pub struct Editor {
     /// The envelope and the played part while they are dragged, and until
     /// the backend's answer arrives.
     working: Option<Working>,
+    /// A committed `working` that a new drag took the place of before the
+    /// backend's answer, to go back to if that drag is cancelled.
+    superseded: Option<Working>,
     /// The envelope segment last clicked.
     selected_segment: Option<(Uuid, usize)>,
     envelope_visible: bool,
@@ -259,6 +262,7 @@ impl Default for Editor {
             file: FileInfo::default(),
             waveform: waveform_editor::Surface::default(),
             working: None,
+            superseded: None,
             selected_segment: None,
             envelope_visible: false,
             scale_waveform: true,
@@ -364,6 +368,10 @@ impl Editor {
             }
             Message::Wave(waveform_editor::Message::Changed { segments, range }) => {
                 if let Some(cue) = cue {
+                    // A drag that is under way keeps what it took over from.
+                    if self.working.as_ref().is_some_and(|w| w.committed) {
+                        self.superseded = self.working.take();
+                    }
                     self.working = Some(Working {
                         cue: cue.id,
                         segments,
@@ -374,6 +382,7 @@ impl Editor {
                 Update::None
             }
             Message::Wave(waveform_editor::Message::Commit) => {
+                self.superseded = None;
                 let (Some(cue), Some(working)) = (cue, self.working.as_mut()) else {
                     return Update::None;
                 };
@@ -397,7 +406,7 @@ impl Editor {
                 edit(edited)
             }
             Message::Wave(waveform_editor::Message::Cancel) => {
-                self.working = None;
+                self.working = self.superseded.take();
                 Update::None
             }
             Message::Wave(waveform_editor::Message::Select(index)) => {
@@ -590,6 +599,19 @@ impl Editor {
         }
     }
 
+    /// Whether `working` is over: the cue shown is another, or its edit was
+    /// sent and the cue now has it.
+    fn settled(&self, working: &Working, cue: Option<&Cue>) -> bool {
+        let Some(cue) = cue.filter(|cue| cue.id == working.cue) else {
+            return true;
+        };
+        let range = self.stored_range(cue);
+        working.committed
+            && envelope::same(&cue_edit::envelope(cue), &working.segments)
+            && (range.start - working.range.start).abs() < 1e-9
+            && (range.end - working.range.end).abs() < 1e-9
+    }
+
     /// Keeps the notes editor showing the selected cue's notes, unless
     /// they are being edited right now.
     pub fn sync(&mut self, cue: Option<&Cue>, drafts: &Drafts) {
@@ -609,22 +631,13 @@ impl Editor {
         }
 
         // The dragged envelope is dropped once the backend's answer matches
-        // it (or another cue is shown).
-        if let Some(working) = &self.working {
-            let stored = cue.filter(|cue| cue.id == working.cue);
-            let settled = match stored {
-                None => true,
-                Some(cue) => {
-                    let range = self.stored_range(cue);
-                    working.committed
-                        && envelope::same(&cue_edit::envelope(cue), &working.segments)
-                        && (range.start - working.range.start).abs() < 1e-9
-                        && (range.end - working.range.end).abs() < 1e-9
-                }
-            };
-            if settled {
-                self.working = None;
-            }
+        // it (or another cue is shown), and so is one a new drag took over
+        // from.
+        if self.working.as_ref().is_some_and(|w| self.settled(w, cue)) {
+            self.working = None;
+        }
+        if self.superseded.as_ref().is_some_and(|w| self.settled(w, cue)) {
+            self.superseded = None;
         }
 
         if drafts.is_editing(NOTES) {
@@ -1405,6 +1418,67 @@ mod tests {
             }
             _ => panic!("expected an edit"),
         }
+    }
+
+    /// Drags the envelope of `cue` to `volume`, without ending the drag.
+    fn drag_to(editor: &mut Editor, cue: &Cue, volume: f64) -> Vec<Segment> {
+        let segments = vec![seg(0.0, 1.0, volume)];
+        let _ = editor.update(
+            Message::Wave(waveform_editor::Message::Changed {
+                segments: segments.clone(),
+                range: editor.shown(cue).1,
+            }),
+            Some(cue),
+            None,
+            Instant::now(),
+        );
+        segments
+    }
+
+    fn end_drag(editor: &mut Editor, cue: &Cue, message: waveform_editor::Message) -> Update {
+        editor.update(Message::Wave(message), Some(cue), None, Instant::now())
+    }
+
+    #[test]
+    fn a_cancelled_drag_goes_back_to_the_edit_still_on_its_way() {
+        let mut editor = analyzed();
+        let cue = audio_cue();
+
+        let committed = drag_to(&mut editor, &cue, -6.0);
+        let Update::Edit(edited) =
+            end_drag(&mut editor, &cue, waveform_editor::Message::Commit)
+        else {
+            panic!("expected an edit");
+        };
+
+        drag_to(&mut editor, &cue, -12.0);
+        drag_to(&mut editor, &cue, -18.0);
+        assert!(matches!(
+            end_drag(&mut editor, &cue, waveform_editor::Message::Cancel),
+            Update::None
+        ));
+        assert_eq!(editor.shown(&cue).0, committed);
+
+        editor.sync(Some(&edited), &Drafts::default());
+        assert!(editor.working.is_none());
+    }
+
+    #[test]
+    fn an_answer_during_a_drag_leaves_nothing_to_go_back_to() {
+        let mut editor = analyzed();
+        let cue = audio_cue();
+
+        drag_to(&mut editor, &cue, -6.0);
+        let Update::Edit(edited) =
+            end_drag(&mut editor, &cue, waveform_editor::Message::Commit)
+        else {
+            panic!("expected an edit");
+        };
+
+        drag_to(&mut editor, &cue, -12.0);
+        editor.sync(Some(&edited), &Drafts::default());
+        let _ = end_drag(&mut editor, &edited, waveform_editor::Message::Cancel);
+        assert!(editor.working.is_none());
     }
 
     #[test]
