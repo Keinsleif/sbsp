@@ -39,7 +39,7 @@ serde_json = { workspace = true }
 iced = { version = "0.14", features = ["canvas", "image", "svg", "qr_code", "advanced"] }
 iced_aw = { version = "0.14", default-features = false, features = ["context_menu", "menu", "spinner"] }
 iced_futures = "0.14"
-dark-light = "2"
+dark-light = "3"
 
 # Wall clock in the header. `clock` is what provides `Local::now()`.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -53,12 +53,12 @@ log = { workspace = true }
 keepawake = { version = "0.6", optional = true }
 
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "fs"], optional = true }
-rfd = { version = "0.16", optional = true }
+rfd = { version = "0.18", optional = true }
 velopack = { version = "1", optional = true }
 axum = { workspace = true, default-features = false, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-muda = { version = "0.21", optional = true }
+muda = { version = "0.22", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Atomic writes of the settings and UI state files.
@@ -66,13 +66,13 @@ tempfile = { workspace = true }
 iced = { version = "0.14", default-features = false, features = ["tokio"] }
 fern = "0.7"
 humantime = { workspace = true }
-dirs = "5"
-opener = "0.8"
+dirs = "7"
+opener = "0.9"
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-gloo-net = { version = "0.6", default-features = false, features = ["websocket", "http"] }
-gloo-timers = { version = "0.3", features = ["futures"] }
+gloo-net = { version = "0.8", default-features = false, features = ["websocket", "http"] }
+gloo-timers = { version = "0.4", features = ["futures"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
@@ -83,7 +83,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "wasm
 
 [dev-dependencies]
 iced_test = "0.14"
-serial_test = "3"
+serial_test = "4"
 indexmap = { version = "2", features = ["serde"] }
 
 [target.'cfg(windows)'.build-dependencies]
