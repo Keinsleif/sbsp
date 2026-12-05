@@ -49,18 +49,36 @@ fn as_mouse(event: &Event, cursor: mouse::Cursor) -> Vec<(Event, mouse::Cursor)>
     }
 }
 
+/// What a press does when the move ahead of it changed the layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterMove {
+    Press,
+    /// The move was the whole answer. On the bar of an open menu it is what
+    /// shows another menu (as hovering does for a mouse), and a press would
+    /// then close that one on the release.
+    Skip,
+}
+
 /// Runs `update` once per event that stands for `event`, each with a shell
 /// of its own: the capture of one must not hide the next.
 fn forward<Message>(
     event: &Event,
     cursor: mouse::Cursor,
     shell: &mut Shell<'_, Message>,
+    after_move: AfterMove,
     mut update: impl FnMut(&Event, mouse::Cursor, &mut Shell<'_, Message>),
 ) {
+    let mut moved_layout = false;
     for (event, cursor) in as_mouse(event, cursor) {
+        let press = matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_)));
+        if press && moved_layout && after_move == AfterMove::Skip {
+            continue;
+        }
         let mut messages = Vec::new();
         let mut local = Shell::new(&mut messages);
         update(&event, cursor, &mut local);
+        moved_layout |= matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. }))
+            && local.is_layout_invalid();
         shell.merge(local, |message| message);
     }
 }
@@ -129,7 +147,8 @@ impl<Message> Widget<Message, Theme, Renderer> for TouchMouse<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        forward(event, cursor, shell, |event, cursor, shell| {
+        // The content holds the bar.
+        forward(event, cursor, shell, AfterMove::Skip, |event, cursor, shell| {
             self.content.as_widget_mut().update(
                 &mut tree.children[0],
                 event,
@@ -245,7 +264,9 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for TouchOverlay<'_, Me
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
     ) {
-        forward(event, cursor, shell, |event, cursor, shell| {
+        // In a dropdown a press is meant for the entry, whatever the move
+        // ahead of it closed.
+        forward(event, cursor, shell, AfterMove::Press, |event, cursor, shell| {
             self.inner
                 .as_overlay_mut()
                 .update(event, layout, cursor, renderer, clipboard, shell);
@@ -332,6 +353,34 @@ mod tests {
                 (moved(), nowhere),
             ]
         );
+    }
+
+    /// The events content gets for a finger going down, when a move changes
+    /// its layout or not.
+    fn pressed_content(after_move: AfterMove, move_changes_layout: bool) -> usize {
+        let event = Event::Touch(touch::Event::FingerPressed {
+            id: touch::Finger(1),
+            position: HERE,
+        });
+        let mut messages = Vec::<()>::new();
+        let mut shell = Shell::new(&mut messages);
+        let mut given = 0;
+        forward(&event, CURSOR, &mut shell, after_move, |event, _, shell| {
+            given += 1;
+            if move_changes_layout
+                && matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. }))
+            {
+                shell.invalidate_layout();
+            }
+        });
+        given
+    }
+
+    #[test]
+    fn a_finger_that_shows_another_menu_does_not_press() {
+        assert_eq!(pressed_content(AfterMove::Skip, true), 1);
+        assert_eq!(pressed_content(AfterMove::Skip, false), 2);
+        assert_eq!(pressed_content(AfterMove::Press, true), 2);
     }
 
     #[test]
