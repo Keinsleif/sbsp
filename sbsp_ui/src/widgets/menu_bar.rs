@@ -14,6 +14,7 @@ use iced_aw::style::Status;
 use iced_aw::style::menu_bar::Style;
 
 use crate::menu::{MenuId, MenuNode, MenuSpec};
+use crate::widgets::touch_mouse::touch_mouse;
 
 /// The narrowest a dropdown gets, however short its entries are.
 const MIN_MENU_WIDTH: f32 = 160.0;
@@ -42,11 +43,13 @@ where
         })
         .collect::<Vec<_>>();
 
-    MenuBar::new(roots)
-        .style(native_style)
-        .close_on_item_click_global(true)
-        .close_on_background_click_global(true)
-        .into()
+    // `iced_aw` only knows the mouse.
+    touch_mouse(
+        MenuBar::new(roots)
+            .style(native_style)
+            .close_on_item_click_global(true)
+            .close_on_background_click_global(true),
+    )
 }
 
 /// Closer to a native menu bar's flat look than `iced_aw`'s own

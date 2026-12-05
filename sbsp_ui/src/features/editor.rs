@@ -36,11 +36,13 @@ use crate::domain::field::{Commit, commit_volume};
 use crate::domain::flat_list::FlatCueEntry;
 use crate::features::viewer::TimeRange;
 use crate::fl;
+use crate::platform::text_prompt::{InputMode, Spec};
 use crate::state::model::ShowModelState;
 use crate::widgets::field::{
-    self, Drafts, FieldId, Outcome, text_field, text_field_with_placeholder,
+    self, Drafts, FieldId, Outcome, tap_prompt, text_field, text_field_with_placeholder,
 };
 use crate::widgets::inputs::{DoubleRelease, FaderMessage, labeled, time_input};
+use crate::widgets::tap_prompt::tap_to_prompt;
 use crate::widgets::{divider, waveform_editor};
 
 mod parts;
@@ -229,6 +231,9 @@ pub struct Editor {
     /// The envelope and the played part while they are dragged, and until
     /// the backend's answer arrives.
     working: Option<Working>,
+    /// A committed `working` that a new drag took the place of before the
+    /// backend's answer, to go back to if that drag is cancelled.
+    superseded: Option<Working>,
     /// The envelope segment last clicked.
     selected_segment: Option<(Uuid, usize)>,
     envelope_visible: bool,
@@ -257,6 +262,7 @@ impl Default for Editor {
             file: FileInfo::default(),
             waveform: waveform_editor::Surface::default(),
             working: None,
+            superseded: None,
             selected_segment: None,
             envelope_visible: false,
             scale_waveform: true,
@@ -362,6 +368,10 @@ impl Editor {
             }
             Message::Wave(waveform_editor::Message::Changed { segments, range }) => {
                 if let Some(cue) = cue {
+                    // A drag that is under way keeps what it took over from.
+                    if self.working.as_ref().is_some_and(|w| w.committed) {
+                        self.superseded = self.working.take();
+                    }
                     self.working = Some(Working {
                         cue: cue.id,
                         segments,
@@ -372,6 +382,7 @@ impl Editor {
                 Update::None
             }
             Message::Wave(waveform_editor::Message::Commit) => {
+                self.superseded = None;
                 let (Some(cue), Some(working)) = (cue, self.working.as_mut()) else {
                     return Update::None;
                 };
@@ -393,6 +404,10 @@ impl Editor {
                     self.working = None;
                 }
                 edit(edited)
+            }
+            Message::Wave(waveform_editor::Message::Cancel) => {
+                self.working = self.superseded.take();
+                Update::None
             }
             Message::Wave(waveform_editor::Message::Select(index)) => {
                 self.selected_segment = cue.map(|cue| (cue.id, index));
@@ -496,7 +511,7 @@ impl Editor {
     /// a step button), applied to the cue it was made on.
     pub fn apply(&self, outcome: &Outcome, cue: &Cue) -> Option<Cue> {
         match outcome {
-            Outcome::Commit(commit) => self.apply_commit(commit.field, commit.text.as_str(), cue),
+            Outcome::Commit(commit) => self.apply_to(commit, cue, self.file.duration),
             Outcome::Step(id, direction) => FADE_SLOTS.into_iter().find_map(|slot| {
                 let (_, power) = fade_fields(slot);
                 if *id != power {
@@ -509,7 +524,19 @@ impl Editor {
         }
     }
 
-    fn apply_commit(&self, id: FieldId, text: &str, cue: &Cue) -> Option<Cue> {
+    /// [`Editor::apply`] for a finished edit of a cue that need not be the
+    /// one shown: `duration` is that of its file.
+    pub fn apply_to(&self, commit: &field::Commit, cue: &Cue, duration: Option<f64>) -> Option<Cue> {
+        self.apply_commit(commit.field, commit.text.as_str(), cue, duration)
+    }
+
+    fn apply_commit(
+        &self,
+        id: FieldId,
+        text: &str,
+        cue: &Cue,
+        duration: Option<f64>,
+    ) -> Option<Cue> {
         match id {
             NUMBER => return cue_edit::set_number(cue, text),
             NAME => return cue_edit::set_name(cue, text),
@@ -524,8 +551,8 @@ impl Editor {
                     Commit::Unchanged | Commit::Null => None,
                 };
             }
-            START => return cue_edit::set_start_time(cue, text, self.file.duration),
-            END => return cue_edit::set_end_time(cue, text, self.file.duration),
+            START => return cue_edit::set_start_time(cue, text, duration),
+            END => return cue_edit::set_end_time(cue, text, duration),
             PAN => return cue_edit::set_pan_text(cue, text),
             _ => {}
         }
@@ -584,6 +611,19 @@ impl Editor {
         }
     }
 
+    /// Whether `working` is over: the cue shown is another, or its edit was
+    /// sent and the cue now has it.
+    fn settled(&self, working: &Working, cue: Option<&Cue>) -> bool {
+        let Some(cue) = cue.filter(|cue| cue.id == working.cue) else {
+            return true;
+        };
+        let range = self.stored_range(cue);
+        working.committed
+            && envelope::same(&cue_edit::envelope(cue), &working.segments)
+            && (range.start - working.range.start).abs() < 1e-9
+            && (range.end - working.range.end).abs() < 1e-9
+    }
+
     /// Keeps the notes editor showing the selected cue's notes, unless
     /// they are being edited right now.
     pub fn sync(&mut self, cue: Option<&Cue>, drafts: &Drafts) {
@@ -603,22 +643,13 @@ impl Editor {
         }
 
         // The dragged envelope is dropped once the backend's answer matches
-        // it (or another cue is shown).
-        if let Some(working) = &self.working {
-            let stored = cue.filter(|cue| cue.id == working.cue);
-            let settled = match stored {
-                None => true,
-                Some(cue) => {
-                    let range = self.stored_range(cue);
-                    working.committed
-                        && envelope::same(&cue_edit::envelope(cue), &working.segments)
-                        && (range.start - working.range.start).abs() < 1e-9
-                        && (range.end - working.range.end).abs() < 1e-9
-                }
-            };
-            if settled {
-                self.working = None;
-            }
+        // it (or another cue is shown), and so is one a new drag took over
+        // from.
+        if self.working.as_ref().is_some_and(|w| self.settled(w, cue)) {
+            self.working = None;
+        }
+        if self.superseded.as_ref().is_some_and(|w| self.settled(w, cue)) {
+            self.superseded = None;
         }
 
         if drafts.is_editing(NOTES) {
@@ -776,10 +807,17 @@ fn basics<'a>(
     let drafts = ctx.drafts;
     let spec = TimeSpec::default();
 
-    let number: Element<'a, field::Message> = text_field(NUMBER, &cue.number, drafts, true)
-        .align_x(iced::alignment::Horizontal::Center)
-        .into();
-    let number = labeled(Some(&fl!("main-number")), number.map(Message::Field));
+    let number_label = fl!("main-number");
+    let number: Element<'a, field::Message> = tap_prompt(
+        text_field(NUMBER, &cue.number, drafts, true).align_x(iced::alignment::Horizontal::Center),
+        NUMBER,
+        &number_label,
+        &cue.number,
+        drafts,
+        InputMode::Text,
+        true,
+    );
+    let number = labeled(Some(&number_label), number.map(Message::Field));
 
     let duration = time_input(
         DURATION,
@@ -824,29 +862,55 @@ fn basics<'a>(
         .spacing(4)
         .width(Length::Fixed(160.0));
 
-    let name: Element<'a, field::Message> = text_field_with_placeholder(
-        NAME,
-        &display_name(
-            &Cue {
-                name: None,
-                ..cue.clone()
-            },
-            &ctx.model.cue_list.cues,
-            ctx.name_format,
+    let name_label = fl!("main-name");
+    let name_shown = cue.name.as_deref().unwrap_or("");
+    let name: Element<'a, field::Message> = tap_prompt(
+        text_field_with_placeholder(
+            NAME,
+            &display_name(
+                &Cue {
+                    name: None,
+                    ..cue.clone()
+                },
+                &ctx.model.cue_list.cues,
+                ctx.name_format,
+            ),
+            name_shown,
+            drafts,
+            true,
         ),
-        cue.name.as_deref().unwrap_or(""),
+        NAME,
+        &name_label,
+        name_shown,
         drafts,
+        InputMode::Text,
         true,
-    )
-    .into();
-    let name = labeled(Some(&fl!("main-name")), name.map(Message::Field));
+    );
+    let name = labeled(Some(&name_label), name.map(Message::Field));
 
+    // A tap of a finger asks the browser for the whole text (see
+    // `widgets::tap_prompt`); the answer ends the edit like the other fields.
+    let notes_label = fl!("main-notes");
+    let notes_editor: Element<'a, Message> = text_editor(&editor.notes)
+        .id(NOTES.0)
+        .on_action(Message::Notes)
+        .height(Length::Fill)
+        .into();
     let notes = labeled(
-        Some(&fl!("main-notes")),
-        text_editor(&editor.notes)
-            .id(NOTES.0)
-            .on_action(Message::Notes)
-            .height(Length::Fill),
+        Some(&notes_label),
+        tap_to_prompt(
+            notes_editor,
+            Message::Field(field::Message::Prompt(
+                NOTES,
+                Spec {
+                    title: notes_label.clone(),
+                    value: plain(editor.notes.text()),
+                    secure: false,
+                    multiline: true,
+                    input_mode: InputMode::Text,
+                },
+            )),
+        ),
     );
 
     // The cue to continue with: any other cue, or the next in the list.
@@ -1366,6 +1430,67 @@ mod tests {
             }
             _ => panic!("expected an edit"),
         }
+    }
+
+    /// Drags the envelope of `cue` to `volume`, without ending the drag.
+    fn drag_to(editor: &mut Editor, cue: &Cue, volume: f64) -> Vec<Segment> {
+        let segments = vec![seg(0.0, 1.0, volume)];
+        let _ = editor.update(
+            Message::Wave(waveform_editor::Message::Changed {
+                segments: segments.clone(),
+                range: editor.shown(cue).1,
+            }),
+            Some(cue),
+            None,
+            Instant::now(),
+        );
+        segments
+    }
+
+    fn end_drag(editor: &mut Editor, cue: &Cue, message: waveform_editor::Message) -> Update {
+        editor.update(Message::Wave(message), Some(cue), None, Instant::now())
+    }
+
+    #[test]
+    fn a_cancelled_drag_goes_back_to_the_edit_still_on_its_way() {
+        let mut editor = analyzed();
+        let cue = audio_cue();
+
+        let committed = drag_to(&mut editor, &cue, -6.0);
+        let Update::Edit(edited) =
+            end_drag(&mut editor, &cue, waveform_editor::Message::Commit)
+        else {
+            panic!("expected an edit");
+        };
+
+        drag_to(&mut editor, &cue, -12.0);
+        drag_to(&mut editor, &cue, -18.0);
+        assert!(matches!(
+            end_drag(&mut editor, &cue, waveform_editor::Message::Cancel),
+            Update::None
+        ));
+        assert_eq!(editor.shown(&cue).0, committed);
+
+        editor.sync(Some(&edited), &Drafts::default());
+        assert!(editor.working.is_none());
+    }
+
+    #[test]
+    fn an_answer_during_a_drag_leaves_nothing_to_go_back_to() {
+        let mut editor = analyzed();
+        let cue = audio_cue();
+
+        drag_to(&mut editor, &cue, -6.0);
+        let Update::Edit(edited) =
+            end_drag(&mut editor, &cue, waveform_editor::Message::Commit)
+        else {
+            panic!("expected an edit");
+        };
+
+        drag_to(&mut editor, &cue, -12.0);
+        editor.sync(Some(&edited), &Drafts::default());
+        let _ = end_drag(&mut editor, &edited, waveform_editor::Message::Cancel);
+        assert!(editor.working.is_none());
     }
 
     #[test]

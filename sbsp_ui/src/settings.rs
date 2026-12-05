@@ -54,7 +54,7 @@ impl From<&GlobalHostSettings> for BackendSettings {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GlobalRemoteSettings {
     pub general: GeneralSettings,
@@ -62,21 +62,6 @@ pub struct GlobalRemoteSettings {
     pub hotkey: HotkeySettings,
     pub template: TemplateSettings,
     pub name_format: NameFormatSettings,
-}
-
-impl Default for GlobalRemoteSettings {
-    fn default() -> Self {
-        Self {
-            general: GeneralSettings {
-                lock_cursor_to_selection: false,
-                ..Default::default()
-            },
-            appearance: Default::default(),
-            hotkey: Default::default(),
-            template: Default::default(),
-            name_format: Default::default(),
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

@@ -20,9 +20,18 @@
 //!   event, so the focus change has already happened);
 //!
 //! and abandoned when Escape reaches the focused field.
+//!
+//! On a touch screen the canvas cannot bring up the on-screen keyboard, so
+//! a tap on a field ([`tap_prompt`]) asks the browser for the text instead
+//! ([`Message::Prompt`]); the answer is a finished edit. It can come long
+//! after the question, so the owner of the values asks ([`ask`]) and keeps
+//! with the question whom the answer is for.
 
 use iced::widget::{TextInput, text_input};
-use iced::{Task, widget::operation};
+use iced::{Element, Task, widget::operation};
+
+use crate::platform::text_prompt::{self, InputMode, Spec};
+use crate::widgets::tap_prompt::tap_to_prompt;
 
 /// A field's identity: both the key of its draft and the `Id` of the
 /// widget (so its focus can be queried). Static because a field is a spot
@@ -41,6 +50,9 @@ pub enum Message {
     FocusChecked(FieldId, bool),
     /// Escape reached a focused field.
     Escape,
+    /// A finger tapped the field: its text is to be asked of the browser
+    /// (see [`ask`]).
+    Prompt(FieldId, Spec),
 }
 
 /// A finished edit: the text to turn back into a value.
@@ -104,7 +116,14 @@ impl Drafts {
                 self.active = None;
                 (None, Task::none())
             }
+            // The owner of the values asks: see `ask`.
+            Message::Prompt(..) => (None, Task::none()),
         }
+    }
+
+    /// Throws away the draft of `id`, if that is the one being edited.
+    pub fn discard(&mut self, id: FieldId) {
+        let _ = self.take_if(id);
     }
 
     /// Finishes whatever is being edited now. For a button that acts on
@@ -120,6 +139,16 @@ impl Drafts {
             _ => None,
         }
     }
+}
+
+/// Asks the browser for the text of `id`: the edit it finishes. Nothing
+/// when cancelled, or left as it was.
+pub fn ask(id: FieldId, spec: Spec) -> Task<Commit> {
+    let before = spec.value.clone();
+    Task::perform(text_prompt::open(spec), |text| text).then(move |text| match text {
+        Some(text) if text != before => Task::done(Commit { field: id, text }),
+        _ => Task::none(),
+    })
 }
 
 fn commit_of((field, text): (FieldId, String)) -> Outcome {
@@ -153,6 +182,38 @@ pub fn text_field_with_placeholder<'a>(
     } else {
         field
     }
+}
+
+/// Makes a tap of a finger on `field` (made by [`text_field`] for `id`,
+/// showing `shown`) ask the browser for the text, with the keyboard of
+/// `input_mode` and `title` above the entry. A field that is not `enabled`
+/// is returned as it is.
+pub fn tap_prompt<'a>(
+    field: impl Into<Element<'a, Message>>,
+    id: FieldId,
+    title: &str,
+    shown: &str,
+    drafts: &Drafts,
+    input_mode: InputMode,
+    enabled: bool,
+) -> Element<'a, Message> {
+    let field = field.into();
+    if !enabled {
+        return field;
+    }
+    tap_to_prompt(
+        field,
+        Message::Prompt(
+            id,
+            Spec {
+                title: title.to_owned(),
+                value: drafts.text(id, shown).to_owned(),
+                secure: false,
+                multiline: false,
+                input_mode,
+            },
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -269,5 +330,20 @@ mod tests {
             drafts.update(Message::Step(A, -1)).0,
             Some(Outcome::Step(A, -1))
         );
+    }
+
+    #[test]
+    fn asking_for_a_text_starts_no_edit_by_itself() {
+        let mut drafts = Drafts::default();
+        let spec = Spec {
+            title: "a".to_owned(),
+            value: "1".to_owned(),
+            secure: false,
+            multiline: false,
+            input_mode: InputMode::Text,
+        };
+
+        assert_eq!(drafts.update(Message::Prompt(A, spec)).0, None);
+        assert!(!drafts.is_editing(A));
     }
 }

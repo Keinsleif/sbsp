@@ -35,8 +35,9 @@ fn menu_about_shows_a_toast() {
     let mut state = new_state();
 
     let mut ui = iced_test::simulator(state.view());
-    ui.click("Help").expect("the Help menu should be clickable");
-    ui.click("About")
+    ui.click(fl!("menu-help"))
+        .expect("the Help menu should be clickable");
+    ui.click(fl!("menu-help-about"))
         .expect("the About item should be clickable");
 
     for message in ui.into_messages() {
@@ -324,7 +325,7 @@ fn the_phone_layout_has_its_screens_and_the_controls_only_with_the_permission() 
     state
         .ui
         .set_permission(Permissions::READ | Permissions::CONTROL | Permissions::EDIT);
-    let mut ui = iced_test::simulator(state.mobile_view());
+    let mut ui = iced_test::simulator(state.mobile_view(false));
     assert!(ui.find(fl!("main-mobile-list").as_str()).is_ok());
     assert!(ui.find(fl!("main-mobile-controls").as_str()).is_ok());
     assert!(ui.find(fl!("main-mobile-active").as_str()).is_ok());
@@ -332,11 +333,11 @@ fn the_phone_layout_has_its_screens_and_the_controls_only_with_the_permission() 
 
     let _ = state.update(Message::Mobile(mobile::Message::Tab(mobile::Tab::Controls)));
     assert_eq!(state.mobile_tab, mobile::Tab::Controls);
-    let _ = state.mobile_view();
+    let _ = state.mobile_view(false);
 
     // Without the permission the controls are gone, and so is the choice.
     state.ui.set_permission(Permissions::READ);
-    let mut ui = iced_test::simulator(state.mobile_view());
+    let mut ui = iced_test::simulator(state.mobile_view(false));
     assert!(ui.find(fl!("main-mobile-controls").as_str()).is_err());
     assert!(ui.find(fl!("main-mobile-list").as_str()).is_ok());
 }
@@ -1122,6 +1123,29 @@ fn an_edit_belongs_to_the_cue_selected_when_it_began() {
     state.ui.set_selected(ids[1], false);
 
     assert_eq!(state.editor.draft_cue, Some(ids[0]));
+}
+
+#[test]
+#[serial]
+fn a_prompt_answer_goes_to_the_cue_selected_when_it_was_asked() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+
+    for id in ["editor.number", "editor.name", "editor.notes"] {
+        let id = field::FieldId(id);
+        let owner = state.prompt_owner(id);
+        state.ui.set_selected(ids[1], false);
+
+        let commit = field::Commit {
+            field: id,
+            text: "answer".to_owned(),
+        };
+        let (_, edited) = state
+            .answered_cue(owner, &commit)
+            .expect("the answer changes the cue");
+        assert_eq!(edited.id, ids[0]);
+        state.ui.set_selected(ids[0], false);
+    }
 }
 
 #[test]

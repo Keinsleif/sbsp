@@ -22,7 +22,7 @@ use iced_aw::ContextMenu as AwContextMenu;
 use std::collections::HashMap;
 
 use crate::settings::NameFormatSettings;
-use sbsp_backend::controller::state::PlaybackStatus;
+use sbsp_backend::controller::state::{ActiveCue, PlaybackStatus};
 use sbsp_backend::manager::InsertPosition;
 use sbsp_backend::model::cue::{Cue, CueChain, CueColor, CueParam, Uuid, group::GroupMode};
 
@@ -40,6 +40,7 @@ use crate::widgets::divider;
 use crate::widgets::grab::grab;
 use crate::widgets::icon::{Icon, Tone, icon, toned};
 use crate::widgets::progress;
+use crate::widgets::tap::{press_or_tap, tap};
 use crate::widgets::tree_guide::{self, Kind as GuideKind};
 
 /// Rows are a fixed height so the scroll position of any row is just
@@ -405,6 +406,23 @@ const W_TYPE: f32 = 28.0;
 const W_REPEAT: f32 = 28.0;
 const W_CHAIN: f32 = 36.0;
 
+/// How the list is laid out: the desktop's full set of columns, or a
+/// phone's, which has no room for all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListLayout {
+    Desktop,
+    Phone,
+}
+
+/// The message a press on a row sends. A phone has no multiple selection
+/// and no editor to show it for, so there a press only moves the cursor.
+fn row_press(layout: ListLayout, id: Uuid) -> Message {
+    match layout {
+        ListLayout::Desktop => Message::Select(id),
+        ListLayout::Phone => Message::SetCursor(id),
+    }
+}
+
 /// What every row is drawn from.
 #[derive(Clone, Copy)]
 pub struct CueListEnv<'a> {
@@ -414,6 +432,7 @@ pub struct CueListEnv<'a> {
     assets: &'a AssetResults,
     name_format: &'a NameFormatSettings,
     edit: Option<EditMode<'a>>,
+    layout: ListLayout,
 }
 
 impl<'a> CueListEnv<'a> {
@@ -424,6 +443,7 @@ impl<'a> CueListEnv<'a> {
         assets: &'a AssetResults,
         name_format: &'a NameFormatSettings,
         edit: Option<EditMode<'a>>,
+        layout: ListLayout,
     ) -> Self {
         Self {
             model,
@@ -432,6 +452,7 @@ impl<'a> CueListEnv<'a> {
             assets,
             name_format,
             edit,
+            layout,
         }
     }
 }
@@ -495,7 +516,12 @@ fn list_view<'a>(
     target: Option<usize>,
     drag: Option<&'a Drag>,
 ) -> Element<'a, Message> {
-    let CueListEnv { model, ui, .. } = env;
+    let CueListEnv {
+        model,
+        ui,
+        layout: list_layout,
+        ..
+    } = env;
     let rows: Vec<Element<'a, Message>> = layout
         .iter()
         .enumerate()
@@ -508,6 +534,7 @@ fn list_view<'a>(
             RenderRow::End { level, .. } => Some(end_row_view(
                 level,
                 ui.column_widths.number,
+                list_layout,
                 target == Some(index),
             )),
         })
@@ -572,7 +599,7 @@ fn list_view<'a>(
         stack![area, ghost].into()
     };
 
-    column![header(ui), divider::horizontal(), body]
+    column![header(ui, list_layout), divider::horizontal(), body]
         .width(width)
         .into()
 }
@@ -598,7 +625,7 @@ fn cell<'a>(content: impl Into<Element<'a, Message>>, width: f32) -> Element<'a,
     container(content).center_x(width).into()
 }
 
-fn header<'a>(ui: &UiState) -> Element<'a, Message> {
+fn header<'a>(ui: &UiState, list_layout: ListLayout) -> Element<'a, Message> {
     let widths = ui.column_widths;
     let display_toggle = |mode: DisplayMode, message: Message| {
         button(icon(
@@ -627,6 +654,39 @@ fn header<'a>(ui: &UiState) -> Element<'a, Message> {
     // three dividers that can be dragged are `GRAB_WIDTH` wide, with the
     // line in the middle: half of it comes out of each neighbour.
     let half = (GRAB_WIDTH - 1.0) / 2.0;
+
+    // No handle, cursor or pre-wait columns.
+    if list_layout == ListLayout::Phone {
+        return row![
+            Space::new().width(W_STATUS + W_TYPE - 1.0),
+            divider::vertical(),
+            cell(text("#"), widths.number - 1.0 - half),
+            resize_handle(Column::Number),
+            container(text(fl!("main-name")))
+                .width(Length::Fill)
+                .padding(Padding {
+                    top: 0.0,
+                    right: 8.0,
+                    bottom: 0.0,
+                    left: 8.0 - half,
+                }),
+            resize_handle(Column::Duration),
+            time_header(
+                fl!("main-duration"),
+                ui.duration_display_mode,
+                Message::ToggleDurationDisplay,
+                widths.duration - 1.0 - half,
+            ),
+            divider::vertical(),
+            cell(icon(Icon::Repeat, 18.0), W_REPEAT - 1.0),
+            divider::vertical(),
+            cell(icon(Icon::ChevronDoubleDown, 18.0), W_CHAIN),
+        ]
+        .align_y(Alignment::Center)
+        .height(HEADER_HEIGHT)
+        .into();
+    }
+
     row![
         Space::new().width(W_HANDLE + W_CURSOR + W_STATUS + W_TYPE - 1.0),
         divider::vertical(),
@@ -677,9 +737,12 @@ fn row_view<'a>(
         assets,
         name_format,
         edit,
+        layout,
     } = *env;
+    let phone = layout == ListLayout::Phone;
     let id = entry.cue_id;
-    let is_selected = ui.selected_rows.contains(&id);
+    // A phone has no selection to show.
+    let is_selected = !phone && ui.selected_rows.contains(&id);
     let is_cursor = ui.playback_cursor == Some(id);
     let active = playback.active_cues.get(&id);
     let color = cue.color;
@@ -809,66 +872,115 @@ fn row_view<'a>(
         Space::new().width(W_HANDLE).into()
     };
 
-    let content = row![
-        handle,
-        cursor,
-        cell(status, W_STATUS),
-        cell(icon(type_icon(&cue.params), 18.0), W_TYPE),
-        cell(text(cue.number.clone()), ui.column_widths.number),
-        row![indent, disclosure, name]
-            .align_y(Alignment::Center)
-            .width(Length::Fill),
-        time_cell(
-            pre_wait.0,
-            pre_wait.1,
-            in_pre_wait,
-            ui.column_widths.pre_wait
-        ),
-        time_cell(
-            duration.0,
-            duration.1,
-            in_playback,
-            ui.column_widths.duration
-        ),
-        cell(repeat_mark, W_REPEAT),
-        cell(chain_mark, W_CHAIN),
-    ]
-    .align_y(Alignment::Center);
+    let name_cell = row![indent, disclosure, name]
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+    let columns = if phone {
+        // The progress is drawn behind the whole row (below), not in the
+        // time cell.
+        row![
+            cell(status, W_STATUS),
+            cell(icon(type_icon(&cue.params), 18.0), W_TYPE),
+            cell(text(cue.number.clone()), ui.column_widths.number),
+            name_cell,
+            time_cell(duration.0, 0.0, in_playback, ui.column_widths.duration),
+            cell(repeat_mark, W_REPEAT),
+            cell(chain_mark, W_CHAIN),
+        ]
+    } else {
+        row![
+            handle,
+            cursor,
+            cell(status, W_STATUS),
+            cell(icon(type_icon(&cue.params), 18.0), W_TYPE),
+            cell(text(cue.number.clone()), ui.column_widths.number),
+            name_cell,
+            time_cell(
+                pre_wait.0,
+                pre_wait.1,
+                in_pre_wait,
+                ui.column_widths.pre_wait
+            ),
+            time_cell(
+                duration.0,
+                duration.1,
+                in_playback,
+                ui.column_widths.duration
+            ),
+            cell(repeat_mark, W_REPEAT),
+            cell(chain_mark, W_CHAIN),
+        ]
+    };
+    let content = columns.align_y(Alignment::Center);
+
+    // A phone shows the running cue's progress across the whole row, over
+    // the row's own color and under its content.
+    let content: Element<'a, Message> = match row_progress(active).filter(|_| phone) {
+        Some((status, ratio)) => stack![
+            progress::bar(ratio, move |theme: &Theme| row_progress_color(
+                theme, status
+            )),
+            content
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into(),
+        None => content.into(),
+    };
 
     // The line under the row is part of its height, so a row stays
     // `ROW_HEIGHT` tall (the scroll position is computed from that).
-    let area = mouse_area(column![
+    let line = column![
         container(content)
             .center_y(ROW_HEIGHT - 1.0)
             .width(Length::Fill)
             .style(move |theme: &Theme| row_style(theme, is_selected, is_cursor, color)),
         divider::horizontal(),
-    ])
-    .on_press(Message::Select(id));
+    ];
 
-    let row: Element<'a, Message> = match edit {
-        Some(edit) => {
-            let can_paste = edit.can_paste;
-            AwContextMenu::new(
-                area.on_enter(Message::Hover(id))
-                    .on_exit(Message::HoverEnd(id)),
-                move || context_menu_view(can_paste),
-            )
-            .into()
+    let row: Element<'a, Message> = match layout {
+        // A phone's list is scrolled by a finger, which a row that answers
+        // the press would keep from starting (and would act on every touch
+        // that starts on it): the row answers a tap instead.
+        ListLayout::Phone => tap(line, row_press(layout, id)),
+        // The same for a finger on the desktop's list; a mouse acts on the
+        // press. The `mouse_area` is left to follow the pointer.
+        ListLayout::Desktop => {
+            let area = mouse_area(press_or_tap(line, row_press(layout, id)));
+            match edit {
+                Some(edit) => {
+                    let can_paste = edit.can_paste;
+                    AwContextMenu::new(
+                        area.on_enter(Message::Hover(id))
+                            .on_exit(Message::HoverEnd(id)),
+                        move || context_menu_view(can_paste),
+                    )
+                    .into()
+                }
+                None => area.into(),
+            }
         }
-        None => area.into(),
     };
     drop_marker(row, is_drop)
 }
 
 /// The closing row of an open group or of the list: where a drop lands
 /// after the last row.
-fn end_row_view<'a>(level: usize, number_width: f32, is_drop: bool) -> Element<'a, Message> {
+fn end_row_view<'a>(
+    level: usize,
+    number_width: f32,
+    layout: ListLayout,
+    is_drop: bool,
+) -> Element<'a, Message> {
     let label = if level > 0 { "end" } else { "end of list" };
     // Lined up with the name column of a row at the same level: after its
     // padding and the columns before it come the guide, then the space of
     // the disclosure triangle (and the gaps around it).
-    let lead = W_HANDLE + W_CURSOR + W_STATUS + W_TYPE + number_width;
+    let lead = match layout {
+        ListLayout::Desktop => W_HANDLE + W_CURSOR + W_STATUS + W_TYPE + number_width,
+        ListLayout::Phone => W_STATUS + W_TYPE + number_width,
+    };
     let triangle = 20.0;
 
     let content = row![
@@ -973,6 +1085,33 @@ fn live_time(position: f64, duration: f64, mode: DisplayMode) -> (String, f32) {
         format_seconds(Some(shown)),
         (position / duration).clamp(0.0, 1.0) as f32,
     )
+}
+
+/// The running phase of a cue and how far along it is (0..=1), for the
+/// progress a phone draws across the row. `None` while the phase has no
+/// length to measure.
+fn row_progress(active: Option<&ActiveCue>) -> Option<(PlaybackStatus, f32)> {
+    let active = active.filter(|a| a.duration > 0.0)?;
+    Some((
+        active.status,
+        (active.position / active.duration).clamp(0.0, 1.0) as f32,
+    ))
+}
+
+/// The alpha of the progress across a row.
+const ROW_PROGRESS_ALPHA: f32 = 0.3;
+
+/// The color of the progress across a row, as the progress bar of the
+/// header has it: yellow in the pre-wait, orange when paused or stopping.
+fn row_progress_color(theme: &Theme, status: PlaybackStatus) -> Color {
+    let color = match status {
+        PlaybackStatus::PreWaiting => Color::from_rgb8(0xEA, 0xB3, 0x08),
+        PlaybackStatus::PreWaitPaused | PlaybackStatus::Paused | PlaybackStatus::Stopping => {
+            Color::from_rgb8(0xF9, 0x73, 0x16)
+        }
+        _ => theme.extended_palette().primary.base.color,
+    };
+    color.scale_alpha(ROW_PROGRESS_ALPHA)
 }
 
 /// An audio cue's duration comes from its analyzed asset, if that has
@@ -1135,6 +1274,49 @@ mod tests {
             ..ColumnWidths::default()
         };
         assert_eq!(min_width(&wider), 686.0);
+    }
+
+    fn active(status: PlaybackStatus, position: f64, duration: f64) -> ActiveCue {
+        ActiveCue {
+            cue_id: Uuid::new_v4(),
+            position,
+            duration,
+            status,
+            params: sbsp_backend::controller::state::StateParam::None,
+        }
+    }
+
+    #[test]
+    fn a_running_phase_has_its_progress() {
+        let pre_wait = active(PlaybackStatus::PreWaiting, 1.0, 4.0);
+        assert_eq!(
+            row_progress(Some(&pre_wait)),
+            Some((PlaybackStatus::PreWaiting, 0.25))
+        );
+        let playing = active(PlaybackStatus::Playing, 9.0, 3.0);
+        assert_eq!(
+            row_progress(Some(&playing)),
+            Some((PlaybackStatus::Playing, 1.0))
+        );
+        let loaded = active(PlaybackStatus::Loaded, 0.0, 5.0);
+        assert_eq!(
+            row_progress(Some(&loaded)),
+            Some((PlaybackStatus::Loaded, 0.0))
+        );
+    }
+
+    #[test]
+    fn a_phase_without_length_has_no_progress() {
+        assert_eq!(row_progress(None), None);
+        let empty = active(PlaybackStatus::Playing, 0.0, 0.0);
+        assert_eq!(row_progress(Some(&empty)), None);
+    }
+
+    #[test]
+    fn a_press_selects_on_the_desktop_and_moves_the_cursor_on_a_phone() {
+        let id = Uuid::new_v4();
+        assert_eq!(row_press(ListLayout::Desktop, id), Message::Select(id));
+        assert_eq!(row_press(ListLayout::Phone, id), Message::SetCursor(id));
     }
     use sbsp_backend::model::ShowModel;
     use sbsp_backend::model::cue::{
