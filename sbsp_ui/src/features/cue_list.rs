@@ -40,7 +40,7 @@ use crate::widgets::divider;
 use crate::widgets::grab::grab;
 use crate::widgets::icon::{Icon, Tone, icon, toned};
 use crate::widgets::progress;
-use crate::widgets::tap::tap;
+use crate::widgets::tap::{press_or_tap, tap};
 use crate::widgets::tree_guide::{self, Kind as GuideKind};
 
 /// Rows are a fixed height so the scroll position of any row is just
@@ -944,8 +944,10 @@ fn row_view<'a>(
         // the press would keep from starting (and would act on every touch
         // that starts on it): the row answers a tap instead.
         ListLayout::Phone => tap(line, row_press(layout, id)),
+        // The same for a finger on the desktop's list; a mouse acts on the
+        // press. The `mouse_area` is left to follow the pointer.
         ListLayout::Desktop => {
-            let area = mouse_area(line).on_press(row_press(layout, id));
+            let area = mouse_area(press_or_tap(line, row_press(layout, id)));
             match edit {
                 Some(edit) => {
                     let can_paste = edit.can_paste;

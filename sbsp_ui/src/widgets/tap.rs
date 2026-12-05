@@ -14,6 +14,9 @@
 //! release of the left button.
 //!
 //! A press that something inside took (a button) is not a tap.
+//!
+//! [`press_or_tap`] is the same for a finger, but answers the mouse on the
+//! press, for what a mouse acts on at once.
 
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -32,6 +35,20 @@ pub fn tap<'a, Message: Clone + 'a>(
     Element::new(Tap {
         content: content.into(),
         on_tap,
+        mouse_on_press: false,
+    })
+}
+
+/// As [`tap`], but the left button is answered on the press (and takes it,
+/// as a `mouse_area` does); only a finger has to come up again.
+pub fn press_or_tap<'a, Message: Clone + 'a>(
+    content: impl Into<Element<'a, Message>>,
+    on_tap: Message,
+) -> Element<'a, Message> {
+    Element::new(Tap {
+        content: content.into(),
+        on_tap,
+        mouse_on_press: true,
     })
 }
 
@@ -94,6 +111,8 @@ impl State {
 struct Tap<'a, Message> {
     content: Element<'a, Message>,
     on_tap: Message,
+    /// Whether the mouse is answered on the press instead of the release.
+    mouse_on_press: bool,
 }
 
 impl<Message: Clone> Widget<Message, Theme, Renderer> for Tap<'_, Message> {
@@ -170,6 +189,20 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Tap<'_, Message> {
         if shell.is_event_captured() {
             // Something inside took it (a button): not ours.
             state.pressed = None;
+            return;
+        }
+
+        if self.mouse_on_press
+            && matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            )
+        {
+            state.pressed = None;
+            if cursor.is_over(layout.bounds()) {
+                shell.publish(self.on_tap.clone());
+                shell.capture_event();
+            }
             return;
         }
 
