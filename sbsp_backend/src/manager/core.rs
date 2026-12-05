@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{Read as _, Write as _};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::atomic::AtomicBool;
@@ -14,7 +14,7 @@ use std::{
 };
 
 use anyhow::anyhow;
-use sha2::Digest;
+use sha2::{Digest as _, Sha256};
 use tokio::sync::{RwLock, broadcast, mpsc, watch};
 use uuid::Uuid;
 
@@ -1192,9 +1192,18 @@ fn create_new_copy(src: &Path, dest: &Path) -> std::io::Result<()> {
 }
 
 fn hash_file(path: &Path) -> std::io::Result<String> {
-    let mut hasher = sha2::Sha256::new();
+    let mut hasher = Sha256::new();
     let mut file = std::fs::File::open(path)?;
-    std::io::copy(&mut file, &mut hasher)?;
+    let mut buffer = [0u8; 64 * 1024];
+
+    loop {
+        let bytes_read = file.read(&mut buffer)?;
+        if bytes_read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..bytes_read]);
+    }
+
     Ok(hasher
         .finalize()
         .iter()
