@@ -25,10 +25,7 @@ fn as_mouse(event: &Event, cursor: mouse::Cursor) -> Vec<(Event, mouse::Cursor)>
     let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     match *touch {
         touch::Event::FingerPressed { position, .. } => vec![
-            (
-                Event::Mouse(mouse::Event::CursorMoved { position }),
-                cursor,
-            ),
+            (Event::Mouse(mouse::Event::CursorMoved { position }), cursor),
             (
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
                 cursor,
@@ -148,18 +145,24 @@ impl<Message> Widget<Message, Theme, Renderer> for TouchMouse<'_, Message> {
         viewport: &Rectangle,
     ) {
         // The content holds the bar.
-        forward(event, cursor, shell, AfterMove::Skip, |event, cursor, shell| {
-            self.content.as_widget_mut().update(
-                &mut tree.children[0],
-                event,
-                layout,
-                cursor,
-                renderer,
-                clipboard,
-                shell,
-                viewport,
-            );
-        });
+        forward(
+            event,
+            cursor,
+            shell,
+            AfterMove::Skip,
+            |event, cursor, shell| {
+                self.content.as_widget_mut().update(
+                    &mut tree.children[0],
+                    event,
+                    layout,
+                    cursor,
+                    renderer,
+                    clipboard,
+                    shell,
+                    viewport,
+                );
+            },
+        );
     }
 
     fn mouse_interaction(
@@ -266,11 +269,17 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for TouchOverlay<'_, Me
     ) {
         // In a dropdown a press is meant for the entry, whatever the move
         // ahead of it closed.
-        forward(event, cursor, shell, AfterMove::Press, |event, cursor, shell| {
-            self.inner
-                .as_overlay_mut()
-                .update(event, layout, cursor, renderer, clipboard, shell);
-        });
+        forward(
+            event,
+            cursor,
+            shell,
+            AfterMove::Press,
+            |event, cursor, shell| {
+                self.inner
+                    .as_overlay_mut()
+                    .update(event, layout, cursor, renderer, clipboard, shell);
+            },
+        );
     }
 
     fn mouse_interaction(

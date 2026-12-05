@@ -526,7 +526,12 @@ impl Editor {
 
     /// [`Editor::apply`] for a finished edit of a cue that need not be the
     /// one shown: `duration` is that of its file.
-    pub fn apply_to(&self, commit: &field::Commit, cue: &Cue, duration: Option<f64>) -> Option<Cue> {
+    pub fn apply_to(
+        &self,
+        commit: &field::Commit,
+        cue: &Cue,
+        duration: Option<f64>,
+    ) -> Option<Cue> {
         self.apply_commit(commit.field, commit.text.as_str(), cue, duration)
     }
 
@@ -648,7 +653,11 @@ impl Editor {
         if self.working.as_ref().is_some_and(|w| self.settled(w, cue)) {
             self.working = None;
         }
-        if self.superseded.as_ref().is_some_and(|w| self.settled(w, cue)) {
+        if self
+            .superseded
+            .as_ref()
+            .is_some_and(|w| self.settled(w, cue))
+        {
             self.superseded = None;
         }
 
@@ -1457,8 +1466,7 @@ mod tests {
         let cue = audio_cue();
 
         let committed = drag_to(&mut editor, &cue, -6.0);
-        let Update::Edit(edited) =
-            end_drag(&mut editor, &cue, waveform_editor::Message::Commit)
+        let Update::Edit(edited) = end_drag(&mut editor, &cue, waveform_editor::Message::Commit)
         else {
             panic!("expected an edit");
         };
@@ -1481,8 +1489,7 @@ mod tests {
         let cue = audio_cue();
 
         drag_to(&mut editor, &cue, -6.0);
-        let Update::Edit(edited) =
-            end_drag(&mut editor, &cue, waveform_editor::Message::Commit)
+        let Update::Edit(edited) = end_drag(&mut editor, &cue, waveform_editor::Message::Commit)
         else {
             panic!("expected an edit");
         };

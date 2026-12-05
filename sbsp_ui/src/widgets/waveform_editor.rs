@@ -546,9 +546,7 @@ impl canvas::Program<Message> for Editor<'_> {
                 let (pointer, _) = pointer_of(event, cursor);
                 let drag = state.drag.take_if(|drag| drag.pointer == pointer)?;
                 if matches!(event, iced::Event::Touch(touch::Event::FingerLost { .. })) {
-                    return drag
-                        .moved
-                        .then(|| canvas::Action::publish(Message::Cancel));
+                    return drag.moved.then(|| canvas::Action::publish(Message::Cancel));
                 }
                 let message = if drag.moved {
                     Message::Commit
