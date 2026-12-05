@@ -35,8 +35,9 @@ fn menu_about_shows_a_toast() {
     let mut state = new_state();
 
     let mut ui = iced_test::simulator(state.view());
-    ui.click("Help").expect("the Help menu should be clickable");
-    ui.click("About")
+    ui.click(fl!("menu-help"))
+        .expect("the Help menu should be clickable");
+    ui.click(fl!("menu-help-about"))
         .expect("the About item should be clickable");
 
     for message in ui.into_messages() {
@@ -324,7 +325,7 @@ fn the_phone_layout_has_its_screens_and_the_controls_only_with_the_permission() 
     state
         .ui
         .set_permission(Permissions::READ | Permissions::CONTROL | Permissions::EDIT);
-    let mut ui = iced_test::simulator(state.mobile_view());
+    let mut ui = iced_test::simulator(state.mobile_view(false));
     assert!(ui.find(fl!("main-mobile-list").as_str()).is_ok());
     assert!(ui.find(fl!("main-mobile-controls").as_str()).is_ok());
     assert!(ui.find(fl!("main-mobile-active").as_str()).is_ok());
@@ -332,11 +333,11 @@ fn the_phone_layout_has_its_screens_and_the_controls_only_with_the_permission() 
 
     let _ = state.update(Message::Mobile(mobile::Message::Tab(mobile::Tab::Controls)));
     assert_eq!(state.mobile_tab, mobile::Tab::Controls);
-    let _ = state.mobile_view();
+    let _ = state.mobile_view(false);
 
     // Without the permission the controls are gone, and so is the choice.
     state.ui.set_permission(Permissions::READ);
-    let mut ui = iced_test::simulator(state.mobile_view());
+    let mut ui = iced_test::simulator(state.mobile_view(false));
     assert!(ui.find(fl!("main-mobile-controls").as_str()).is_err());
     assert!(ui.find(fl!("main-mobile-list").as_str()).is_ok());
 }

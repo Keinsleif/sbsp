@@ -19,7 +19,8 @@ use sbsp_backend::model::cue::audio::Decibels;
 
 use crate::domain::fader::{decibels_to_fader, fader_to_decibels};
 use crate::domain::field::{NumberSpec, TimeSpec, format_number, format_time, format_volume};
-use crate::widgets::field::{self, Drafts, FieldId, text_field};
+use crate::platform::text_prompt::InputMode;
+use crate::widgets::field::{self, Drafts, FieldId, tap_prompt, text_field};
 use crate::widgets::icon::{Icon, Tone, toned};
 
 /// A small caption above a field.
@@ -81,7 +82,15 @@ pub fn number_input<'a>(input: NumberInput<'_>, drafts: &Drafts) -> Element<'a, 
     if let Some(prefix) = prefix {
         line = line.push(text(prefix));
     }
-    line = line.push(text_field(id, &shown, drafts, enabled).width(Length::Fill));
+    line = line.push(tap_prompt(
+        text_field(id, &shown, drafts, enabled).width(Length::Fill),
+        id,
+        label.unwrap_or(""),
+        &shown,
+        drafts,
+        number_input_mode(&spec),
+        enabled,
+    ));
     if let Some(suffix) = suffix {
         line = line.push(text(suffix));
     }
@@ -92,6 +101,16 @@ pub fn number_input<'a>(input: NumberInput<'_>, drafts: &Drafts) -> Element<'a, 
     }
 
     labeled(label, line)
+}
+
+/// The keyboard to type a number with. The decimal pad of iOS has no minus
+/// key, so a number that may be negative gets the full keyboard.
+fn number_input_mode(spec: &NumberSpec) -> InputMode {
+    if spec.min.is_some_and(|min| min >= 0.0) {
+        InputMode::Decimal
+    } else {
+        InputMode::Text
+    }
 }
 
 fn step_button<'a>(
@@ -122,6 +141,16 @@ pub fn time_input<'a>(
     let field = text_field(id, &shown, drafts, enabled)
         .align_x(iced::alignment::Horizontal::Center)
         .width(Length::Fill);
+    // `00:01:23.5` has colons, which the number pads do not.
+    let field = tap_prompt(
+        field,
+        id,
+        label.unwrap_or(""),
+        &shown,
+        drafts,
+        InputMode::Text,
+        enabled,
+    );
 
     labeled(label, field)
 }
@@ -131,13 +160,22 @@ pub fn time_input<'a>(
 
 pub fn volume_input<'a>(
     id: FieldId,
+    title: &str,
     volume: Decibels,
     drafts: &Drafts,
     enabled: bool,
 ) -> Element<'a, field::Message> {
-    text_field(id, &format_volume(volume), drafts, enabled)
-        .width(100)
-        .into()
+    let shown = format_volume(volume);
+    // A volume is negative more often than not: the full keyboard.
+    tap_prompt(
+        text_field(id, &shown, drafts, enabled).width(100),
+        id,
+        title,
+        &shown,
+        drafts,
+        InputMode::Text,
+        enabled,
+    )
 }
 
 // ---------------------------------------------------------------------
@@ -240,7 +278,7 @@ pub fn volume_fader<'a>(
     let header = row![
         text(label.to_string()),
         Space::new().width(Length::Fill),
-        volume_input(id, volume, drafts, enabled).map(FaderMessage::Field),
+        volume_input(id, label, volume, drafts, enabled).map(FaderMessage::Field),
     ]
     .align_y(Alignment::Center);
 
@@ -456,6 +494,19 @@ mod tests {
         assert!(!state.released(start));
         assert!(state.released(start + Duration::from_millis(100)));
         assert!(!state.released(start + Duration::from_millis(200)));
+    }
+
+    #[test]
+    fn only_a_number_that_cannot_be_negative_gets_the_decimal_pad() {
+        let spec = |min| NumberSpec {
+            min,
+            ..NumberSpec::default()
+        };
+
+        assert_eq!(number_input_mode(&spec(Some(0.0))), InputMode::Decimal);
+        assert_eq!(number_input_mode(&spec(Some(1.0))), InputMode::Decimal);
+        assert_eq!(number_input_mode(&spec(Some(-1.0))), InputMode::Text);
+        assert_eq!(number_input_mode(&spec(None)), InputMode::Text);
     }
 
     #[test]

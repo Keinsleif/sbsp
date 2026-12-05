@@ -14,6 +14,8 @@ use iced::{Alignment, Element, Length};
 use sbsp_backend::api::client::ServiceEntry;
 
 use crate::fl;
+use crate::platform::text_prompt::{InputMode, Spec};
+use crate::widgets::tap_prompt::tap_to_prompt;
 
 pub const DEFAULT_PORT: u16 = 5800;
 /// Width of the password dialog.
@@ -32,6 +34,29 @@ pub enum Message {
     Password(String),
     Submit,
     Cancel,
+    /// A finger tapped a field: the app asks the browser for the text (the
+    /// canvas cannot bring up the on-screen keyboard) and answers with the
+    /// message of [`Target::typed`].
+    Edit(Target),
+}
+
+/// A field of the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Host,
+    Port,
+    Password,
+}
+
+impl Target {
+    /// The message that puts `text` into the field.
+    pub fn typed(self, text: String) -> Message {
+        match self {
+            Self::Host => Message::Host(text),
+            Self::Port => Message::Port(text),
+            Self::Password => Message::Password(text),
+        }
+    }
 }
 
 /// The password question.
@@ -116,8 +141,44 @@ impl Screen {
                 });
             }
             Message::Cancel => self.prompt = None,
+            // Answered by the app, which has to ask the browser.
+            Message::Edit(_) => {}
         }
         None
+    }
+
+    /// What to ask the browser for when a finger taps `target`.
+    pub fn prompt_spec(&self, target: Target) -> Spec {
+        let (title, value, secure, input_mode) = match target {
+            Target::Host => (
+                fl!("view-connect-remote-host"),
+                self.host.clone(),
+                false,
+                InputMode::Url,
+            ),
+            Target::Port => (
+                fl!("view-connect-remote-port"),
+                self.port.clone(),
+                false,
+                InputMode::Numeric,
+            ),
+            Target::Password => (
+                fl!("view-connect-password-prompt"),
+                self.prompt
+                    .as_ref()
+                    .map(|prompt| prompt.password.clone())
+                    .unwrap_or_default(),
+                true,
+                InputMode::Text,
+            ),
+        };
+        Spec {
+            title,
+            value,
+            secure,
+            multiline: false,
+            input_mode,
+        }
     }
 
     fn ask_password(&mut self) {
@@ -167,10 +228,13 @@ pub fn view(screen: &Screen) -> Element<'_, Message> {
     }));
 
     let fields = row![
-        text_input(&fl!("view-connect-remote-host"), &screen.host)
-            .on_input(Message::Host)
-            .on_submit(Message::ConnectTyped)
-            .width(Length::FillPortion(3)),
+        tap_to_prompt(
+            text_input(&fl!("view-connect-remote-host"), &screen.host)
+                .on_input(Message::Host)
+                .on_submit(Message::ConnectTyped)
+                .width(Length::FillPortion(3)),
+            Message::Edit(Target::Host),
+        ),
         tooltip(
             container("!").padding([4, 8]).style(container::rounded_box),
             container(text(fl!("view-connect-hostname-format-tooltip")))
@@ -178,10 +242,13 @@ pub fn view(screen: &Screen) -> Element<'_, Message> {
                 .style(container::rounded_box),
             tooltip::Position::Left
         ),
-        text_input(&fl!("view-connect-remote-port"), &screen.port)
-            .on_input(Message::Port)
-            .on_submit(Message::ConnectTyped)
-            .width(100),
+        tap_to_prompt(
+            text_input(&fl!("view-connect-remote-port"), &screen.port)
+                .on_input(Message::Port)
+                .on_submit(Message::ConnectTyped)
+                .width(100),
+            Message::Edit(Target::Port),
+        ),
         button(text(fl!("view-connect-connect")))
             .style(button::primary)
             .on_press_maybe(screen.can_connect().then_some(Message::ConnectTyped)),
@@ -198,10 +265,13 @@ pub fn prompt_view(prompt: &Prompt) -> Element<'_, Message> {
     column![
         text(fl!("view-connect-password-prompt")).size(18),
         text(prompt.address.clone()).size(13),
-        text_input("", &prompt.password)
-            .secure(true)
-            .on_input(Message::Password)
-            .on_submit(Message::Submit),
+        tap_to_prompt(
+            text_input("", &prompt.password)
+                .secure(true)
+                .on_input(Message::Password)
+                .on_submit(Message::Submit),
+            Message::Edit(Target::Password),
+        ),
         row![
             Space::new().width(Length::Fill),
             button(text(fl!("general-cancel")))
@@ -235,6 +305,47 @@ mod tests {
             port: port.to_owned(),
             ..Screen::default()
         }
+    }
+
+    #[test]
+    fn what_a_target_is_typed_with_goes_to_its_field() {
+        let mut screen = Screen::default();
+        screen.update(Target::Host.typed("example.local".to_owned()));
+        screen.update(Target::Port.typed("6000".to_owned()));
+        assert_eq!(screen.host, "example.local");
+        assert_eq!(screen.port, "6000");
+
+        screen.update(Message::ConnectTyped);
+        screen.update(Target::Password.typed("secret".to_owned()));
+        assert_eq!(screen.prompt.as_ref().unwrap().password, "secret");
+    }
+
+    #[test]
+    fn the_browser_is_asked_with_what_the_field_holds() {
+        let mut screen = typed("example.local", "6000");
+
+        let host = screen.prompt_spec(Target::Host);
+        assert_eq!(host.value, "example.local");
+        assert_eq!(host.input_mode, InputMode::Url);
+        assert!(!host.secure);
+
+        let port = screen.prompt_spec(Target::Port);
+        assert_eq!(port.value, "6000");
+        assert_eq!(port.input_mode, InputMode::Numeric);
+
+        screen.update(Message::ConnectTyped);
+        screen.update(Message::Password("secret".to_owned()));
+        let password = screen.prompt_spec(Target::Password);
+        assert_eq!(password.value, "secret");
+        assert!(password.secure);
+        assert!(!password.multiline);
+    }
+
+    #[test]
+    fn a_tap_changes_nothing_until_the_text_arrives() {
+        let mut screen = typed("example.local", "6000");
+        assert_eq!(screen.update(Message::Edit(Target::Host)), None);
+        assert_eq!(screen.host, "example.local");
     }
 
     #[test]

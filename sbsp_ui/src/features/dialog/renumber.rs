@@ -12,7 +12,8 @@ use iced::{Alignment, Element, Length};
 
 use crate::domain::field::{Commit, NumberSpec, commit_number, step_number};
 use crate::fl;
-use crate::widgets::field::{self, Drafts, FieldId, Outcome, text_field};
+use crate::platform::text_prompt::InputMode;
+use crate::widgets::field::{self, Drafts, FieldId, Outcome, tap_prompt, text_field};
 use crate::widgets::inputs::{NumberInput, labeled, number_input};
 
 const START: FieldId = FieldId("renumber.start");
@@ -164,11 +165,16 @@ pub fn view<'a>(dialog: &Dialog, drafts: &Drafts) -> Element<'a, Message> {
         .map(Message::Field)
     };
     let label = |id, label: String, shown: &str| {
-        labeled(
-            Some(label.as_str()),
+        let field = tap_prompt(
             text_field(id, shown, drafts, true).width(Length::Fill),
-        )
-        .map(Message::Field)
+            id,
+            &label,
+            shown,
+            drafts,
+            InputMode::Text,
+            true,
+        );
+        labeled(Some(label.as_str()), field).map(Message::Field)
     };
 
     // The preview follows what is being typed, not only what is settled.

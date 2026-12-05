@@ -22,15 +22,17 @@ use std::fmt;
 use crate::i18n::Language;
 use crate::settings::AudioHardwareSettings;
 use crate::theme::ThemeMode;
+use crate::widgets::scroll_space::scroll_space;
 use iced::widget::{Space, button, checkbox, column, container, pick_list, row, scrollable, text};
 use iced::{Alignment, Element, Length, Theme};
 use sbsp_backend::model::settings::{CursorAdvanceTrigger, ShowSettings};
 
 use crate::domain::field::{Commit, NumberSpec, commit_number, step_number};
 use crate::fl;
+use crate::platform::text_prompt::InputMode;
 use crate::state::preferences::Preferences;
 use crate::widgets::divider;
-use crate::widgets::field::{self, Drafts, FieldId, Outcome, text_field};
+use crate::widgets::field::{self, Drafts, FieldId, Outcome, tap_prompt, text_field};
 use crate::widgets::inputs::{NumberInput, labeled, number_input};
 
 const SHOW_NAME: FieldId = FieldId("settings.show-name");
@@ -474,9 +476,11 @@ pub fn view<'a>(
             row![
                 tabs,
                 divider::vertical(),
-                scrollable(container(page).padding([0, 16]).width(Length::Fill))
-                    .width(Length::Fill)
-                    .height(Length::Fill),
+                scrollable(scroll_space(
+                    container(page).padding([0, 16]).width(Length::Fill)
+                ))
+                .width(Length::Fill)
+                .height(Length::Fill),
             ]
             .spacing(8)
             .height(Length::Fill),
@@ -525,11 +529,16 @@ fn text_row<'a>(
     help: Option<String>,
     drafts: &Drafts,
 ) -> Element<'a, Message> {
-    let input = labeled(
-        Some(label.as_str()),
+    let field = tap_prompt(
         text_field(id, shown, drafts, true).width(Length::Fill),
-    )
-    .map(Message::Field);
+        id,
+        &label,
+        shown,
+        drafts,
+        InputMode::Text,
+        true,
+    );
+    let input = labeled(Some(label.as_str()), field).map(Message::Field);
 
     match help {
         Some(help) => column![input, muted(help)].spacing(2).into(),
