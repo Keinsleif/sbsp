@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+    <title>SBSP</title>
+    <link data-trunk rel="icon" type="image/svg+xml" href="assets/icons/remote/icon.svg" />
+    <link data-trunk rel="rust" data-bin="sbsp_web" data-cargo-no-default-features data-cargo-features="web" data-wasm-opt="z" data-wasm-opt-params="--all-features" />
+    <link data-trunk rel="copy-dir" href="../target/web/fonts" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #1e1e1e;
+      }
+      canvas {
+        display: block;
+      }
+      /* The text entry of touch screens (`window.sbspTextPrompt` below): the
+         canvas has no text field the on-screen keyboard could belong to. */
+      #sbsp-prompt {
+        box-sizing: border-box;
+        width: min(420px, calc(100vw - 32px));
+        margin: 8vh auto auto;
+        padding: 16px;
+        border: 1px solid #555;
+        border-radius: 8px;
+        background: #2b2b2b;
+        color: #e6e6e6;
+        font-family: sans-serif;
+      }
+      #sbsp-prompt::backdrop {
+        background: rgba(0, 0, 0, 0.5);
+      }
+      #sbsp-prompt label {
+        display: block;
+        margin-bottom: 8px;
+        font-size: 14px;
+      }
+      #sbsp-prompt input,
+      #sbsp-prompt textarea {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 8px;
+        /* Below 16px, iOS zooms the page in when the field gets the focus. */
+        font-size: 16px;
+        border: 1px solid #666;
+        border-radius: 4px;
+        background: #1e1e1e;
+        color: #e6e6e6;
+      }
+      #sbsp-prompt textarea {
+        resize: vertical;
+      }
+      #sbsp-prompt input[hidden],
+      #sbsp-prompt textarea[hidden] {
+        display: none;
+      }
+      #sbsp-prompt .sbsp-prompt-buttons {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      #sbsp-prompt button {
+        padding: 8px 16px;
+        font-size: 16px;
+        border: 1px solid #666;
+        border-radius: 4px;
+        background: #3a3a3a;
+        color: #e6e6e6;
+      }
+    </style>
+  </head>
+  <body>
+    <dialog id="sbsp-prompt">
+      <label id="sbsp-prompt-title" for="sbsp-prompt-input"></label>
+      <input id="sbsp-prompt-input" autocapitalize="off" autocomplete="off" spellcheck="false" />
+      <textarea id="sbsp-prompt-area" rows="6" autocapitalize="off" autocomplete="off" spellcheck="false" hidden></textarea>
+      <div class="sbsp-prompt-buttons">
+        <button type="button" id="sbsp-prompt-cancel"></button>
+        <button type="button" id="sbsp-prompt-ok">OK</button>
+      </div>
+    </dialog>
+    <script>
+      // `window.sbspTextPrompt({ title, value, secure, multiline, inputMode,
+      // cancel })` asks for a text and returns a Promise of it: the string
+      // when OK or Enter (single line) ends it, null when it is cancelled
+      // (the button, Escape, the back button of Android) or replaced by a
+      // newer call. Called from `src/platform/text_prompt.rs`.
+      (() => {
+        const $ = (id) => document.getElementById(id);
+        const dialog = $("sbsp-prompt");
+        const title = $("sbsp-prompt-title");
+        const input = $("sbsp-prompt-input");
+        const area = $("sbsp-prompt-area");
+        const ok = $("sbsp-prompt-ok");
+        const cancel = $("sbsp-prompt-cancel");
+
+        // The resolve function of the call being answered; null while closed.
+        let pending = null;
+        let multiline = false;
+
+        const field = () => (multiline ? area : input);
+
+        const finish = (value) => {
+          if (pending === null) return;
+          const resolve = pending;
+          pending = null;
+          // A password must not stay in the page.
+          input.value = "";
+          area.value = "";
+          dialog.close();
+          resolve(value);
+        };
+
+        ok.addEventListener("click", () => finish(field().value));
+        cancel.addEventListener("click", () => finish(null));
+        dialog.addEventListener("cancel", (event) => {
+          event.preventDefault();
+          finish(null);
+        });
+        input.addEventListener("keydown", (event) => {
+          // ignore IME composition
+          if (event.isComposing || event.keyCode === 229) {
+            return;
+          }
+          if (event.key === "Enter") {
+            event.preventDefault();
+            finish(input.value);
+          }
+        });
+
+        window.sbspTextPrompt = (options) =>
+          new Promise((resolve) => {
+            finish(null);
+            pending = resolve;
+            multiline = Boolean(options.multiline);
+
+            title.textContent = options.title;
+            title.htmlFor = multiline ? "sbsp-prompt-area" : "sbsp-prompt-input";
+            cancel.textContent = options.cancel;
+            input.hidden = multiline;
+            area.hidden = !multiline;
+            input.type = options.secure ? "password" : "text";
+
+            const el = field();
+            el.inputMode = options.inputMode;
+            el.value = options.value;
+            if (!dialog.open) dialog.showModal();
+            requestAnimationFrame(() => {
+              el.focus();
+              if (multiline) {
+                el.setSelectionRange(el.value.length, el.value.length);
+              } else {
+                el.select();
+              }
+            });
+          });
+      })();
+    </script>
+  </body>
+</html>

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 use serde::{Deserialize, Serialize};
@@ -21,9 +21,6 @@ use crate::{
 };
 use crate::{controller::state::ShowState, manager::project::ProjectStatus, model::ShowModel};
 
-#[cfg(feature = "type_export")]
-pub use ts_rs;
-
 pub mod action;
 pub mod asset_processor;
 pub mod controller;
@@ -36,11 +33,10 @@ pub mod helper;
 pub mod manager;
 pub mod model;
 
-#[cfg(any(feature = "server", feature = "client", feature = "type_export"))]
+#[cfg(feature = "protocol")]
 pub mod api;
 
 #[derive(Serialize, Deserialize, Clone)]
-#[cfg_attr(feature = "type_export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct FullShowState {
     pub project_status: ProjectStatus,
@@ -71,6 +67,9 @@ pub struct BackendHandle {
     pub level_meter: Option<SharedLevel>,
     request_state_sync_tx: mpsc::Sender<()>,
     request_full_state_tx: mpsc::Sender<oneshot::Sender<FullShowState>>,
+    /// A remote's way to ask the host for its output level (which then
+    /// arrives in `level_meter`). The host's own handle has none.
+    level_stream_tx: Option<mpsc::Sender<bool>>,
 }
 
 #[cfg(feature = "backend")]
@@ -79,6 +78,28 @@ impl BackendHandle {
         if let Err(e) = self.request_state_sync_tx.send(()).await {
             log::error!("Error when sending request state sync e={};", e);
         }
+    }
+
+    /// Starts or stops the host sending its output level to this remote
+    /// handle, to be read from `level_meter`. Does nothing on the host's own
+    /// handle, whose `level_meter` is the engine's.
+    pub async fn stream_level(&self, enabled: bool) {
+        if let Some(tx) = &self.level_stream_tx
+            && tx.send(enabled).await.is_err()
+        {
+            log::debug!("Level stream request dropped: the connection is closed.");
+        }
+    }
+
+    /// Like [`Self::get_full_state`], but gives up when the answer has not
+    /// come within `limit`, for a peer that stays connected and says nothing.
+    pub async fn get_full_state_within(
+        &self,
+        limit: std::time::Duration,
+    ) -> anyhow::Result<FullShowState> {
+        tokio::time::timeout(limit, self.get_full_state())
+            .await
+            .map_err(|_| anyhow::anyhow!("the host did not send its state within {limit:?}"))?
     }
 
     pub async fn get_full_state(&self) -> anyhow::Result<FullShowState> {
@@ -170,6 +191,7 @@ pub fn start_backend(
             level_meter,
             request_state_sync_tx,
             request_full_state_tx,
+            level_stream_tx: None,
         },
         state_rx,
         event_tx,

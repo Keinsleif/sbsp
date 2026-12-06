@@ -3,4 +3,28 @@ sccache = "0.18"
 "cargo:cargo-audit" = { version = "0.22", depends = ["rust"] }
 
 [env]
-RUSTC_WRAPPER="sccache"
+# RUSTC_WRAPPER="sccache"
+
+[tasks.dev_web]
+dir = "sbsp_ui"
+run = 'trunk serve'
+
+[tasks.clippy_all]
+description = "run `cargo clippy` for all code (experimental)"
+run = [
+  "cargo clippy -p sbsp_backend --all-features",
+  "cargo clippy -p sbsp_ui",
+  "cargo clippy -p sbsp_ui --features host",
+  "cargo clippy -p sbsp_ui --features remote",
+  "cargo clippy -p sbsp_ui --features web --target wasm32-unknown-unknown",
+]
+
+[tasks.test_all]
+description = "run all tests (experimental)"
+run = [
+  "cargo test -p sbsp_backend --all-features",
+  "cargo test -p sbsp_ui",
+  "cargo test -p sbsp_ui --features host",
+  "cargo test -p sbsp_ui --features remote",
+  "cargo test -p sbsp_ui --features web", # without target for iced_test
+]

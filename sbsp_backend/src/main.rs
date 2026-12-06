@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 use std::path::PathBuf;
@@ -99,7 +99,7 @@ async fn main() -> Result<(), anyhow::Error> {
         },
     });
 
-    let (backend_handle, state_rx, event_tx) = match start_backend(settings_rx, false) {
+    let (backend_handle, state_rx, event_tx) = match start_backend(settings_rx, true) {
         Ok(backends) => backends,
         Err(e) => {
             log::error!("{}", e);

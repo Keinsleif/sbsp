@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 use std::{collections::HashSet, path::PathBuf};
@@ -9,7 +9,6 @@ use uuid::Uuid;
 use crate::model::{cue::Cue, settings::ShowSettings};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "type_export", derive(ts_rs::TS))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -36,7 +35,6 @@ impl InsertPosition {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "type_export", derive(ts_rs::TS))]
 #[serde(
     tag = "command",
     content = "params",
@@ -52,6 +50,11 @@ pub enum ModelCommand {
     AddCues {
         cues: Vec<Cue>,
         position: InsertPosition,
+    },
+    AddGroupWithChildren {
+        cue: Cue,
+        position: InsertPosition,
+        children: HashSet<Uuid>,
     },
     RemoveCue {
         cue_id: Uuid,

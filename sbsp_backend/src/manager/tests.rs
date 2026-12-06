@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 use std::{
@@ -268,7 +268,6 @@ async fn update_cue() {
 async fn add_cue() {
     let temp_dir = tempdir().unwrap();
     let temp_target = NamedTempFile::with_suffix(".mp3").unwrap();
-    let cue_id = Uuid::new_v4();
     let (model_handle, mut event_rx) = setup_manager(
         Some(ShowModel {
             name: "test".into(),
@@ -286,7 +285,7 @@ async fn add_cue() {
     .await;
 
     let new_cue = Cue {
-        id: cue_id,
+        id: Uuid::nil(),
         number: "1".into(),
         name: Some("test cue".into()),
         notes: "note".into(),
@@ -330,7 +329,9 @@ async fn add_cue() {
         loop {
             match event_rx.recv().await {
                 Ok(BackendEvent::CueListUpdated { cue_list }) => {
-                    assert_eq!(*cue_list.cues.get(&cue_id).unwrap(), estimated_new_cue);
+                    let added_cue = cue_list.cues.values().next().unwrap();
+                    estimated_new_cue.id = added_cue.id;
+                    assert_eq!(*added_cue, estimated_new_cue);
                     break;
                 }
                 Ok(_) => continue,
@@ -343,7 +344,7 @@ async fn add_cue() {
 
     let model = model_handle.read().await;
     assert_eq!(
-        *model.cue_list.cues.get(&cue_id).unwrap(),
+        *model.cue_list.cues.values().next().unwrap(),
         estimated_new_cue
     );
     assert!(temp_dir.path().join(estimated_audio_target).exists());

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 use std::ops::Deref;
@@ -20,6 +20,7 @@ use crate::{
     },
     asset_processor::{AssetProcessorCommand, AssetProcessorHandle},
     controller::{ControllerCommand, CueControllerHandle},
+    engine::audio_engine::level_meter::SharedLevel,
     event::{BackendError, BackendEvent},
     manager::{ModelCommand, ShowModelHandle, project::ProjectStatus},
     model::ShowModel,
@@ -35,6 +36,8 @@ type ConnectionHandles = (
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long to wait for the host's full state once connected.
+pub const FULL_STATE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub async fn create_remote_backend(
     address: String,
@@ -57,6 +60,13 @@ pub async fn create_remote_backend(
     let mut full_state_responder: Option<oneshot::Sender<FullShowState>> = None;
 
     let (shutdown_tx, mut shutdown_rx) = mpsc::channel(1);
+
+    // The host's output level, as it arrives, for the UI to read like the
+    // host reads the engine's.
+    let level = SharedLevel::default();
+    let level_clone = level.clone();
+    let (level_stream_tx, mut level_stream_rx) = mpsc::channel::<bool>(4);
+    let mut level_seen = false;
 
     let model_clone = model.clone();
     let project_status_clone = project_status.clone();
@@ -221,9 +231,11 @@ pub async fn create_remote_backend(
                                             }
                                             _ => {}
                                         }
+                                        // No receiver is normal: the UI subscribes only
+                                        // after it has connected. It must not end the
+                                        // connection.
                                         if event_tx_clone.send(*ui_event).is_err() {
-                                            log::error!("Failed to send BackendEvent to channel.");
-                                            break;
+                                            log::trace!("No one is listening to backend events.");
                                         }
                                     },
                                     WsFeedback::AssetList(file_list) => {
@@ -249,39 +261,36 @@ pub async fn create_remote_backend(
                                     WsFeedback::Error(error) => {
                                         match error {
                                             WsError::AuthenticationFailed => {
-                                                if event_tx_clone.send(BackendEvent::OperationFailed {
+                                                let _ = event_tx_clone.send(BackendEvent::OperationFailed {
                                                     error: BackendError::Custom {
                                                         id: 1,
                                                         message: "Authentication Failed".to_string(),
                                                     }
-                                                }).is_err() {
-                                                    log::error!("Failed to send BackendEvent to channel.");
-                                                    break;
-                                                }
+                                                });
                                             },
                                             WsError::AuthenticationRateLimitExceeded => {
-                                                if event_tx_clone.send(BackendEvent::OperationFailed {
+                                                let _ = event_tx_clone.send(BackendEvent::OperationFailed {
                                                     error: BackendError::Custom {
                                                         id: 2,
                                                         message: "Authentication rate limit exceeded".to_string(),
                                                     }
-                                                }).is_err() {
-                                                    log::error!("Failed to send BackendEvent to channel.");
-                                                    break;
-                                                }
+                                                });
                                             },
                                             WsError::PermissionDenied => {
-                                                if event_tx_clone.send(BackendEvent::OperationFailed {
+                                                let _ = event_tx_clone.send(BackendEvent::OperationFailed {
                                                     error: BackendError::Custom {
                                                         id: 3,
                                                         message: "Permission denied.".to_string(),
                                                     }
-                                                }).is_err() {
-                                                    log::error!("Failed to send BackendEvent to channel.");
-                                                    break;
-                                                }
+                                                });
                                             },
                                         }
+                                    }
+                                    WsFeedback::Level { left, right } => {
+                                        if !std::mem::replace(&mut level_seen, true) {
+                                            log::info!("Receiving the host's output level.");
+                                        }
+                                        level_clone.set(left, right);
                                     }
                                     WsFeedback::Hello { .. } => {},
                                     WsFeedback::Authenticated { .. } => {},
@@ -344,6 +353,14 @@ pub async fn create_remote_backend(
                         break;
                     }
                 }
+                Some(enabled) = level_stream_rx.recv() => {
+                    log::info!("Asking the host to {} its output level.", if enabled { "send" } else { "stop sending" });
+                    if let Ok(payload) = serde_json::to_string(&WsCommand::SubscribeLevel { enabled })
+                    && websocket.send(Message::Text(payload.into())).await.is_err() {
+                        log::info!("WebSocket client disconnected (send error).");
+                        break;
+                    }
+                }
                 _ = shutdown_rx.recv() => {
                     if let Err(e) = websocket.send(Message::Close(None)).await {
                         log::warn!("Failed to send Close message to client: {}", e);
@@ -368,9 +385,10 @@ pub async fn create_remote_backend(
             controller_handle: CueControllerHandle {
                 command_tx: controller_tx,
             },
-            level_meter: None,
+            level_meter: Some(level),
             request_state_sync_tx,
             request_full_state_tx,
+            level_stream_tx: Some(level_stream_tx),
         },
         event_tx,
         asset_list_handle,
