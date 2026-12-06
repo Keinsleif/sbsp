@@ -1523,8 +1523,7 @@ impl State {
     fn handle_field(&mut self, message: field::Message) -> Task<Message> {
         if let field::Message::Prompt(id, spec) = message {
             let owner = self.prompt_owner(id);
-            return field::ask(id, spec)
-                .map(move |commit| Message::PromptAnswered(owner, commit));
+            return field::ask(id, spec).map(move |commit| Message::PromptAnswered(owner, commit));
         }
 
         // An editor field's edit belongs to the cue selected when it began.

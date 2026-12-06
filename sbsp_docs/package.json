@@ -10,8 +10,8 @@
     "format": "oxfmt"
   },
   "devDependencies": {
-    "@types/node": "^24",
-    "oxfmt": "^0.78",
+    "@types/node": "^26.6.11",
+    "oxfmt": "^0.81.0",
     "vitepress": "2.0.0-alpha.17"
   }
 }
