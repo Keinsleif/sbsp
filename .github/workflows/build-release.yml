@@ -119,7 +119,7 @@ jobs:
 
       - name: install system packages (Linux)
         if: runner.os == 'Linux'
-        run: mise bootstrap packages apply --yes
+        run: mise bootstrap packages apply --yes --update
 
       - uses: Swatinem/rust-cache@v2
 
