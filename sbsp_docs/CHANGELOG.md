@@ -2,6 +2,25 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [docs-2.0.0](https://github.com/Keinsleif/sbsp/compare/d37d48b5713d0816fe2b40587d6ecaf95c958ba1..docs-2.0.0) - 2026-12-06
+
+### Features
+
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) iced migration Phase6 - build & deployment (#244) - ([dc52c7b](https://github.com/Keinsleif/sbsp/commit/dc52c7b1af3bccd4e198ff1cc130a3da3e6f8abc)) - [@Keinsleif](https://github.com/Keinsleif), Claude
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) iced migration Phase0 - cleanup old (#237) - ([bdc7f47](https://github.com/Keinsleif/sbsp/commit/bdc7f470422239980442c04ec02aa06bb8b2e37e)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Documentation
+
+- update repository docs (#247) - ([1860da8](https://github.com/Keinsleif/sbsp/commit/1860da8b3ba9e0c9cefb2306de8715e76b6147a4)) - [@Keinsleif](https://github.com/Keinsleif)
+- add notes for domain pc (#224) - ([e50a9f1](https://github.com/Keinsleif/sbsp/commit/e50a9f11d2aa7b4c7e8ec838a4bcf690865216e5)) - [@Keinsleif](https://github.com/Keinsleif)
+- gsc tags and tips (#221) - ([d37d48b](https://github.com/Keinsleif/sbsp/commit/d37d48b5713d0816fe2b40587d6ecaf95c958ba1)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Miscellaneous Chores
+
+- update deps (#253) - ([636698d](https://github.com/Keinsleif/sbsp/commit/636698da6a118ddc14b93b274d0979ae9f29a274)) - [@Keinsleif](https://github.com/Keinsleif)
+
+- - -
+
 ## docs-1.3.0 - 2026-10-08
 #### Features
 - (**backend**) opus codec support (#219) - (99f1568) - *Keinsleif*

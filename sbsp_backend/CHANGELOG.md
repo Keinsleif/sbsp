@@ -2,6 +2,35 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [backend-2.0.0](https://github.com/Keinsleif/sbsp/compare/c7331d653fd4ebd6a44c29470add749738f0f4dd..backend-2.0.0) - 2026-12-06
+
+### Features
+
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) iced migration Phase6 - build & deployment (#244) - ([dc52c7b](https://github.com/Keinsleif/sbsp/commit/dc52c7b1af3bccd4e198ff1cc130a3da3e6f8abc)) - [@Keinsleif](https://github.com/Keinsleif), Claude
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) iced migration Phase3 - widgets & backend wire (#240) - ([fcb8792](https://github.com/Keinsleif/sbsp/commit/fcb8792c38afac3af9728da901fdcd0fe1f50701)) - [@Keinsleif](https://github.com/Keinsleif), Claude
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) iced migration Phase1 - prepare sbsp_backend for sbsp_ui (#238) - ([b80a8f4](https://github.com/Keinsleif/sbsp/commit/b80a8f43700b0668aaa483fea6b4b0ca3edab716)) - [@Keinsleif](https://github.com/Keinsleif)
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) iced migration Phase0 - cleanup old (#237) - ([bdc7f47](https://github.com/Keinsleif/sbsp/commit/bdc7f470422239980442c04ec02aa06bb8b2e37e)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Bug Fixes
+
+- (**ui**) mobile UI look & behavior (#252) - ([34dc1bf](https://github.com/Keinsleif/sbsp/commit/34dc1bffd4bc3e9d8eaf7876cbe5454a3057ada3)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Refactoring
+
+- deslop AI generated code (#248) - ([4295636](https://github.com/Keinsleif/sbsp/commit/4295636b9e312c48df3bfaec2f4a5a9bd7e58e5e)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Miscellaneous Chores
+
+- update deps (#253) - ([636698d](https://github.com/Keinsleif/sbsp/commit/636698da6a118ddc14b93b274d0979ae9f29a274)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Core changes
+
+#### Bug Fixes
+
+- (**backend**) resume cue on execute (#235) - ([c7331d6](https://github.com/Keinsleif/sbsp/commit/c7331d653fd4ebd6a44c29470add749738f0f4dd)) - [@Keinsleif](https://github.com/Keinsleif)
+
+- - -
+
 ## backend-1.9.0 - 2026-10-25
 #### Features
 - (**backend**) auth retry limit by ip (#230) - (982df94) - *Keinsleif*

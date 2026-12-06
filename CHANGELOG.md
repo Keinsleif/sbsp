@@ -5,6 +5,40 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [3.0.0](https://github.com/Keinsleif/sbsp/compare/3745e1c657ccdf79b08ca7c39f7182c93f53d219..3.0.0) - 2026-12-06
+
+### Package updates
+- [ui](sbsp_ui) bumped to [ui-3.0.0](https://github.com/Keinsleif/sbsp/compare/ui-2.9.0..ui-3.0.0)
+- [docs](sbsp_docs) bumped to [docs-2.0.0](https://github.com/Keinsleif/sbsp/compare/docs-1.3.0..docs-2.0.0)
+- [backend](sbsp_backend) bumped to [backend-2.0.0](https://github.com/Keinsleif/sbsp/compare/backend-1.9.0..backend-2.0.0)
+
+### Features
+
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) iced migration Phase6 - build & deployment (#244) - ([dc52c7b](https://github.com/Keinsleif/sbsp/commit/dc52c7b1af3bccd4e198ff1cc130a3da3e6f8abc)) - [@Keinsleif](https://github.com/Keinsleif), Claude
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) iced migration Phase3 - widgets & backend wire (#240) - ([fcb8792](https://github.com/Keinsleif/sbsp/commit/fcb8792c38afac3af9728da901fdcd0fe1f50701)) - [@Keinsleif](https://github.com/Keinsleif), Claude
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) iced migration Phase2 - setup sbsp_ui crate (#239) - ([5d2037f](https://github.com/Keinsleif/sbsp/commit/5d2037f828c99a788f34e212faa1f612dd4eef68)) - [@Keinsleif](https://github.com/Keinsleif)
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) iced migration Phase1 - prepare sbsp_backend for sbsp_ui (#238) - ([b80a8f4](https://github.com/Keinsleif/sbsp/commit/b80a8f43700b0668aaa483fea6b4b0ca3edab716)) - [@Keinsleif](https://github.com/Keinsleif)
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) iced migration Phase0 - cleanup old (#237) - ([bdc7f47](https://github.com/Keinsleif/sbsp/commit/bdc7f470422239980442c04ec02aa06bb8b2e37e)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Bug Fixes
+
+- (**ui**) mobile UI look & behavior (#252) - ([34dc1bf](https://github.com/Keinsleif/sbsp/commit/34dc1bffd4bc3e9d8eaf7876cbe5454a3057ada3)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Documentation
+
+- update repository docs (#247) - ([1860da8](https://github.com/Keinsleif/sbsp/commit/1860da8b3ba9e0c9cefb2306de8715e76b6147a4)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Refactoring
+
+- deslop AI generated code (#248) - ([4295636](https://github.com/Keinsleif/sbsp/commit/4295636b9e312c48df3bfaec2f4a5a9bd7e58e5e)) - [@Keinsleif](https://github.com/Keinsleif)
+- (**frontend**) refresh deps (#234) - ([3745e1c](https://github.com/Keinsleif/sbsp/commit/3745e1c657ccdf79b08ca7c39f7182c93f53d219)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Miscellaneous Chores
+
+- update deps (#253) - ([636698d](https://github.com/Keinsleif/sbsp/commit/636698da6a118ddc14b93b274d0979ae9f29a274)) - [@Keinsleif](https://github.com/Keinsleif)
+
+- - -
+
 
 ## [2.9.0](https://github.com/Keinsleif/sbsp/compare/46e0f561f717d98a8dbb10fd0b7e2481548196d7..2.9.0) - 2026-10-25
 
