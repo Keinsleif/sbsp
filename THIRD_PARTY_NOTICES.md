@@ -6076,8 +6076,8 @@ limitations under the License.
     - [async-executor 1.14.1]( https://github.com/smol-rs/async-executor )
     - [async-io 2.6.0]( https://github.com/smol-rs/async-io )
     - [async-lock 3.5.0]( https://github.com/smol-rs/async-lock )
-    - [async-process 2.5.0]( https://github.com/smol-rs/async-process )
-    - [async-signal 0.2.14]( https://github.com/smol-rs/async-signal )
+    - [async-process 2.6.0]( https://github.com/smol-rs/async-process )
+    - [async-signal 0.2.15]( https://github.com/smol-rs/async-signal )
     - [async-task 4.8.0]( https://github.com/smol-rs/async-task )
     - [atomic-waker 1.1.2]( https://github.com/smol-rs/atomic-waker )
     - [base64 0.22.1]( https://github.com/marshallpierce/rust-base64 )
@@ -13933,7 +13933,7 @@ SOFTWARE.
 - Used by
 
     - [byteorder-lite 0.1.0]( https://github.com/image-rs/byteorder-lite )
-    - [memchr 2.8.3]( https://github.com/BurntSushi/memchr )
+    - [memchr 2.8.4]( https://github.com/BurntSushi/memchr )
     - [walkdir 2.5.1]( https://github.com/BurntSushi/walkdir )
 
 ```text
