@@ -27,7 +27,7 @@ use crate::platform::files;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform::logging;
 use crate::platform::power::{self, KeepAwake};
-use crate::platform::time::{Duration, Instant};
+use crate::platform::time::{self, Duration, Instant};
 #[cfg(installer)]
 use crate::platform::update;
 #[cfg(client)]
@@ -1186,7 +1186,7 @@ impl State {
             Message::FontsLoaded(_) => {}
             Message::Nothing => {}
             Message::Tick(now) => {
-                let _ = self.playback.calculate_position(true, now);
+                let _ = self.playback.calculate_position(true, time::stamp(now));
                 let origin = *self.blink_origin.get_or_insert(now);
                 self.blink = crate::widgets::blink::level(now.duration_since(origin));
             }
@@ -1201,7 +1201,8 @@ impl State {
                     "backend started, {} active cue(s) at connect",
                     state.show_state.active_cues.len()
                 );
-                self.playback.update(&state.show_state, Instant::now());
+                self.playback
+                    .update(&state.show_state, time::stamp(Instant::now()));
                 self.model = state.show_model;
                 self.ui.set_playback_cursor(
                     self.model.cue_list.root_ids.first().copied(),
@@ -1964,7 +1965,8 @@ impl State {
         self.connect.connecting = false;
         self.disconnecting = false;
         self.reconnect = None;
-        self.playback.update(&state.show_state, Instant::now());
+        self.playback
+            .update(&state.show_state, time::stamp(Instant::now()));
         self.model = state.show_model;
         self.ui.set_playback_cursor(
             self.model.cue_list.root_ids.first().copied(),
@@ -2080,7 +2082,8 @@ impl State {
     /// still there.
     #[cfg(client)]
     fn apply_snapshot(&mut self, state: FullShowState) {
-        self.playback.update(&state.show_state, Instant::now());
+        self.playback
+            .update(&state.show_state, time::stamp(Instant::now()));
         self.model = state.show_model;
         self.assets_stale = true;
 
@@ -2709,7 +2712,7 @@ impl State {
         let now = Instant::now();
         let position = cue
             .as_ref()
-            .and_then(|cue| self.playback.get_position(cue.id, now));
+            .and_then(|cue| self.playback.get_position(cue.id, time::stamp(now)));
 
         match self.editor.update(message, cue.as_ref(), position, now) {
             editor::Update::None => Task::none(),
@@ -3357,9 +3360,12 @@ impl State {
         match event {
             BackendEvent::CueStatus(param) => {
                 self.on_cue_status(&param);
-                self.playback.handle_cue_state_event(&param, Instant::now());
+                self.playback
+                    .handle_cue_state_event(&param, time::stamp(Instant::now()));
             }
-            BackendEvent::SyncState(data) => self.playback.handle_sync_event(&data, Instant::now()),
+            BackendEvent::SyncState(data) => self
+                .playback
+                .handle_sync_event(&data, time::stamp(Instant::now())),
             BackendEvent::ShowModelLoaded { model, .. } => {
                 self.replace_model(model, true);
                 self.toasts
