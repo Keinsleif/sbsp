@@ -6,7 +6,9 @@
 //! and `indexmap`, as the web client does).
 
 mod playback;
+mod state;
 mod time;
 
 pub use playback::{Correction, PlaybackState, SyncedCue};
+pub use state::LiveShowState;
 pub use time::Timestamp;
