@@ -13,23 +13,48 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sbsp_backend::{
-    FullShowState,
+    FullShowState, StateRequestError,
     api::{
         FileList, Permissions,
         client::{
-            FULL_STATE_TIMEOUT, FileListHandle, ServiceEntry, create_remote_backend,
+            ConnectError, FULL_STATE_TIMEOUT, FileListHandle, ServiceEntry, create_remote_backend,
             start_discovery,
         },
     },
 };
 use tokio::sync::mpsc;
 
+use super::Retry;
 use crate::port::Link;
 
 /// Numbers the connections, so each has its own event subscription.
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Clone)]
+#[derive(Debug, thiserror::Error)]
+pub enum RemotePortConnectError {
+    #[error("Error while connecting to server: {0}")]
+    Connect(ConnectError),
+    #[error("Error while fetching FullState from server: {0}")]
+    FullStateFetch(StateRequestError),
+}
+
+impl From<&RemotePortConnectError> for Retry {
+    fn from(value: &RemotePortConnectError) -> Self {
+        use sbsp_backend::api::{WsError, client::ConnectError};
+
+        let RemotePortConnectError::Connect(con_err) = value else {
+            return Retry::Later;
+        };
+        match con_err {
+            ConnectError::AuthRejected(WsError::AuthenticationFailed) => Retry::GiveUp,
+            ConnectError::AuthRejected(WsError::AuthenticationRateLimitExceeded) => {
+                Retry::RateLimited
+            }
+            _ => Retry::Later,
+        }
+    }
+}
+
 pub struct RemotePort {
     link: Link,
     address: String,
@@ -54,22 +79,19 @@ impl RemotePort {
     pub async fn connect(
         address: String,
         password: Option<String>,
-    ) -> anyhow::Result<(Self, FullShowState)> {
-        let (handle, event_tx, file_list, disconnect_tx, permission) =
-            create_remote_backend(address.clone(), password).await?;
-        let full_state = match handle.get_full_state_within(FULL_STATE_TIMEOUT).await {
-            Ok(state) => state,
-            Err(error) => {
-                // The connection's task keeps the socket open; close it
-                // before giving up.
-                let _ = disconnect_tx.send(()).await;
-                return Err(error);
-            }
-        };
+    ) -> Result<(Self, FullShowState), RemotePortConnectError> {
+        let (handle, event_rx, file_list, disconnect_tx, permission) =
+            create_remote_backend(address.clone(), password)
+                .await
+                .map_err(RemotePortConnectError::Connect)?;
+        let full_state = handle
+            .get_full_state_within(FULL_STATE_TIMEOUT)
+            .await
+            .map_err(RemotePortConnectError::FullStateFetch)?;
         let id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
 
         let port = Self {
-            link: Link::new(handle, event_tx, id),
+            link: Link::new(handle, event_rx, id),
             address,
             permission,
             file_list,

@@ -23,6 +23,7 @@ backend = [
     "dep:symphonia-adapter-libopus",
     "dep:log",
     "dep:anyhow",
+    "dep:thiserror",
     "dep:ebur128",
     "dep:normpath",
     "dep:sha2",
@@ -30,7 +31,7 @@ backend = [
     "dep:rmp-serde",
     "dep:windows-sys",
 ]
-protocol = ["dep:bitflags", "dep:sha2", "dep:base64"]
+protocol = ["dep:bitflags", "dep:sha2", "dep:base64", "dep:thiserror"]
 server = [
     "backend",
     "protocol",
@@ -67,6 +68,7 @@ rtrb = { version = "0.4", optional = true }
 symphonia = { version = "0.5", features = ["all", "opt-simd"], optional = true }
 symphonia-adapter-libopus = { version = "0.2", optional = true }
 anyhow = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
 ebur128 = { version = "0.1", optional = true }
 normpath = { version = "1.5", optional = true }
 sha2 = { version = "0.11", optional = true }

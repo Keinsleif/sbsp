@@ -17,6 +17,8 @@
 
 use crate::platform::time::Instant;
 use std::collections::HashMap;
+#[cfg(backend)]
+use std::collections::HashSet;
 
 #[cfg(backend)]
 use sbsp_backend::event::{CueStatusEventParam, SyncData};
@@ -32,11 +34,67 @@ pub struct SyncedCue {
     pub last_synced_at: Instant,
 }
 
+/// How much of a sync's difference from what was shown is still to be
+/// taken out of a cue's position, fading away linearly over `SLEW` (see
+/// `plan_resync`). It belongs to the sync it was made at: once `synced_at`
+/// is not the cue's `last_synced_at` any more (an event or another sync
+/// took a new base), it counts for nothing.
+#[derive(Debug, Clone)]
+pub struct Correction {
+    pub offset: f64,
+    pub synced_at: Instant,
+}
+
+/// A sync whose position is closer than this to the one shown leaves the
+/// position alone: the host's position is cut to a tenth of a second, and
+/// the latency moves, so a closer difference is noise.
+#[cfg(backend)]
+const DEADBAND: f64 = 0.15;
+/// A difference this big (or bigger) is taken at once.
+#[cfg(backend)]
+const SNAP: f64 = 1.0;
+/// The seconds a difference between `DEADBAND` and `SNAP` takes to fade
+/// out. `SNAP / SLEW` is how much slower than real time the position may
+/// run in the meantime, so it never goes back.
+const SLEW: f64 = 2.0;
+
 #[derive(Default)]
 pub struct PlaybackState {
     pub active_cues: HashMap<Uuid, ActiveCue>,
     pub synced_data: HashMap<Uuid, SyncedCue>,
+    pub corrections: HashMap<Uuid, Correction>,
     pub latency: f64,
+}
+
+/// What a sync does to the position of a cue that was already running.
+#[cfg(backend)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Resync {
+    /// Keep the position being shown.
+    Keep,
+    /// Take the host's position at once.
+    Snap,
+    /// Take the host's position, and fade `offset` out.
+    Slew { offset: f64 },
+}
+
+/// `target` is where the host says the cue is (its position and half the
+/// latency), `predicted` where the UI shows it. For a repeating cue the
+/// difference is the shortest way around the `duration`.
+#[cfg(backend)]
+fn plan_resync(predicted: f64, target: f64, duration: f64, repeating: bool) -> Resync {
+    let mut diff = target - predicted;
+    if repeating && duration > 0.0 {
+        diff = (diff + duration / 2.0).rem_euclid(duration) - duration / 2.0;
+    }
+
+    if diff.abs() < DEADBAND {
+        Resync::Keep
+    } else if diff.abs() < SNAP {
+        Resync::Slew { offset: -diff }
+    } else {
+        Resync::Snap
+    }
 }
 
 impl PlaybackState {
@@ -44,35 +102,78 @@ impl PlaybackState {
         Self::default()
     }
 
-    /// A periodic full sync: updates `latency` and each synced cue's position,
-    /// then drops any `active_cues` entry no longer present in `synced_data`.
-    /// A cue that appears in the sync without synced data means the status may
-    /// be broken; that is logged as a warning.
+    /// A periodic sync: the host's own list of active cues. Makes the active
+    /// cues what it says, and takes in `latency`.
+    ///
+    /// A cue the host does not have is dropped, one the UI does not have is
+    /// added, and the status, duration and parameters are the host's. The
+    /// position of a cue that keeps running in the same status is not
+    /// simply replaced: see `plan_resync`.
     #[cfg(backend)]
     pub fn handle_sync_event(&mut self, data: &SyncData, now: Instant) {
+        self.latency = data.latency;
+
+        let ids: HashSet<Uuid> = data.cues.iter().map(|cue| cue.cue_id).collect();
+        self.synced_data.retain(|id, _| ids.contains(id));
+        self.active_cues.retain(|id, _| ids.contains(id));
+        self.corrections.retain(|id, _| ids.contains(id));
+
         for cue in &data.cues {
-            self.latency = data.latency;
-            match self.synced_data.get_mut(&cue.id) {
-                Some(target) => {
-                    target.position = cue.position;
-                    target.last_synced_at = now;
+            let target = cue.position + data.latency / 2.0;
+            let plan = match (
+                self.synced_data.get(&cue.cue_id),
+                self.active_cues.get(&cue.cue_id),
+            ) {
+                (Some(synced), Some(active))
+                    if synced.status == cue.status
+                        && is_in_flight(cue.status)
+                        && cue.duration > 0.0 =>
+                {
+                    let predicted = resolve_position(
+                        synced,
+                        active,
+                        data.latency,
+                        self.corrections.get(&cue.cue_id),
+                        now,
+                    );
+                    let repeating = matches!(cue.params, StateParam::Audio(p) if p.repeating);
+                    plan_resync(predicted, target, cue.duration, repeating)
                 }
-                None => {
-                    log::warn!("status may be broken!");
-                    self.synced_data.insert(
-                        cue.id,
-                        SyncedCue {
-                            position: 0.0,
-                            status: PlaybackStatus::Playing,
-                            last_synced_at: now,
+                _ => Resync::Snap,
+            };
+
+            match plan {
+                Resync::Keep => {
+                    if let Some(active) = self.active_cues.get_mut(&cue.cue_id) {
+                        active.duration = cue.duration;
+                        active.params = cue.params;
+                    }
+                    continue;
+                }
+                Resync::Snap => {
+                    self.corrections.remove(&cue.cue_id);
+                }
+                Resync::Slew { offset } => {
+                    self.corrections.insert(
+                        cue.cue_id,
+                        Correction {
+                            offset,
+                            synced_at: now,
                         },
                     );
                 }
             }
-        }
 
-        self.active_cues
-            .retain(|id, _| self.synced_data.contains_key(id));
+            self.synced_data.insert(
+                cue.cue_id,
+                SyncedCue {
+                    position: cue.position,
+                    status: cue.status,
+                    last_synced_at: now,
+                },
+            );
+            self.active_cues.insert(cue.cue_id, cue.clone());
+        }
     }
 
     /// A full replace from a freshly (re)connected `ShowState` snapshot.
@@ -94,6 +195,7 @@ impl PlaybackState {
 
         self.synced_data = new_synced;
         self.active_cues = new_active;
+        self.corrections.clear();
     }
 
     /// Applies one incremental cue-status event. Each variant of
@@ -266,7 +368,8 @@ impl PlaybackState {
                 active.status = synced.status;
             }
 
-            let position = resolve_position(synced, active, latency, now);
+            let position =
+                resolve_position(synced, active, latency, self.corrections.get(&cue_id), now);
 
             if update_active_cues && position != active.position {
                 active.position = position;
@@ -289,32 +392,51 @@ impl PlaybackState {
             return None;
         };
 
-        Some(resolve_position(synced, active, self.latency, now))
+        Some(resolve_position(
+            synced,
+            active,
+            self.latency,
+            self.corrections.get(&id),
+            now,
+        ))
     }
+}
+
+/// Whether a status is one in which the position moves by itself.
+fn is_in_flight(status: PlaybackStatus) -> bool {
+    matches!(
+        status,
+        PlaybackStatus::PreWaiting | PlaybackStatus::Playing | PlaybackStatus::Stopping
+    )
 }
 
 /// Shared by `calculate_position`/`get_position`: while a cue is in an
 /// "in-flight" status (`PreWaiting`/`Playing`/`Stopping`) and has a known
 /// duration, extrapolate forward from the last sync by elapsed time (plus
-/// half the measured round-trip latency), wrapping for a repeating audio
-/// cue or clamping otherwise. Anything else (not in-flight, or no known
-/// duration yet) just reports the last synced position as-is.
-fn resolve_position(synced: &SyncedCue, active: &ActiveCue, latency: f64, now: Instant) -> f64 {
-    let in_flight = matches!(
-        synced.status,
-        PlaybackStatus::PreWaiting | PlaybackStatus::Playing | PlaybackStatus::Stopping
-    );
-
-    if in_flight && active.duration > 0.0 {
+/// half the measured round-trip latency, plus what is left of the
+/// `correction` of that sync), wrapping for a repeating audio cue or
+/// clamping otherwise. Anything else (not in-flight, or no known duration
+/// yet) just reports the last synced position as-is.
+fn resolve_position(
+    synced: &SyncedCue,
+    active: &ActiveCue,
+    latency: f64,
+    correction: Option<&Correction>,
+    now: Instant,
+) -> f64 {
+    if is_in_flight(synced.status) && active.duration > 0.0 {
         let elapsed = now
             .saturating_duration_since(synced.last_synced_at)
             .as_secs_f64();
-        let raw = synced.position + latency / 2.0 + elapsed;
+        let remaining = correction
+            .filter(|c| c.synced_at == synced.last_synced_at)
+            .map_or(0.0, |c| c.offset * (1.0 - elapsed / SLEW).clamp(0.0, 1.0));
+        let raw = synced.position + latency / 2.0 + elapsed + remaining;
 
         if matches!(active.params, StateParam::Audio(p) if p.repeating) {
-            raw % active.duration
+            raw.rem_euclid(active.duration)
         } else {
-            raw.min(active.duration)
+            raw.clamp(0.0, active.duration)
         }
     } else {
         synced.position
@@ -542,5 +664,209 @@ mod tests {
         assert_eq!(state.synced_data.len(), 1);
         assert!(state.synced_data.contains_key(&id));
         assert_eq!(state.synced_data[&id].position, 7.0);
+    }
+
+    #[cfg(backend)]
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    /// A state with one cue playing from `position` at `t0`.
+    #[cfg(backend)]
+    fn playing(id: Uuid, position: f64, t0: Instant) -> PlaybackState {
+        let mut state = PlaybackState::new();
+        state
+            .synced_data
+            .insert(id, synced(position, PlaybackStatus::Playing, t0));
+        state.active_cues.insert(
+            id,
+            active(
+                id,
+                position,
+                10.0,
+                PlaybackStatus::Playing,
+                StateParam::None,
+            ),
+        );
+        state
+    }
+
+    #[cfg(backend)]
+    fn sync_of(cues: Vec<ActiveCue>) -> SyncData {
+        SyncData { latency: 0.0, cues }
+    }
+
+    #[cfg(backend)]
+    #[test]
+    fn a_resync_is_planned_by_the_size_of_the_difference() {
+        assert_eq!(plan_resync(3.0, 3.1, 10.0, false), Resync::Keep);
+        assert_eq!(plan_resync(3.0, 2.9, 10.0, false), Resync::Keep);
+        assert_eq!(
+            plan_resync(3.0, 3.5, 10.0, false),
+            Resync::Slew { offset: -0.5 }
+        );
+        assert_eq!(plan_resync(3.0, 4.0, 10.0, false), Resync::Snap);
+        assert_eq!(plan_resync(3.0, 1.0, 10.0, false), Resync::Snap);
+    }
+
+    #[cfg(backend)]
+    #[test]
+    fn a_repeating_cue_is_compared_the_short_way_around() {
+        // 9.9 shown, the host at 0.1 of a 10.0 loop: 0.2 apart, not 9.8.
+        let res = plan_resync(9.9, 0.1, 10.0, true);
+        assert!(
+            matches!(res, Resync::Slew { offset } if (offset - (-0.2)).abs() < 1e-12),
+            "expected Slew {{ offset: -0.2 }}, got {res:?}"
+        );
+
+        // Not repeating, the same numbers are far apart.
+        assert_eq!(plan_resync(9.9, 0.1, 10.0, false), Resync::Snap);
+    }
+
+    #[cfg(backend)]
+    #[test]
+    fn a_sync_makes_the_active_cues_what_the_host_has() {
+        let (gone, kept, new) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Instant::now();
+        let mut state = playing(gone, 1.0, t0);
+        state
+            .synced_data
+            .insert(kept, synced(2.0, PlaybackStatus::Playing, t0));
+        state.active_cues.insert(
+            kept,
+            active(kept, 2.0, 10.0, PlaybackStatus::Playing, StateParam::None),
+        );
+
+        let sync = sync_of(vec![
+            active(kept, 2.0, 10.0, PlaybackStatus::Paused, StateParam::None),
+            active(new, 4.0, 8.0, PlaybackStatus::Loaded, StateParam::None),
+        ]);
+        state.handle_sync_event(&sync, t0);
+
+        assert!(!state.active_cues.contains_key(&gone));
+        assert!(!state.synced_data.contains_key(&gone));
+        assert_eq!(state.active_cues[&kept].status, PlaybackStatus::Paused);
+        assert_eq!(state.synced_data[&kept].status, PlaybackStatus::Paused);
+        assert_eq!(state.active_cues[&new].duration, 8.0);
+        assert_eq!(state.synced_data[&new].position, 4.0);
+    }
+
+    #[cfg(backend)]
+    #[test]
+    fn a_sync_with_no_cues_still_takes_in_the_latency() {
+        let mut state = PlaybackState::new();
+        state.handle_sync_event(
+            &SyncData {
+                latency: 0.3,
+                cues: Vec::new(),
+            },
+            Instant::now(),
+        );
+        assert_eq!(state.latency, 0.3);
+    }
+
+    #[cfg(backend)]
+    #[test]
+    fn a_close_sync_leaves_the_position_shown_alone() {
+        let id = Uuid::new_v4();
+        let t0 = Instant::now();
+        let mut state = playing(id, 2.0, t0);
+        let t1 = t0 + Duration::from_secs(1);
+
+        // 3.0 is shown; the host says 3.05.
+        let sync = sync_of(vec![active(
+            id,
+            3.05,
+            10.0,
+            PlaybackStatus::Playing,
+            StateParam::None,
+        )]);
+        state.handle_sync_event(&sync, t1);
+
+        assert!(close(state.get_position(id, t1).unwrap(), 3.0));
+        assert!(close(
+            state.get_position(id, t1 + Duration::from_secs(1)).unwrap(),
+            4.0
+        ));
+    }
+
+    #[cfg(backend)]
+    #[test]
+    fn a_middling_difference_fades_out_without_going_back() {
+        let id = Uuid::new_v4();
+        let t0 = Instant::now();
+        let mut state = playing(id, 2.0, t0);
+        let t1 = t0 + Duration::from_secs(1);
+
+        // 3.0 is shown; the host says 3.5.
+        let sync = sync_of(vec![active(
+            id,
+            3.5,
+            10.0,
+            PlaybackStatus::Playing,
+            StateParam::None,
+        )]);
+        state.handle_sync_event(&sync, t1);
+
+        // What was shown does not jump.
+        assert!(close(state.get_position(id, t1).unwrap(), 3.0));
+        // Half-way through the fade: 3.5 + 1.0 elapsed - 0.5 * 0.5.
+        let half = state.get_position(id, t1 + Duration::from_secs(1)).unwrap();
+        assert!(close(half, 4.25));
+        // After it, the host's position and the time since.
+        let after = state.get_position(id, t1 + Duration::from_secs(2)).unwrap();
+        assert!(close(after, 5.5));
+        // Never back.
+        assert!(3.0 < half && half < after);
+    }
+
+    #[cfg(backend)]
+    #[test]
+    fn a_big_difference_is_taken_at_once() {
+        let id = Uuid::new_v4();
+        let t0 = Instant::now();
+        let mut state = playing(id, 2.0, t0);
+        let t1 = t0 + Duration::from_secs(1);
+
+        let sync = sync_of(vec![active(
+            id,
+            6.0,
+            10.0,
+            PlaybackStatus::Playing,
+            StateParam::None,
+        )]);
+        state.handle_sync_event(&sync, t1);
+
+        assert!(close(state.get_position(id, t1).unwrap(), 6.0));
+        assert!(state.corrections.is_empty());
+    }
+
+    #[cfg(backend)]
+    #[test]
+    fn a_new_base_cancels_what_was_left_of_a_fade() {
+        let id = Uuid::new_v4();
+        let t0 = Instant::now();
+        let mut state = playing(id, 2.0, t0);
+        let t1 = t0 + Duration::from_secs(1);
+        let sync = sync_of(vec![active(
+            id,
+            3.5,
+            10.0,
+            PlaybackStatus::Playing,
+            StateParam::None,
+        )]);
+        state.handle_sync_event(&sync, t1);
+
+        // A seek takes a new base a moment later.
+        let t2 = t1 + Duration::from_millis(500);
+        state.handle_cue_state_event(
+            &CueStatusEventParam::Seeked {
+                cue_id: id,
+                position: 8.0,
+            },
+            t2,
+        );
+
+        assert!(close(state.get_position(id, t2).unwrap(), 8.0));
     }
 }

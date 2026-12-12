@@ -37,7 +37,7 @@ pub struct AudioStateParam {
     pub volume: Decibels,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveCue {
     pub cue_id: Uuid,

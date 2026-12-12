@@ -7,26 +7,30 @@
 //! UI sends playback commands and model edits and listens to events through
 //! this, whichever side it runs on.
 
+use std::sync::{Arc, Mutex};
+
 use sbsp_backend::{
-    BackendHandle, FullShowState, controller::ControllerCommand, event::BackendEvent,
-    manager::ModelCommand,
+    BackendHandle, controller::ControllerCommand, event::BackendEvent, manager::ModelCommand,
 };
 use tokio::sync::broadcast;
 
-#[derive(Clone)]
 pub struct Link {
     handle: BackendHandle,
-    event_tx: broadcast::Sender<BackendEvent>,
+    event_rx_slot: Arc<Mutex<Option<broadcast::Receiver<BackendEvent>>>>,
     /// Which connection this is (0 for the host's one backend). A remote
     /// connects more than once; the event subscription is keyed on this.
     id: u64,
 }
 
 impl Link {
-    pub fn new(handle: BackendHandle, event_tx: broadcast::Sender<BackendEvent>, id: u64) -> Self {
+    pub fn new(
+        handle: BackendHandle,
+        event_rx: broadcast::Receiver<BackendEvent>,
+        id: u64,
+    ) -> Self {
         Self {
             handle,
-            event_tx,
+            event_rx_slot: Arc::new(Mutex::new(Some(event_rx))),
             id,
         }
     }
@@ -34,14 +38,6 @@ impl Link {
     /// Which connection this is (see `new`).
     pub fn id(&self) -> u64 {
         self.id
-    }
-
-    pub fn event_tx(&self) -> broadcast::Sender<BackendEvent> {
-        self.event_tx.clone()
-    }
-
-    pub async fn get_full_state(&self) -> anyhow::Result<FullShowState> {
-        self.handle.get_full_state().await
     }
 
     /// A cloned handle for issuing calls from a detached `Task`, since
@@ -128,7 +124,7 @@ impl Link {
     /// impl is a constant, so iced treats every call as the same logical
     /// subscription and only spawns the listener once.
     pub fn events(&self) -> iced::Subscription<BackendEvent> {
-        struct Source(broadcast::Sender<BackendEvent>, u64);
+        struct Source(Arc<Mutex<Option<broadcast::Receiver<BackendEvent>>>>, u64);
 
         // Deliberately hashes the connection's number rather than the
         // sender itself: it only needs to say "the same logical
@@ -142,15 +138,18 @@ impl Link {
         }
 
         iced::Subscription::run_with(
-            Source(self.event_tx.clone(), self.id),
-            |Source(event_tx, _)| {
-                let mut event_rx = event_tx.subscribe();
-
+            Source(self.event_rx_slot.clone(), self.id),
+            |Source(rx_slot, _)| {
+                let rx_slot = rx_slot.clone();
                 iced::stream::channel(64, async move |mut output| {
                     use iced::futures::SinkExt;
 
+                    let Some(mut rx) = rx_slot.lock().unwrap().take() else {
+                        return;
+                    };
+
                     loop {
-                        match event_rx.recv().await {
+                        match rx.recv().await {
                             Ok(event) => {
                                 if output.send(event).await.is_err() {
                                     break;

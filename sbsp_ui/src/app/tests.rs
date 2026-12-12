@@ -1691,3 +1691,37 @@ mod remote {
         assert!(state.file_picker.is_none());
     }
 }
+
+#[cfg(backend)]
+#[test]
+fn sync_is_asked_less_often_while_nothing_plays() {
+    assert_eq!(sync_interval(true), Duration::from_secs(5));
+    assert_eq!(sync_interval(false), Duration::from_secs(10));
+}
+
+#[cfg(client)]
+#[test]
+fn reconnecting_backs_off_to_a_cap() {
+    let secs: Vec<u64> = (0..6).map(|n| reconnect_delay(n).as_secs()).collect();
+    assert_eq!(secs, [1, 2, 4, 8, 10, 10]);
+}
+
+#[cfg(client)]
+#[test]
+fn only_a_wrong_password_ends_reconnecting() {
+    use crate::remote::backend::RemotePortConnectError;
+    use sbsp_backend::api::{WsError, client::ConnectError};
+
+    let failed =
+        RemotePortConnectError::Connect(ConnectError::AuthRejected(WsError::AuthenticationFailed));
+    let limited = RemotePortConnectError::Connect(ConnectError::AuthRejected(
+        WsError::AuthenticationRateLimitExceeded,
+    ));
+    let refused1 =
+        RemotePortConnectError::Connect(ConnectError::AuthRejected(WsError::PermissionDenied));
+    let refused2 = RemotePortConnectError::Connect(ConnectError::DisconnectedDuringAuth);
+    assert_eq!(Retry::from(&failed), Retry::GiveUp);
+    assert_eq!(Retry::from(&limited), Retry::RateLimited);
+    assert_eq!(Retry::from(&refused1), Retry::Later);
+    assert_eq!(Retry::from(&refused2), Retry::Later);
+}

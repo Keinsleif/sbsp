@@ -6,7 +6,7 @@ use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;
 
 use futures_util::{SinkExt, TryStreamExt};
-use mdns_sd::{Error, ServiceDaemon, ServiceEvent};
+use mdns_sd::{ServiceDaemon, ServiceEvent};
 use tokio::sync::{RwLock, broadcast, mpsc, oneshot, watch};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -28,24 +28,71 @@ use crate::{
 
 type ConnectionHandles = (
     BackendHandle,
-    broadcast::Sender<BackendEvent>,
+    broadcast::Receiver<BackendEvent>,
     FileListHandle,
     mpsc::Sender<()>,
     Permissions,
 );
 
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectError {
+    #[error("Connection timed out while connecting to {address}")]
+    ConnectTimeout { address: String },
+
+    #[error("WebSocket transport error: {0}")]
+    Transport(#[from] tokio_tungstenite::tungstenite::Error),
+
+    #[error("Authentication timed out with {address}")]
+    AuthTimeout { address: String },
+
+    #[error("Authentication rejected: {0}")]
+    AuthRejected(#[from] WsError),
+
+    #[error("Connection closed unexpectedly during authentication")]
+    DisconnectedDuringAuth,
+
+    #[error("Protocol error during handshake: {reason}")]
+    Protocol {
+        reason: String,
+        #[source]
+        source: Option<serde_json::Error>,
+    },
+}
+
+impl ConnectError {
+    fn protocol(reason: impl Into<String>) -> Self {
+        Self::Protocol {
+            reason: reason.into(),
+            source: None,
+        }
+    }
+
+    fn parse(err: serde_json::Error) -> Self {
+        Self::Protocol {
+            reason: "Failed to parse handshake message".to_string(),
+            source: Some(err),
+        }
+    }
+}
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long to wait for the host's full state once connected.
 pub const FULL_STATE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the host may stay silent before the connection is taken for
+/// lost. The UI asks for a sync every 5 or 10 seconds, and the host's
+/// answer is a frame, as are its pings.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(25);
+/// How often the silence is looked at.
+const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 pub async fn create_remote_backend(
     address: String,
     password: Option<String>,
-) -> anyhow::Result<ConnectionHandles> {
+) -> Result<ConnectionHandles, ConnectError> {
     let model = Arc::new(RwLock::new(ShowModel::default()));
     let project_status = Arc::new(RwLock::new(ProjectStatus::Unsaved));
-    let (event_tx, _) = broadcast::channel::<BackendEvent>(32);
+    let (event_tx, event_rx) = broadcast::channel::<BackendEvent>(32);
     let (model_tx, mut model_rx) = mpsc::channel::<ModelCommand>(32);
     let (controller_tx, mut controller_rx) = mpsc::channel::<ControllerCommand>(32);
     let (asset_tx, mut asset_rx) = mpsc::channel::<AssetProcessorCommand>(32);
@@ -55,9 +102,11 @@ pub async fn create_remote_backend(
     let asset_list_handle = FileListHandle::new(asset_list_rx, asset_list_command_tx);
 
     let (request_state_sync_tx, mut request_state_sync_rx) = mpsc::channel(8);
-    let (request_full_state_tx, mut request_full_state_rx) = mpsc::channel(8);
+    let (request_full_state_tx, mut request_full_state_rx) =
+        mpsc::channel::<oneshot::Sender<FullShowState>>(8);
 
-    let mut full_state_responder: Option<oneshot::Sender<FullShowState>> = None;
+    let mut full_state_responders: std::collections::VecDeque<oneshot::Sender<FullShowState>> =
+        std::collections::VecDeque::new();
 
     let (shutdown_tx, mut shutdown_rx) = mpsc::channel(1);
 
@@ -70,7 +119,6 @@ pub async fn create_remote_backend(
 
     let model_clone = model.clone();
     let project_status_clone = project_status.clone();
-    let event_tx_clone = event_tx.clone();
 
     // This server not supports TLS. Use proxy to support secure connection.
     let (mut websocket, _) = tokio::time::timeout(
@@ -78,92 +126,91 @@ pub async fn create_remote_backend(
         connect_async(format!("ws://{}/ws", address)),
     )
     .await
-    .map_err(|_| anyhow::anyhow!("Timed out while connecting to {}", address))??;
+    .map_err(|_| ConnectError::ConnectTimeout {
+        address: address.clone(),
+    })??;
 
     let permission = tokio::time::timeout(AUTH_TIMEOUT, async {
-        let permission;
         loop {
-            let message = match websocket.try_next().await {
-                Ok(Some(message)) => message,
-                Ok(None) => anyhow::bail!("Connection closed during authentication."),
-                Err(e) => anyhow::bail!("WebSocket error during authentication: {}", e),
-            };
+            let message = websocket
+                .try_next()
+                .await?
+                .ok_or(ConnectError::DisconnectedDuringAuth)?;
             match &message {
-                Message::Text(text) => match serde_json::from_str::<WsFeedback>(text) {
-                    Ok(WsFeedback::Hello { auth }) => {
+                Message::Text(text) => {
+                    if let WsFeedback::Hello { auth } =
+                        serde_json::from_str::<WsFeedback>(text).map_err(ConnectError::parse)?
+                    {
                         let response: Option<String> = if let Some(pass) = &password {
                             let secret = generate_secret(pass, &auth.salt);
                             Some(generate_authentication_string(&secret, &auth.challenge))
                         } else {
                             None
                         };
-                        if let Ok(payload) =
-                            serde_json::to_string(&WsCommand::Authenticate { response })
-                            && websocket.send(Message::Text(payload.into())).await.is_err()
-                        {
-                            log::info!("WebSocket client disconnected (send error).");
-                            anyhow::bail!("Connection closed during authentication.");
-                        } else {
-                            break;
-                        }
+                        let payload = serde_json::to_string(&WsCommand::Authenticate { response })
+                            .map_err(ConnectError::parse)?;
+                        websocket.send(Message::Text(payload.into())).await?;
+                        break;
                     }
-                    Ok(_) => anyhow::bail!("Unexpected message during authentication."),
-                    Err(e) => anyhow::bail!("Failed to parse message during authentication: {}", e),
-                },
-                Message::Close { .. } => {
-                    log::info!("WebSocket server sent close message.");
-                    anyhow::bail!("Connection closed during authentication.");
                 }
+                Message::Close { .. } => return Err(ConnectError::DisconnectedDuringAuth),
                 Message::Ping(_) | Message::Pong(_) => {}
-                _ => anyhow::bail!("Unexpected message during authentication."),
+                _ => return Err(ConnectError::protocol("Unexpected binary/frame message")),
             }
         }
 
         loop {
-            let message = match websocket.try_next().await {
-                Ok(Some(message)) => message,
-                Ok(None) => anyhow::bail!("Connection closed during authentication."),
-                Err(e) => anyhow::bail!("WebSocket error during authentication: {}", e),
-            };
+            let message = websocket
+                .try_next()
+                .await?
+                .ok_or(ConnectError::DisconnectedDuringAuth)?;
             match &message {
-                Message::Text(text) => match serde_json::from_str::<WsFeedback>(text) {
-                    Ok(WsFeedback::Authenticated { perm }) => {
-                        permission = perm;
-                        break;
+                Message::Text(text) => {
+                    match serde_json::from_str::<WsFeedback>(text).map_err(ConnectError::parse)? {
+                        WsFeedback::Authenticated { perm } => {
+                            return Ok(perm);
+                        }
+                        WsFeedback::Error(error) => {
+                            return Err(ConnectError::AuthRejected(error));
+                        }
+                        _ => return Err(ConnectError::protocol("Expected Authenticated message")),
                     }
-                    Ok(WsFeedback::Error(error)) => {
-                        anyhow::bail!("Authentication rejected by server: {:?}", error);
-                    }
-                    Ok(_) => anyhow::bail!("Unexpected message during authentication."),
-                    Err(e) => {
-                        anyhow::bail!("Failed to parse during authentication: {}", e);
-                    }
-                },
-                Message::Close { .. } => {
-                    log::info!("WebSocket server sent close message.");
-                    anyhow::bail!("Connection closed during authentication.");
                 }
+                Message::Close { .. } => return Err(ConnectError::DisconnectedDuringAuth),
                 Message::Ping(_) | Message::Pong(_) => {}
-                _ => anyhow::bail!("Unexpected message during authentication."),
+                _ => return Err(ConnectError::protocol("Unexpected binary/frame message")),
             }
         }
-        Ok(permission)
     })
     .await
-    .map_err(|_| anyhow::anyhow!("Timed out while authentication with {}", address))??;
+    .map_err(|_| ConnectError::AuthTimeout { address })??;
 
-    if let Ok(payload) = serde_json::to_string(&WsCommand::RequestFullShowState)
-        && websocket.send(Message::Text(payload.into())).await.is_err()
     {
-        anyhow::bail!("WebSocket client disconnected (send error).");
+        let payload =
+            serde_json::to_string(&WsCommand::RequestFullShowState).map_err(ConnectError::parse)?;
+        websocket.send(Message::Text(payload.into())).await?;
     }
 
     tokio::spawn(async move {
+        // When the last frame of any kind came from the host.
+        let mut last_received = std::time::Instant::now();
+        let mut idle_check = tokio::time::interval(IDLE_CHECK_INTERVAL);
+        idle_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
         loop {
             tokio::select! {
+                _ = idle_check.tick() => {
+                    if last_received.elapsed() > IDLE_TIMEOUT {
+                        log::info!("The host has been silent too long; the connection is taken for lost.");
+                        break;
+                    }
+                }
                 websock_result = websocket.try_next() => {
                     let message = match websock_result {
-                        Ok(Some(message)) => message,
+                        Ok(Some(message)) => {
+                            last_received = std::time::Instant::now();
+                            message
+                        }
                         Ok(None) => {
                             log::info!("WebSocket client disconnected.");
                             break;
@@ -234,7 +281,7 @@ pub async fn create_remote_backend(
                                         // No receiver is normal: the UI subscribes only
                                         // after it has connected. It must not end the
                                         // connection.
-                                        if event_tx_clone.send(*ui_event).is_err() {
+                                        if event_tx.send(*ui_event).is_err() {
                                             log::trace!("No one is listening to backend events.");
                                         }
                                     },
@@ -244,9 +291,9 @@ pub async fn create_remote_backend(
                                         }
                                     }
                                     WsFeedback::FullShowState(full_state) => {
-                                        if let Some(responder) = full_state_responder.take()
-                                        && responder.send(*full_state.clone()).is_err() {
-                                            log::error!("Error while responding full state request.");
+                                        while let Some(responder) = full_state_responders.pop_front() {
+                                            // Do not log an error if the item has already been dropped (e.g., due to a timeout).
+                                            let _ = responder.send((*full_state).clone());
                                         }
 
                                         {
@@ -261,7 +308,7 @@ pub async fn create_remote_backend(
                                     WsFeedback::Error(error) => {
                                         match error {
                                             WsError::AuthenticationFailed => {
-                                                let _ = event_tx_clone.send(BackendEvent::OperationFailed {
+                                                let _ = event_tx.send(BackendEvent::OperationFailed {
                                                     error: BackendError::Custom {
                                                         id: 1,
                                                         message: "Authentication Failed".to_string(),
@@ -269,7 +316,7 @@ pub async fn create_remote_backend(
                                                 });
                                             },
                                             WsError::AuthenticationRateLimitExceeded => {
-                                                let _ = event_tx_clone.send(BackendEvent::OperationFailed {
+                                                let _ = event_tx.send(BackendEvent::OperationFailed {
                                                     error: BackendError::Custom {
                                                         id: 2,
                                                         message: "Authentication rate limit exceeded".to_string(),
@@ -277,7 +324,7 @@ pub async fn create_remote_backend(
                                                 });
                                             },
                                             WsError::PermissionDenied => {
-                                                let _ = event_tx_clone.send(BackendEvent::OperationFailed {
+                                                let _ = event_tx.send(BackendEvent::OperationFailed {
                                                     error: BackendError::Custom {
                                                         id: 3,
                                                         message: "Permission denied.".to_string(),
@@ -347,10 +394,14 @@ pub async fn create_remote_backend(
                     }
                 }
                 Some(responder) = request_full_state_rx.recv() => {
-                    full_state_responder = Some(responder);
-                    if let Ok(payload) = serde_json::to_string(&WsCommand::RequestFullShowState) && websocket.send(Message::Text(payload.into())).await.is_err() {
-                        log::info!("WebSocket client disconnected (send error).");
-                        break;
+                    if !responder.is_closed() {
+                        full_state_responders.push_back(responder);
+                        if let Ok(payload) = serde_json::to_string(&WsCommand::RequestFullShowState)
+                            && websocket.send(Message::Text(payload.into())).await.is_err()
+                        {
+                            log::info!("WebSocket client disconnected (send error).");
+                            break;
+                        }
                     }
                 }
                 Some(enabled) = level_stream_rx.recv() => {
@@ -390,7 +441,7 @@ pub async fn create_remote_backend(
             request_full_state_tx,
             level_stream_tx: Some(level_stream_tx),
         },
-        event_tx,
+        event_rx,
         asset_list_handle,
         shutdown_tx,
         permission,
@@ -451,7 +502,7 @@ pub fn start_discovery() -> anyhow::Result<watch::Receiver<Vec<ServiceEntry>>> {
                 _ = services_tx.closed() => break,
             }
         }
-        while let Err(Error::Again) = mdns.shutdown() {
+        while let Err(mdns_sd::Error::Again) = mdns.shutdown() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     });

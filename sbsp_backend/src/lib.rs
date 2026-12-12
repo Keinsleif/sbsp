@@ -58,6 +58,14 @@ pub struct BackendAudioSettings {
     pub buffer_size: Option<u32>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum StateRequestError {
+    #[error("Backend connection is already closed")]
+    Disconnected,
+    #[error("Host did not respond within {0:?}")]
+    Timeout(std::time::Duration),
+}
+
 #[cfg(feature = "backend")]
 #[derive(Clone)]
 pub struct BackendHandle {
@@ -96,40 +104,50 @@ impl BackendHandle {
     pub async fn get_full_state_within(
         &self,
         limit: std::time::Duration,
-    ) -> anyhow::Result<FullShowState> {
+    ) -> Result<FullShowState, StateRequestError> {
         tokio::time::timeout(limit, self.get_full_state())
             .await
-            .map_err(|_| anyhow::anyhow!("the host did not send its state within {limit:?}"))?
+            .map_err(|_| StateRequestError::Timeout(limit))?
     }
 
-    pub async fn get_full_state(&self) -> anyhow::Result<FullShowState> {
+    pub async fn get_full_state(&self) -> Result<FullShowState, StateRequestError> {
         let (request_responder_tx, request_responder_rx) = oneshot::channel();
-        if let Err(e) = self.request_full_state_tx.send(request_responder_tx).await {
-            log::error!("Error when sending request state sync e={};", e);
-        }
-        Ok(request_responder_rx.await?)
+        self.request_full_state_tx
+            .send(request_responder_tx)
+            .await
+            .map_err(|_| StateRequestError::Disconnected)?;
+        request_responder_rx
+            .await
+            .map_err(|_| StateRequestError::Disconnected)
     }
 }
+
+/// How many events the broadcast to the clients keeps for one that is slow
+/// to take them; a client that falls further behind is disconnected (and
+/// connects again, to a fresh state).
+#[cfg(feature = "backend")]
+const EVENT_CHANNEL_CAPACITY: usize = 256;
+
+#[cfg(feature = "backend")]
+type BackendHandles = (
+    BackendHandle,
+    watch::Receiver<ShowState>,
+    broadcast::Sender<BackendEvent>,
+    broadcast::Receiver<BackendEvent>,
+);
 
 #[cfg(feature = "backend")]
 pub fn start_backend(
     settings_rx: watch::Receiver<BackendSettings>,
     enable_metering: bool,
-) -> Result<
-    (
-        BackendHandle,
-        watch::Receiver<ShowState>,
-        broadcast::Sender<BackendEvent>,
-    ),
-    anyhow::Error,
-> {
+) -> Result<BackendHandles, anyhow::Error> {
     let (executor_command_tx, executor_command_rx) = mpsc::channel::<ExecutorCommand>(32);
     let (audio_tx, audio_rx) = mpsc::channel::<AudioCommand>(32);
     let (wait_tx, wait_rx) = mpsc::channel::<WaitCommand>(32);
     let (executor_event_tx, executor_event_rx) = mpsc::channel::<ExecutorEvent>(32);
     let (engine_event_tx, engine_event_rx) = mpsc::channel::<EngineEvent>(32);
     let (state_tx, state_rx) = watch::channel::<ShowState>(ShowState::new());
-    let (event_tx, _) = broadcast::channel::<BackendEvent>(32);
+    let (event_tx, event_rx) = broadcast::channel::<BackendEvent>(EVENT_CHANNEL_CAPACITY);
 
     let (model_manager, model_handle) =
         ShowModelManager::new(event_tx.clone(), settings_rx.clone());
@@ -195,6 +213,7 @@ pub fn start_backend(
         },
         state_rx,
         event_tx,
+        event_rx,
     ))
 }
 
@@ -210,19 +229,7 @@ fn handle_state_sync(
             if receiver.recv().await.is_some() {
                 use crate::event::SyncData;
 
-                let cues = {
-                    use crate::event::CueState;
-
-                    let state = state_rx.borrow();
-                    state
-                        .active_cues
-                        .iter()
-                        .map(|(id, ac)| CueState {
-                            id: *id,
-                            position: ac.position,
-                        })
-                        .collect()
-                };
+                let cues = state_rx.borrow().active_cues.values().cloned().collect();
                 if let Err(e) =
                     event_tx.send(BackendEvent::SyncState(SyncData { latency: 0.0, cues }))
                 {

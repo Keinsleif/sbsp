@@ -20,6 +20,9 @@ pub(crate) mod link;
 pub mod wire;
 
 #[cfg(backend)]
+use std::sync::Arc;
+
+#[cfg(backend)]
 pub use link::Link;
 
 /// The backend the app talks to: the host's own, or the one a remote is
@@ -29,9 +32,9 @@ pub use link::Link;
 #[derive(Clone)]
 pub enum Port {
     #[cfg(feature = "host")]
-    Host(crate::host::backend::HostPort),
+    Host(Arc<crate::host::backend::HostPort>),
     #[cfg(client)]
-    Remote(crate::remote::backend::RemotePort),
+    Remote(Arc<crate::remote::backend::RemotePort>),
 }
 
 #[cfg(backend)]

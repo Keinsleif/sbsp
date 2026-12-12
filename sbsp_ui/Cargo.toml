@@ -33,6 +33,7 @@ required-features = ["web"]
 [dependencies]
 sbsp_backend = { path = "../sbsp_backend", default-features = false, features = ["protocol"] }
 anyhow = { workspace = true }
+thiserror = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 

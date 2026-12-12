@@ -35,7 +35,7 @@ use crate::{
     },
     asset_processor::AssetProcessorCommand,
     controller::state::ShowState,
-    event::{BackendEvent, CueState, SyncData},
+    event::{BackendEvent, SyncData},
     manager::{
         ModelCommand,
         project::{ProjectStatus, ProjectType},
@@ -43,6 +43,13 @@ use crate::{
 };
 
 const SMOOTH_FACTOR: f64 = 0.2;
+
+/// How long a client may stay silent (no frame at all, a Pong included)
+/// before its connection is closed. The pings are 10 seconds apart, so this
+/// is three of them. A client whose network went away without a word
+/// would otherwise stay until a send fails.
+const PEER_TIMEOUT: Duration = Duration::from_secs(30);
+
 const MAX_ATTEMPTS: u32 = 5;
 const WINDOW_DURATION: Duration = Duration::from_secs(60);
 
@@ -240,6 +247,8 @@ fn extract_client_ip(headers: &HeaderMap) -> Option<String> {
 async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     let base_time = Instant::now();
     let mut latency = 0.0;
+    // When the last frame of any kind came from the client.
+    let mut last_received = Instant::now();
     let challenge = generate_salt();
     let auth_info = AuthInfo {
         challenge: challenge.clone(),
@@ -380,8 +389,12 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                         }
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
-                    Err(_) => {
-                        log::warn!("Event serving receiver Lagged.");
+                    Err(e) => {
+                        // Events were dropped, and the client works from
+                        // events: closing the connection makes it connect
+                        // again, which starts from the full state.
+                        log::warn!("Event serving receiver lagged ({e}); closing the connection.");
+                        break;
                     },
                 }
             }
@@ -405,6 +418,10 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                 }
             }
             _ = ping_timer.tick() => {
+                if last_received.elapsed() > PEER_TIMEOUT {
+                    log::info!("WebSocket client timed out.");
+                    break;
+                }
                 let time_bytes = base_time.elapsed().as_secs_f64().to_le_bytes();
                 if socket.send(Message::Ping(time_bytes.to_vec().into())).await.is_err() {
                     log::info!("WebSocket client disconnected (send error).");
@@ -412,6 +429,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                 }
             }
             Some(Ok(msg)) = socket.recv() => {
+                last_received = Instant::now();
                 match msg {
                     Message::Text(text) => {
                         if let Ok(command_request) = serde_json::from_str::<WsCommand>(&text) {
@@ -551,13 +569,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                 }
                                 WsCommand::RequestSyncState => {
                                     if permission.contains(Permissions::READ) {
-                                        let mut cues = Vec::new();
-                                        {
-                                            let state = state_rx.borrow();
-                                            for (id, active_cue) in &state.active_cues {
-                                                cues.push(CueState { id: *id, position: active_cue.position })
-                                            }
-                                        }
+                                        let cues = state_rx.borrow().active_cues.values().cloned().collect();
 
                                         let ws_message = WsFeedback::Event(Box::new(BackendEvent::SyncState(SyncData { latency, cues})));
                                         if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
@@ -778,6 +790,7 @@ fn get_dirs_recursive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn mdns_hostname() {
         // without .local.

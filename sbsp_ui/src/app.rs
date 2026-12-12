@@ -18,6 +18,8 @@
 mod tests;
 
 use std::collections::HashSet;
+#[cfg(backend)]
+use std::sync::Arc;
 
 use crate::features::cue_list::CueListEnv;
 #[cfg(any(feature = "host", feature = "remote"))]
@@ -28,10 +30,14 @@ use crate::platform::power::{self, KeepAwake};
 use crate::platform::time::{Duration, Instant};
 #[cfg(installer)]
 use crate::platform::update;
+#[cfg(client)]
+use crate::remote::Retry;
 #[cfg(backend)]
 use crate::settings::manager::SettingsManager;
 
 use iced::widget::{column, container, row};
+#[cfg(client)]
+use iced::{Alignment, Theme};
 use iced::{Element, Length, Subscription, Task, event, keyboard, mouse};
 #[cfg(feature = "host")]
 use sbsp_backend::BackendSettings;
@@ -100,9 +106,48 @@ const METER_TICK: Duration = Duration::from_millis(33);
 /// dragged, machine asleep) does not drop the bars in a single jump.
 const METER_MAX_DT: f32 = 0.1;
 
-/// How often the backend is asked where the playing cues are.
+/// How often the backend is asked where the playing cues are while some
+/// are playing...
 #[cfg(backend)]
-const SYNC_INTERVAL: Duration = Duration::from_secs(5);
+const SYNC_INTERVAL_ACTIVE: Duration = Duration::from_secs(5);
+/// ...and while none are, when the answer (just the latency) is little more
+/// than a sign that the connection is alive.
+#[cfg(backend)]
+const SYNC_INTERVAL_IDLE: Duration = Duration::from_secs(10);
+
+#[cfg(backend)]
+fn sync_interval(has_active_cues: bool) -> Duration {
+    if has_active_cues {
+        SYNC_INTERVAL_ACTIVE
+    } else {
+        SYNC_INTERVAL_IDLE
+    }
+}
+
+/// How long to wait before the `attempt`th (counted from 0) try to connect
+/// again after the connection was lost.
+#[cfg(client)]
+fn reconnect_delay(attempt: u32) -> Duration {
+    Duration::from_secs(match attempt {
+        0 => 1,
+        1 => 2,
+        2 => 4,
+        3 => 8,
+        _ => 10,
+    })
+}
+
+/// How long to wait after the host said there were too many attempts.
+#[cfg(client)]
+const RATE_LIMITED_DELAY: Duration = Duration::from_secs(10);
+
+/// A lost connection that is being made again.
+#[cfg(client)]
+struct Reconnect {
+    request: connect::Request,
+    /// The tries made so far.
+    attempt: u32,
+}
 
 #[cfg(feature = "host")]
 const ICON_BYTES: &[u8] = include_bytes!("../assets/icons/host/64x64.png");
@@ -271,6 +316,13 @@ pub struct State {
     /// The connection is being closed by the user, so its end is not news.
     #[cfg(client)]
     disconnecting: bool,
+    /// What the connection was made with, kept in memory only, to make it
+    /// again when it is lost.
+    #[cfg(client)]
+    last_request: Option<connect::Request>,
+    /// Set while a lost connection is being made again.
+    #[cfg(client)]
+    reconnect: Option<Reconnect>,
     /// The browser has no fonts until they are fetched; nothing is drawn
     /// (it would be boxes) before then.
     #[cfg(target_arch = "wasm32")]
@@ -380,7 +432,7 @@ pub enum Message {
     /// Result of a fire-and-forget backend call that succeeded.
     Nothing,
     #[cfg(feature = "host")]
-    BackendStarted(HostPort, Box<FullShowState>),
+    BackendStarted(Arc<HostPort>, Box<FullShowState>),
     #[cfg(feature = "host")]
     HostSettingsLoaded(Box<GlobalHostSettings>),
     /// The settings read from a file the user chose (`None`: cancelled).
@@ -405,12 +457,22 @@ pub enum Message {
     #[cfg(client)]
     Discovered(Vec<sbsp_backend::api::client::ServiceEntry>),
     #[cfg(client)]
-    RemoteConnected(RemotePort, Box<FullShowState>),
+    RemoteConnected(Arc<RemotePort>, Box<FullShowState>),
     #[cfg(client)]
     RemoteFailed(String),
     /// The connection ended.
     #[cfg(client)]
     RemoteClosed,
+    /// Time to try to connect again.
+    #[cfg(client)]
+    ReconnectTick,
+    #[cfg(client)]
+    Reconnected(Arc<RemotePort>, Box<FullShowState>),
+    #[cfg(client)]
+    ReconnectFailed(Retry, String),
+    /// Stop trying and go back to the connect screen.
+    #[cfg(client)]
+    ReconnectCancel,
     /// Time to ask the backend where the playing cues are.
     #[cfg(backend)]
     SyncTick,
@@ -508,7 +570,7 @@ impl State {
         .chain(Task::perform(
             HostPort::start(settings_manager.subscribe()),
             |result| match result {
-                Ok((backend, state)) => Message::BackendStarted(backend, Box::new(state)),
+                Ok((backend, state)) => Message::BackendStarted(Arc::new(backend), Box::new(state)),
                 Err(e) => Message::BackendError(e.to_string()),
             },
         ));
@@ -632,6 +694,10 @@ impl State {
             connect,
             #[cfg(client)]
             disconnecting: false,
+            #[cfg(client)]
+            last_request: None,
+            #[cfg(client)]
+            reconnect: None,
             #[cfg(client)]
             autoconnect,
             #[cfg(target_arch = "wasm32")]
@@ -808,6 +874,7 @@ impl State {
             #[cfg(client)]
             Message::RemoteFailed(message) => {
                 self.connect.connecting = false;
+                self.last_request = None;
                 log::error!("connection failed: {message}");
                 self.toasts.push(
                     toast::Kind::Danger,
@@ -816,8 +883,37 @@ impl State {
                 Task::none()
             }
             #[cfg(client)]
-            Message::RemoteClosed => {
-                self.remote_closed();
+            Message::RemoteClosed => self.remote_lost(),
+            #[cfg(client)]
+            Message::ReconnectTick => match &self.reconnect {
+                Some(reconnect) => {
+                    let request = reconnect.request.clone();
+                    Task::perform(
+                        RemotePort::connect(request.address, request.password),
+                        |result| match result {
+                            Ok((port, state)) => {
+                                Message::Reconnected(Arc::new(port), Box::new(state))
+                            }
+                            Err(e) => Message::ReconnectFailed((&e).into(), e.to_string()),
+                        },
+                    )
+                }
+                None => Task::none(),
+            },
+            #[cfg(client)]
+            Message::Reconnected(port, state) => {
+                if self.reconnect.is_some() {
+                    self.remote_reconnected(port, *state)
+                } else {
+                    // Given up on while it was connecting.
+                    Task::perform(port.disconnect(), |()| Message::Nothing)
+                }
+            }
+            #[cfg(client)]
+            Message::ReconnectFailed(retry, message) => self.reconnect_failed(retry, message),
+            #[cfg(client)]
+            Message::ReconnectCancel => {
+                self.stop_reconnecting();
                 Task::none()
             }
             Message::AudioWarning(true) => {
@@ -1075,6 +1171,10 @@ impl State {
             | Message::RemoteConnected(..)
             | Message::RemoteFailed(_)
             | Message::RemoteClosed
+            | Message::ReconnectTick
+            | Message::Reconnected(..)
+            | Message::ReconnectFailed(..)
+            | Message::ReconnectCancel
             | Message::OpenFilePicker(_)
             | Message::FilePicker(_)
             | Message::FileListReceived(_)
@@ -1842,10 +1942,11 @@ impl State {
     #[cfg(client)]
     fn connect_to(&mut self, request: connect::Request) -> Task<Message> {
         self.connect.connecting = true;
+        self.last_request = Some(request.clone());
         Task::perform(
             RemotePort::connect(request.address, request.password),
             |result| match result {
-                Ok((port, state)) => Message::RemoteConnected(port, Box::new(state)),
+                Ok((port, state)) => Message::RemoteConnected(Arc::new(port), Box::new(state)),
                 Err(e) => Message::RemoteFailed(e.to_string()),
             },
         )
@@ -1854,7 +1955,7 @@ impl State {
     /// Takes in the host's state, like the host does for its own backend,
     /// with the permissions the host granted.
     #[cfg(client)]
-    fn remote_connected(&mut self, port: RemotePort, state: FullShowState) -> Task<Message> {
+    fn remote_connected(&mut self, port: Arc<RemotePort>, state: FullShowState) -> Task<Message> {
         log::info!(
             "connected to {}, {} active cue(s)",
             port.address(),
@@ -1862,6 +1963,7 @@ impl State {
         );
         self.connect.connecting = false;
         self.disconnecting = false;
+        self.reconnect = None;
         self.playback.update(&state.show_state, Instant::now());
         self.model = state.show_model;
         self.ui.set_playback_cursor(
@@ -1882,8 +1984,128 @@ impl State {
         ])
     }
 
-    /// The connection ended: back to the connect screen with nothing of
-    /// the host's left.
+    /// The connection ended. One the user did not end is made again (see
+    /// `remote_reconnected`), and what is on the screen stays until then;
+    /// otherwise it is back to the connect screen.
+    #[cfg(client)]
+    fn remote_lost(&mut self) -> Task<Message> {
+        let request = match (self.disconnecting, self.last_request.clone()) {
+            (false, Some(request)) => request,
+            _ => {
+                self.last_request = None;
+                self.reconnect = None;
+                self.remote_closed();
+                return Task::none();
+            }
+        };
+
+        log::info!("The connection was lost; connecting again.");
+        self.backend = None;
+        self.file_picker = None;
+        self.cue_drag = None;
+        self.mobile_seek = None;
+        self.reconnect = Some(Reconnect {
+            request,
+            attempt: 0,
+        });
+        Task::perform(platform::sleep(reconnect_delay(0)), |()| {
+            Message::ReconnectTick
+        })
+    }
+
+    /// A try to connect again failed.
+    #[cfg(client)]
+    fn reconnect_failed(&mut self, retry: Retry, message: String) -> Task<Message> {
+        let Some(reconnect) = &mut self.reconnect else {
+            return Task::none();
+        };
+        log::warn!("Connecting again failed: {message}");
+
+        if retry == Retry::GiveUp {
+            self.toasts.push(
+                toast::Kind::Danger,
+                format!("{}: {message}", fl!("notification-connection-error")),
+            );
+            self.stop_reconnecting();
+            return Task::none();
+        }
+
+        reconnect.attempt += 1;
+        let delay = match retry {
+            Retry::RateLimited => RATE_LIMITED_DELAY,
+            _ => reconnect_delay(reconnect.attempt),
+        };
+        Task::perform(platform::sleep(delay), |()| Message::ReconnectTick)
+    }
+
+    /// Stops making the connection again, and goes back to the connect
+    /// screen.
+    #[cfg(client)]
+    fn stop_reconnecting(&mut self) {
+        self.reconnect = None;
+        self.last_request = None;
+        // Its end is not news.
+        self.disconnecting = true;
+        self.remote_closed();
+    }
+
+    /// The connection is made again: the host's state replaces what is
+    /// shown, and what the user was at (selection, cursor, which groups are
+    /// open) stays where the cues are still there.
+    #[cfg(client)]
+    fn remote_reconnected(&mut self, port: Arc<RemotePort>, state: FullShowState) -> Task<Message> {
+        log::info!(
+            "connected again to {}, {} active cue(s)",
+            port.address(),
+            state.show_state.active_cues.len()
+        );
+        self.reconnect = None;
+        self.disconnecting = false;
+        self.apply_snapshot(state);
+        self.ui.set_permission(port.permission());
+        let closed = port.closed();
+        let stream_level = port.stream_level(true);
+        self.backend = Some(Port::Remote(port));
+        self.toasts
+            .push(toast::Kind::Success, fl!("notification-reconnected"));
+        Task::batch([
+            Task::perform(closed, |()| Message::RemoteClosed),
+            Task::perform(stream_level, |()| Message::Nothing),
+            self.request_assets(),
+        ])
+    }
+
+    /// Replaces the model and the playback state with the host's, keeping
+    /// the selection, the cursor and the open groups where the cues are
+    /// still there.
+    #[cfg(client)]
+    fn apply_snapshot(&mut self, state: FullShowState) {
+        self.playback.update(&state.show_state, Instant::now());
+        self.model = state.show_model;
+        self.assets_stale = true;
+
+        let lock = self.preferences.general.lock_cursor_to_selection;
+        let cues = &self.model.cue_list.cues;
+        let gone: Vec<Uuid> = self
+            .ui
+            .selected_rows
+            .iter()
+            .filter(|id| !cues.contains_key(id))
+            .copied()
+            .collect();
+        self.ui.remove_from_selected(&gone, lock);
+        self.ui.expanded_rows.retain(|id| cues.contains_key(id));
+        if self
+            .ui
+            .playback_cursor
+            .is_some_and(|cursor| !cues.contains_key(&cursor))
+        {
+            self.ui
+                .set_playback_cursor(self.model.cue_list.root_ids.first().copied(), lock, cues);
+        }
+    }
+
+    /// Back to the connect screen with nothing of the host's left.
     #[cfg(client)]
     fn remote_closed(&mut self) {
         self.backend = None;
@@ -2112,18 +2334,12 @@ impl State {
     fn toggle_server(&mut self) -> Task<Message> {
         let (Some(panel), Some(backend)) = (
             &self.server_panel,
-            self.backend.as_ref().and_then(Port::host).cloned(),
+            self.backend.as_ref().and_then(Port::host),
         ) else {
             return Task::none();
         };
         if panel.running {
-            return Task::perform(
-                async move {
-                    backend.stop_server().await;
-                    Ok(false)
-                },
-                Message::ServerToggled,
-            );
+            return Task::perform(backend.stop_server(), |_| Message::ServerToggled(Ok(false)));
         }
         let Some(options) = panel.options() else {
             self.toasts.push(
@@ -2132,16 +2348,9 @@ impl State {
             );
             return Task::none();
         };
-        Task::perform(
-            async move {
-                backend
-                    .start_server(options)
-                    .await
-                    .map(|()| true)
-                    .map_err(|e| e.to_string())
-            },
-            Message::ServerToggled,
-        )
+        Task::perform(backend.start_server(options), |result| {
+            Message::ServerToggled(result.map(|()| true).map_err(|e| e.to_string()))
+        })
     }
 
     #[cfg(not(feature = "host"))]
@@ -3246,7 +3455,8 @@ impl State {
         // from drifting (and, for a remote, from the connection's delay).
         #[cfg(backend)]
         let sync = if self.backend.is_some() {
-            iced::time::every(SYNC_INTERVAL).map(|_| Message::SyncTick)
+            iced::time::every(sync_interval(!self.playback.active_cues.is_empty()))
+                .map(|_| Message::SyncTick)
         } else {
             Subscription::none()
         };
@@ -3950,8 +4160,42 @@ impl State {
             None => content,
         };
 
+        #[cfg(client)]
+        let content: Element<'_, Message> = if self.reconnect.is_some() {
+            column![reconnect_banner(), content].into()
+        } else {
+            content
+        };
+
         self.toasts.overlay(content, Message::Toast)
     }
+}
+
+/// The strip above the screen while a lost connection is made again.
+#[cfg(client)]
+fn reconnect_banner<'a>() -> Element<'a, Message> {
+    use iced::widget::{Space, button, text};
+
+    container(
+        row![
+            text(fl!("main-reconnecting")),
+            Space::new().width(Length::Fill),
+            button(text(fl!("main-reconnect-cancel"))).on_press(Message::ReconnectCancel),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center),
+    )
+    .padding(8)
+    .width(Length::Fill)
+    .style(|theme: &Theme| {
+        let pair = theme.extended_palette().warning.weak;
+        container::Style {
+            background: Some(pair.color.into()),
+            text_color: Some(pair.text),
+            ..Default::default()
+        }
+    })
+    .into()
 }
 
 #[cfg(client)]
@@ -3996,7 +4240,20 @@ impl State {
     /// any build with the `remote` feature: the tests of the main screen
     /// run in one, with `target` "test".)
     fn needs_connection(&self) -> bool {
-        matches!(self.target, "remote" | "web") && self.backend.is_none()
+        matches!(self.target, "remote" | "web") && self.backend.is_none() && !self.is_reconnecting()
+    }
+
+    /// Whether a lost connection is being made again (the screen then stays
+    /// as it was).
+    fn is_reconnecting(&self) -> bool {
+        #[cfg(client)]
+        {
+            self.reconnect.is_some()
+        }
+        #[cfg(not(client))]
+        {
+            false
+        }
     }
 
     fn prompt_for_connect(&self) -> Option<&connect::Prompt> {
