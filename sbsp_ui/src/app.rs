@@ -66,8 +66,6 @@ use crate::state::preferences::Preferences;
 use crate::state::{
     assets::AssetResults,
     level_meter::LevelMeterState,
-    model::ShowModelState,
-    playback::PlaybackState,
     ui::{KeepAwakeMode, Mode, SideBarTab, UiState},
 };
 use crate::widgets::{divider, field, modal, toast};
@@ -87,6 +85,7 @@ use crate::settings::GlobalHostSettings;
 #[cfg(client)]
 use crate::settings::GlobalRemoteSettings;
 use sbsp_backend::helper::SupportedHardware;
+use sbsp_backend::live::LiveShowState;
 use sbsp_backend::model::cue::{Cue, CueParam, Uuid};
 
 use crate::{fl, platform};
@@ -181,11 +180,11 @@ pub fn run(target: &'static str) -> iced::Result {
     .title(|state: &State| {
         #[cfg(feature = "host")]
         {
-            format!("{} - {}", fl!("app-title"), state.model.name)
+            format!("{} - {}", fl!("app-title"), state.live.model().name)
         }
         #[cfg(not(feature = "host"))]
         {
-            format!("{} - {}", fl!("app-title-remote"), state.model.name)
+            format!("{} - {}", fl!("app-title-remote"), state.live.model().name)
         }
     })
     .theme(|state: &State| crate::theme::resolve(state.preferences.appearance.dark_mode))
@@ -286,9 +285,10 @@ pub struct State {
     /// Whether the window is maximized (the size and position above are
     /// from before that).
     window_maximized: bool,
-    model: ShowModelState,
+    /// The show as the host has it (the model and where the cues are),
+    /// changed only by what the host sends.
+    live: LiveShowState,
     ui: UiState,
-    playback: PlaybackState,
     assets: AssetResults,
     meter: LevelMeterState,
     last_meter_tick: Option<Instant>,
@@ -669,13 +669,12 @@ impl State {
                 .and_then(|rect| rect.position())
                 .map(|(x, y)| iced::Point::new(x, y)),
             window_maximized: saved.window.is_some_and(|rect| rect.maximized),
-            model: ShowModelState::default(),
+            live: LiveShowState::new(),
             ui: {
                 let mut ui = UiState::new(is_host);
                 saved.apply(&mut ui);
                 ui
             },
-            playback: PlaybackState::new(),
             assets: AssetResults::new(),
             meter: LevelMeterState::default(),
             last_meter_tick: None,
@@ -746,7 +745,7 @@ impl State {
         let cue = self
             .ui
             .selected
-            .and_then(|id| self.model.cue_list.cues.get(&id));
+            .and_then(|id| self.live.model().cue_list.cues.get(&id));
         self.editor.file = self.file_info(cue);
         self.editor.sync(cue, &self.fields);
         self.template_editor.sync(
@@ -779,7 +778,7 @@ impl State {
         let volume = match (&before.params, &edited.params) {
             (CueParam::Audio(old), CueParam::Audio(new))
                 if old.volume != new.volume
-                    && self.playback.active_cues.contains_key(&edited.id) =>
+                    && self.live.playback().active_cues.contains_key(&edited.id) =>
             {
                 Some(ControllerCommand::set_volume(edited.id, new.volume))
             }
@@ -1186,7 +1185,10 @@ impl State {
             Message::FontsLoaded(_) => {}
             Message::Nothing => {}
             Message::Tick(now) => {
-                let _ = self.playback.calculate_position(true, time::stamp(now));
+                let _ = self
+                    .live
+                    .playback_mut()
+                    .calculate_position(true, time::stamp(now));
                 let origin = *self.blink_origin.get_or_insert(now);
                 self.blink = crate::widgets::blink::level(now.duration_since(origin));
             }
@@ -1201,13 +1203,12 @@ impl State {
                     "backend started, {} active cue(s) at connect",
                     state.show_state.active_cues.len()
                 );
-                self.playback
-                    .update(&state.show_state, time::stamp(Instant::now()));
-                self.model = state.show_model;
+                self.live
+                    .apply_snapshot(*state, time::stamp(Instant::now()));
                 self.ui.set_playback_cursor(
-                    self.model.cue_list.root_ids.first().copied(),
+                    self.live.model().cue_list.root_ids.first().copied(),
                     self.preferences.general.lock_cursor_to_selection,
-                    &self.model.cue_list.cues,
+                    &self.live.model().cue_list.cues,
                 );
                 self.ui
                     .set_permission(sbsp_backend::api::Permissions::all());
@@ -1266,7 +1267,7 @@ impl State {
             cue_list::Message::Scrolled(viewport) => self.cue_view = viewport,
             cue_list::Message::SetCursor(id) => {
                 self.ui
-                    .set_playback_cursor(Some(id), lock, &self.model.cue_list.cues)
+                    .set_playback_cursor(Some(id), lock, &self.live.model().cue_list.cues)
             }
             cue_list::Message::TogglePreWaitDisplay => self.ui.toggle_pre_wait_display_mode(),
             cue_list::Message::ToggleDurationDisplay => self.ui.toggle_duration_display_mode(),
@@ -1337,7 +1338,7 @@ impl State {
                     // Anchor on the current selection; with none yet,
                     // the clicked row anchors itself (a one-row range).
                     let anchor = self.ui.selected.unwrap_or(id);
-                    let order = cue_list::visible_order(&self.model, &self.ui);
+                    let order = cue_list::visible_order(self.live.model(), &self.ui);
                     self.ui.select_range(anchor, id, &order, lock);
                 } else if self.modifiers.command() {
                     if self.ui.selected_rows.contains(&id) {
@@ -1366,7 +1367,7 @@ impl State {
         }
         let cursor = self.ui.playback_cursor;
         let status = cursor
-            .and_then(|id| self.playback.active_cues.get(&id))
+            .and_then(|id| self.live.playback().active_cues.get(&id))
             .map(|active| active.status);
 
         self.send(header::controls_for(message, cursor, status))
@@ -1512,11 +1513,13 @@ impl State {
                     Step::Down
                 };
                 let extend = matches!(action, A::ExtendUp | A::ExtendDown);
-                let Some(id) = cue_list::move_cursor(&self.model, &mut self.ui, step, extend, lock)
+                let Some(id) =
+                    cue_list::move_cursor(self.live.model(), &mut self.ui, step, extend, lock)
                 else {
                     return Task::none();
                 };
-                let Some(y) = cue_list::scroll_offset_for(&self.model, &self.ui, self.cue_view, id)
+                let Some(y) =
+                    cue_list::scroll_offset_for(self.live.model(), &self.ui, self.cue_view, id)
                 else {
                     return Task::none();
                 };
@@ -1529,7 +1532,7 @@ impl State {
                 );
             }
             A::SelectAll => {
-                cue_list::select_all(&self.model, &mut self.ui);
+                cue_list::select_all(self.live.model(), &mut self.ui);
                 return Task::none();
             }
             A::Delete => {
@@ -1560,7 +1563,8 @@ impl State {
 
         let selected_rows = || self.ui.selected_rows.iter().copied();
         let selected_active = self.ui.selected.and_then(|id| {
-            self.playback
+            self.live
+                .playback()
                 .active_cues
                 .get(&id)
                 .map(|cue| (id, cue.status))
@@ -1659,7 +1663,7 @@ impl State {
                     field::Outcome::Step(..) => self.ui.selected,
                     field::Outcome::Commit(_) => self.editor.draft_cue,
                 };
-                let cue = cue_id.and_then(|id| self.model.cue_list.cues.get(&id));
+                let cue = cue_id.and_then(|id| self.live.model().cue_list.cues.get(&id));
                 if let Some((before, edited)) =
                     cue.and_then(|cue| self.editor.apply(&outcome, cue).map(|edited| (cue, edited)))
                 {
@@ -1697,7 +1701,7 @@ impl State {
         let PromptOwner::Screen(Some(id)) = owner else {
             return None;
         };
-        let cue = self.model.cue_list.cues.get(&id)?;
+        let cue = self.live.model().cue_list.cues.get(&id)?;
         let duration = self.file_info(Some(cue)).duration;
         let edited = self.editor.apply_to(commit, cue, duration)?;
         Some((cue, edited))
@@ -1965,13 +1969,11 @@ impl State {
         self.connect.connecting = false;
         self.disconnecting = false;
         self.reconnect = None;
-        self.playback
-            .update(&state.show_state, time::stamp(Instant::now()));
-        self.model = state.show_model;
+        self.live.apply_snapshot(state, time::stamp(Instant::now()));
         self.ui.set_playback_cursor(
-            self.model.cue_list.root_ids.first().copied(),
+            self.live.model().cue_list.root_ids.first().copied(),
             self.preferences.general.lock_cursor_to_selection,
-            &self.model.cue_list.cues,
+            &self.live.model().cue_list.cues,
         );
         self.ui.set_permission(port.permission());
         self.assets_stale = true;
@@ -2082,13 +2084,11 @@ impl State {
     /// still there.
     #[cfg(client)]
     fn apply_snapshot(&mut self, state: FullShowState) {
-        self.playback
-            .update(&state.show_state, time::stamp(Instant::now()));
-        self.model = state.show_model;
+        self.live.apply_snapshot(state, time::stamp(Instant::now()));
         self.assets_stale = true;
 
         let lock = self.preferences.general.lock_cursor_to_selection;
-        let cues = &self.model.cue_list.cues;
+        let cues = &self.live.model().cue_list.cues;
         let gone: Vec<Uuid> = self
             .ui
             .selected_rows
@@ -2103,8 +2103,11 @@ impl State {
             .playback_cursor
             .is_some_and(|cursor| !cues.contains_key(&cursor))
         {
-            self.ui
-                .set_playback_cursor(self.model.cue_list.root_ids.first().copied(), lock, cues);
+            self.ui.set_playback_cursor(
+                self.live.model().cue_list.root_ids.first().copied(),
+                lock,
+                cues,
+            );
         }
     }
 
@@ -2113,8 +2116,7 @@ impl State {
     fn remote_closed(&mut self) {
         self.backend = None;
         self.file_picker = None;
-        self.model = ShowModelState::default();
-        self.playback = PlaybackState::new();
+        self.live = LiveShowState::new();
         self.assets.clear();
         self.ui.reset_selected();
         self.ui.expanded_rows.clear();
@@ -2532,8 +2534,8 @@ impl State {
         self.template_editor = editor::Editor::default();
         self.hardware = None;
         let dialog = settings_dialog::SettingsDialog::new(
-            &self.model.name,
-            &self.model.settings,
+            &self.live.model().name,
+            &self.live.model().settings,
             &self.preferences,
         );
         self.settings_dialog = Some(match self.audio_settings() {
@@ -2569,8 +2571,9 @@ impl State {
     /// Whether an audio cue is playing, which a change of the output
     /// hardware would cut off.
     fn has_active_audio_cue(&self) -> bool {
-        self.playback.active_cues.keys().any(|id| {
-            self.model
+        self.live.playback().active_cues.keys().any(|id| {
+            self.live
+                .model()
                 .cue_list
                 .cues
                 .get(id)
@@ -2610,10 +2613,10 @@ impl State {
         if preferences_changed || audio_changed {
             tasks.push(self.save_preferences(dialog.audio));
         }
-        if dialog.show != self.model.settings {
+        if dialog.show != self.live.model().settings {
             tasks.push(self.send_edit(ModelCommand::UpdateSettings(Box::new(dialog.show))));
         }
-        if dialog.show_name != self.model.name {
+        if dialog.show_name != self.live.model().name {
             tasks.push(self.send_edit(ModelCommand::UpdateModelName(dialog.show_name)));
         }
         Task::batch(tasks)
@@ -2681,7 +2684,7 @@ impl State {
 
         let ids: Vec<Uuid> = crate::domain::clipboard::selected_cues(
             &self.flat_cues(),
-            &self.model.cue_list.cues,
+            &self.live.model().cue_list.cues,
             &self.ui.selected_rows,
         )
         .into_iter()
@@ -2707,12 +2710,12 @@ impl State {
         let cue = self
             .ui
             .selected
-            .and_then(|id| self.model.cue_list.cues.get(&id))
+            .and_then(|id| self.live.model().cue_list.cues.get(&id))
             .cloned();
         let now = Instant::now();
         let position = cue
             .as_ref()
-            .and_then(|cue| self.playback.get_position(cue.id, time::stamp(now)));
+            .and_then(|cue| self.live.playback().get_position(cue.id, time::stamp(now)));
 
         match self.editor.update(message, cue.as_ref(), position, now) {
             editor::Update::None => Task::none(),
@@ -2732,7 +2735,10 @@ impl State {
                 let info = self.file_info(Some(&before));
                 let volume = match kind {
                     editor::Match::Lufs => info.integrated_lufs.map(|lufs| {
-                        cue_edit::volume_for_lufs(self.model.settings.audio.lufs_target, lufs)
+                        cue_edit::volume_for_lufs(
+                            self.live.model().settings.audio.lufs_target,
+                            lufs,
+                        )
                     }),
                     editor::Match::Peak => info.peak.map(cue_edit::volume_for_peak),
                 };
@@ -2781,7 +2787,7 @@ impl State {
         let Some(file) = file else {
             return Task::none();
         };
-        let Some(cue) = self.model.cue_list.cues.get(&id) else {
+        let Some(cue) = self.live.model().cue_list.cues.get(&id) else {
             return Task::none();
         };
         match crate::domain::cue_edit::set_audio_target(cue, file) {
@@ -2806,7 +2812,8 @@ impl State {
         };
 
         let mut paths: Vec<std::path::PathBuf> = self
-            .model
+            .live
+            .model()
             .cue_list
             .cues
             .values()
@@ -2880,7 +2887,7 @@ impl State {
             kind,
             &self.preferences.template,
             self.ui.selected,
-            &self.model.cue_list.cues,
+            &self.live.model().cue_list.cues,
         ) else {
             return Task::none();
         };
@@ -3003,7 +3010,7 @@ impl State {
         // only the host asks about active cues when quitting.
         let asks_about_cues = after != file_ops::After::Quit || cfg!(feature = "host");
         match file_ops::first_step(
-            asks_about_cues && !self.playback.active_cues.is_empty(),
+            asks_about_cues && !self.live.playback().active_cues.is_empty(),
             self.is_modified(),
         ) {
             Step::AskStop => {
@@ -3075,7 +3082,7 @@ impl State {
         }
         let ids: HashSet<Uuid> = ids
             .into_iter()
-            .filter(|id| self.model.cue_list.cues.contains_key(id))
+            .filter(|id| self.live.model().cue_list.cues.contains_key(id))
             .collect();
         if ids.is_empty() {
             return Task::none();
@@ -3086,8 +3093,8 @@ impl State {
     /// The cue list's rows in display order, for the clipboard.
     fn flat_cues(&self) -> Vec<crate::domain::flat_list::FlatCueEntry> {
         crate::domain::flat_list::flatten(
-            &self.model.cue_list.root_ids,
-            &self.model.cue_list.cues,
+            &self.live.model().cue_list.root_ids,
+            &self.live.model().cue_list.cues,
             &self.ui.expanded_rows,
         )
     }
@@ -3097,7 +3104,7 @@ impl State {
     fn copy_selection(&mut self) {
         let cues = clipboard::selected_cues(
             &self.flat_cues(),
-            &self.model.cue_list.cues,
+            &self.live.model().cue_list.cues,
             &self.ui.selected_rows,
         );
         if !cues.is_empty() {
@@ -3145,7 +3152,7 @@ impl State {
             .selected_rows
             .iter()
             .copied()
-            .filter(|id| self.model.cue_list.cues.contains_key(id))
+            .filter(|id| self.live.model().cue_list.cues.contains_key(id))
             .collect();
         if ids.is_empty() {
             return Task::none();
@@ -3163,7 +3170,7 @@ impl State {
         let target = self
             .ui
             .selected
-            .filter(|id| self.model.cue_list.cues.contains_key(id));
+            .filter(|id| self.live.model().cue_list.cues.contains_key(id));
         self.send_edit(ModelCommand::AddCues {
             cues: clipboard::for_paste(&self.clipboard, Uuid::new_v4),
             position: new_cue::position_after(target),
@@ -3177,8 +3184,11 @@ impl State {
             return Task::none();
         }
         let flat = self.flat_cues();
-        let cues =
-            clipboard::selected_cues(&flat, &self.model.cue_list.cues, &self.ui.selected_rows);
+        let cues = clipboard::selected_cues(
+            &flat,
+            &self.live.model().cue_list.cues,
+            &self.ui.selected_rows,
+        );
         let Some(position) = clipboard::duplicate_position(&flat, &self.ui.selected_rows) else {
             return Task::none();
         };
@@ -3200,14 +3210,15 @@ impl State {
         if self.ui.mode != Mode::Edit {
             return Task::none();
         }
-        let Some(position) = cue_list::drop_position(&self.model, &self.ui, self.cue_view, &drag)
+        let Some(position) =
+            cue_list::drop_position(self.live.model(), &self.ui, self.cue_view, &drag)
         else {
             return Task::none();
         };
         let cue_ids: HashSet<Uuid> = drag
             .ids
             .into_iter()
-            .filter(|id| self.model.cue_list.cues.contains_key(id))
+            .filter(|id| self.live.model().cue_list.cues.contains_key(id))
             .collect();
         if cue_ids.is_empty() {
             return Task::none();
@@ -3220,7 +3231,8 @@ impl State {
         let Some(drag) = &self.cue_drag else {
             return Task::none();
         };
-        let Some(y) = cue_list::drag_scroll_offset(&self.model, &self.ui, self.cue_view, drag)
+        let Some(y) =
+            cue_list::drag_scroll_offset(self.live.model(), &self.ui, self.cue_view, drag)
         else {
             return Task::none();
         };
@@ -3296,22 +3308,21 @@ impl State {
         }
     }
 
-    /// Replaces the whole model (a load or a reset): selection starts
+    /// The whole model was replaced (a load or a reset): selection starts
     /// over, cached asset results are dropped, and the playback cursor
     /// goes to the first cue (a load) or nowhere (a reset).
     #[cfg(backend)]
-    fn replace_model(&mut self, model: ShowModelState, cursor_to_first: bool) {
-        self.model = model;
+    fn model_replaced(&mut self, cursor_to_first: bool) {
         self.assets.clear();
         self.assets_stale = true;
         self.ui.reset_selected();
         let first = cursor_to_first
-            .then(|| self.model.cue_list.root_ids.first().copied())
+            .then(|| self.live.model().cue_list.root_ids.first().copied())
             .flatten();
         self.ui.set_playback_cursor(
             first,
             self.preferences.general.lock_cursor_to_selection,
-            &self.model.cue_list.cues,
+            &self.live.model().cue_list.cues,
         );
     }
 
@@ -3337,37 +3348,35 @@ impl State {
         if self.ui.playback_cursor != Some(cue_id) {
             return;
         }
-        let Some(cue) = self.model.cue_list.cues.get(&cue_id) else {
+        let Some(cue) = self.live.model().cue_list.cues.get(&cue_id) else {
             return;
         };
 
         let moved = advance(
             cue,
-            &self.model.cue_list.cues,
-            &self.model.cue_list.root_ids,
-            self.model.settings.general.cursor_advance_trigger,
+            &self.live.model().cue_list.cues,
+            &self.live.model().cue_list.root_ids,
+            self.live.model().settings.general.cursor_advance_trigger,
             event,
         );
         if let CursorMove::To(next) = moved {
             let lock = self.preferences.general.lock_cursor_to_selection;
             self.ui
-                .set_playback_cursor(next, lock, &self.model.cue_list.cues);
+                .set_playback_cursor(next, lock, &self.live.model().cue_list.cues);
         }
     }
 
     #[cfg(backend)]
     fn handle_backend_event(&mut self, event: BackendEvent) {
+        // What the event says about the model and the playback is the live
+        // state's to take in; what follows is what the UI does about it.
+        self.live.apply_event(&event, time::stamp(Instant::now()));
+
         match event {
-            BackendEvent::CueStatus(param) => {
-                self.on_cue_status(&param);
-                self.playback
-                    .handle_cue_state_event(&param, time::stamp(Instant::now()));
-            }
-            BackendEvent::SyncState(data) => self
-                .playback
-                .handle_sync_event(&data, time::stamp(Instant::now())),
-            BackendEvent::ShowModelLoaded { model, .. } => {
-                self.replace_model(model, true);
+            BackendEvent::CueStatus(param) => self.on_cue_status(&param),
+            BackendEvent::SyncState(_) => {}
+            BackendEvent::ShowModelLoaded { .. } => {
+                self.model_replaced(true);
                 self.toasts
                     .push(toast::Kind::Success, fl!("notification-model-loaded"));
             }
@@ -3375,8 +3384,8 @@ impl State {
                 self.toasts
                     .push(toast::Kind::Success, fl!("notification-model-saved"));
             }
-            BackendEvent::ShowModelReset { model } => {
-                self.replace_model(model, false);
+            BackendEvent::ShowModelReset { .. } => {
+                self.model_replaced(false);
             }
             BackendEvent::CueRemoved { cue_ids } => {
                 let lock = self.preferences.general.lock_cursor_to_selection;
@@ -3388,19 +3397,15 @@ impl State {
                     .is_some_and(|cursor| cue_ids.contains(&cursor))
                 {
                     self.ui
-                        .set_playback_cursor(None, lock, &self.model.cue_list.cues);
+                        .set_playback_cursor(None, lock, &self.live.model().cue_list.cues);
                 }
             }
             // The authoritative list after any change; add, remove, move
             // and the like all produce this rather than a per-operation
             // delta, so handling just this event keeps the model in sync
             // with all of them.
-            BackendEvent::CueListUpdated { cue_list } => {
-                self.model.cue_list = cue_list;
-                self.assets_stale = true;
-            }
-            BackendEvent::SettingsUpdated { new_settings } => self.model.settings = *new_settings,
-            BackendEvent::ModelNameUpdated { new_name } => self.model.name = new_name,
+            BackendEvent::CueListUpdated { .. } => self.assets_stale = true,
+            BackendEvent::SettingsUpdated { .. } | BackendEvent::ModelNameUpdated { .. } => {}
             BackendEvent::AssetMetadata { path, data } => self.assets.add_metadata(path, data),
             BackendEvent::AssetResult { path, result } => match result {
                 Ok(data) => self.assets.add(path, data),
@@ -3418,7 +3423,7 @@ impl State {
     fn subscription(&self) -> Subscription<Message> {
         let toasts = self.toasts.subscription().map(Message::Toast);
 
-        let tick = if self.playback.active_cues.is_empty() {
+        let tick = if self.live.playback().active_cues.is_empty() {
             Subscription::none()
         } else {
             iced::time::every(POSITION_TICK).map(Message::Tick)
@@ -3461,7 +3466,7 @@ impl State {
         // from drifting (and, for a remote, from the connection's delay).
         #[cfg(backend)]
         let sync = if self.backend.is_some() {
-            iced::time::every(sync_interval(!self.playback.active_cues.is_empty()))
+            iced::time::every(sync_interval(!self.live.playback().active_cues.is_empty()))
                 .map(|_| Message::SyncTick)
         } else {
             Subscription::none()
@@ -3746,10 +3751,10 @@ impl State {
         let cue = self
             .ui
             .selected
-            .and_then(|id| self.model.cue_list.cues.get(&id));
+            .and_then(|id| self.live.model().cue_list.cues.get(&id));
         let flat = crate::domain::flat_list::flatten(
-            &self.model.cue_list.root_ids,
-            &self.model.cue_list.cues,
+            &self.live.model().cue_list.root_ids,
+            &self.live.model().cue_list.cues,
             &self.ui.expanded_rows,
         );
         let chain_override = cue.and_then(|cue| {
@@ -3762,16 +3767,17 @@ impl State {
             &self.editor,
             editor::Context {
                 cue,
-                model: &self.model,
+                model: self.live.model(),
                 name_format: &self.preferences.name_format,
                 drafts: &self.fields,
                 duration: crate::domain::cue::get_duration(cue, |_| {
                     cue.and_then(|cue| cue_list::asset_duration(cue, &self.assets))
                 }),
-                is_active: cue.is_some_and(|cue| self.playback.active_cues.contains_key(&cue.id)),
+                is_active: cue
+                    .is_some_and(|cue| self.live.playback().active_cues.contains_key(&cue.id)),
                 chain_override,
                 file: self.file_info(cue),
-                lufs_target: self.model.settings.audio.lufs_target,
+                lufs_target: self.live.model().settings.audio.lufs_target,
                 waveform: cue
                     .and_then(|cue| match &cue.params {
                         CueParam::Audio(audio) => self.assets.get(&audio.target),
@@ -3780,7 +3786,7 @@ impl State {
                     .map(|data| data.waveform.as_slice())
                     .filter(|waveform| !waveform.is_empty()),
                 playing: cue
-                    .and_then(|cue| self.playback.active_cues.get(&cue.id))
+                    .and_then(|cue| self.live.playback().active_cues.get(&cue.id))
                     .map(|active| editor::Playing {
                         ratio: viewer::position_ratio(active),
                         duration: active.duration,
@@ -3813,7 +3819,7 @@ impl State {
         let cursor_cue = self
             .ui
             .playback_cursor
-            .and_then(|id| self.model.cue_list.cues.get(&id));
+            .and_then(|id| self.live.model().cue_list.cues.get(&id));
         let header = header::view(header::View {
             clock: self.clock,
             window_focused: self.window_focused,
@@ -3824,7 +3830,7 @@ impl State {
                 .map(|cue| {
                     crate::domain::cue::display_name(
                         cue,
-                        &self.model.cue_list.cues,
+                        &self.live.model().cue_list.cues,
                         &self.preferences.name_format,
                     )
                 })
@@ -3832,7 +3838,7 @@ impl State {
             cursor_status: self
                 .ui
                 .playback_cursor
-                .and_then(|id| self.playback.active_cues.get(&id))
+                .and_then(|id| self.live.playback().active_cues.get(&id))
                 .map(|active| active.status),
             blink: self.blink,
         })
@@ -3841,9 +3847,9 @@ impl State {
         let main = container(
             cue_list::view(
                 CueListEnv::new(
-                    &self.model,
+                    self.live.model(),
                     &self.ui,
-                    &self.playback,
+                    self.live.playback(),
                     &self.assets,
                     &self.preferences.name_format,
                     (self.ui.mode == Mode::Edit).then_some(cue_list::EditMode {
@@ -3867,9 +3873,9 @@ impl State {
                 (
                     viewer::view(
                         &self.viewer,
-                        &self.model,
+                        self.live.model(),
                         &self.ui,
-                        &self.playback,
+                        self.live.playback(),
                         &self.assets,
                         self.resized_at.is_some(),
                     )
@@ -3889,9 +3895,9 @@ impl State {
         let body: Element<'_, Message> = if self.ui.is_right_sidebar_open {
             let sidebar = container(
                 side_bar::view(
-                    &self.model,
+                    self.live.model(),
                     &self.ui,
-                    &self.playback,
+                    self.live.playback(),
                     &self.meter,
                     &self.preferences.name_format,
                 )
@@ -3907,7 +3913,7 @@ impl State {
         let footer = container(
             status_bar::view(
                 &self.ui,
-                self.model.cue_list.cues.len(),
+                self.live.model().cue_list.cues.len(),
                 cfg!(feature = "host"),
                 self.update_available(),
             )
@@ -3936,9 +3942,9 @@ impl State {
         let body: Element<'_, Message> = match tab {
             mobile::Tab::List => cue_list::view(
                 CueListEnv::new(
-                    &self.model,
+                    self.live.model(),
                     &self.ui,
-                    &self.playback,
+                    self.live.playback(),
                     &self.assets,
                     &self.preferences.name_format,
                     None,
@@ -3952,9 +3958,9 @@ impl State {
                 mobile::controls(self.mobile_controls(), landscape).map(Message::Mobile)
             }
             mobile::Tab::Active => side_bar::active_cues(
-                &self.model,
+                self.live.model(),
                 &self.ui,
-                &self.playback,
+                self.live.playback(),
                 &self.preferences.name_format,
             )
             .map(Message::SideBar),
@@ -3971,17 +3977,17 @@ impl State {
         let cue = self
             .ui
             .playback_cursor
-            .and_then(|id| self.model.cue_list.cues.get(&id));
+            .and_then(|id| self.live.model().cue_list.cues.get(&id));
         let active = self
             .ui
             .playback_cursor
-            .and_then(|id| self.playback.active_cues.get(&id));
+            .and_then(|id| self.live.playback().active_cues.get(&id));
         mobile::Controls {
             title: cue
                 .map(|cue| {
                     let name = crate::domain::cue::display_name(
                         cue,
-                        &self.model.cue_list.cues,
+                        &self.live.model().cue_list.cues,
                         &self.preferences.name_format,
                     );
                     header::cue_title(cue, name)
@@ -4004,7 +4010,7 @@ impl State {
 
     fn handle_mobile(&mut self, message: mobile::Message) -> Task<Message> {
         let cursor = self.ui.playback_cursor;
-        let running = cursor.is_some_and(|id| self.playback.active_cues.contains_key(&id));
+        let running = cursor.is_some_and(|id| self.live.playback().active_cues.contains_key(&id));
 
         match message {
             mobile::Message::Tab(tab) => {
@@ -4016,14 +4022,14 @@ impl State {
                 let target = mobile::skip(
                     direction,
                     cursor,
-                    &self.model.cue_list.root_ids,
-                    &self.model.cue_list.cues,
+                    &self.live.model().cue_list.root_ids,
+                    &self.live.model().cue_list.cues,
                 );
                 if let Some(id) = target {
                     self.ui.set_playback_cursor(
                         Some(id),
                         self.preferences.general.lock_cursor_to_selection,
-                        &self.model.cue_list.cues,
+                        &self.live.model().cue_list.cues,
                     );
                 }
                 Task::none()
@@ -4051,7 +4057,11 @@ impl State {
                 Task::none()
             }
             mobile::Message::SeekReleased => {
-                match released_seek(self.mobile_seek.take(), cursor, &self.playback.active_cues) {
+                match released_seek(
+                    self.mobile_seek.take(),
+                    cursor,
+                    &self.live.playback().active_cues,
+                ) {
                     Some(control) => self.send(vec![control]),
                     None => Task::none(),
                 }
@@ -4106,13 +4116,13 @@ impl State {
         let content = match &self.settings_dialog {
             Some(dialog) => {
                 let flat = crate::domain::flat_list::flatten(
-                    &self.model.cue_list.root_ids,
-                    &self.model.cue_list.cues,
+                    &self.live.model().cue_list.root_ids,
+                    &self.live.model().cue_list.cues,
                     &self.ui.expanded_rows,
                 );
                 let editing = settings_dialog::Editing {
                     editor: &self.template_editor,
-                    model: &self.model,
+                    model: self.live.model(),
                     flat: &flat,
                     hardware: self.hardware.as_ref(),
                 };
