@@ -7,6 +7,7 @@ pub mod client;
 mod file_list;
 #[cfg(feature = "server")]
 pub mod server;
+pub mod session;
 
 pub use file_list::FileList;
 
