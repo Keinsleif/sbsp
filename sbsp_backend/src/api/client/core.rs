@@ -32,6 +32,7 @@ type ConnectionHandles = (
     FileListHandle,
     mpsc::Sender<()>,
     Permissions,
+    FullShowState,
 );
 
 #[derive(Debug, thiserror::Error)]
@@ -50,6 +51,12 @@ pub enum ConnectError {
 
     #[error("Connection closed unexpectedly during authentication")]
     DisconnectedDuringAuth,
+
+    #[error("The host did not send its state within the time allowed ({address})")]
+    StateTimeout { address: String },
+
+    #[error("Connection closed before the host sent its state")]
+    DisconnectedBeforeState,
 
     #[error("Protocol error during handshake: {reason}")]
     Protocol {
@@ -183,13 +190,17 @@ pub async fn create_remote_backend(
         }
     })
     .await
-    .map_err(|_| ConnectError::AuthTimeout { address })??;
+    .map_err(|_| ConnectError::AuthTimeout {
+        address: address.clone(),
+    })??;
 
-    {
-        let payload =
-            serde_json::to_string(&WsCommand::RequestFullShowState).map_err(ConnectError::parse)?;
-        websocket.send(Message::Text(payload.into())).await?;
-    }
+    // The host sends its state without being asked, right after
+    // authenticating, to a connection that may read it. This waits for it
+    // in the usual place, so the first frame is handled like any other.
+    // A connection that may not read has none to wait for, and can still
+    // send commands.
+    let (first_state_tx, first_state_rx) = oneshot::channel::<FullShowState>();
+    full_state_responders.push_back(first_state_tx);
 
     tokio::spawn(async move {
         // When the last frame of any kind came from the host.
@@ -422,6 +433,24 @@ pub async fn create_remote_backend(
         }
     });
 
+    let full_state = if permission.contains(Permissions::READ) {
+        let state = match tokio::time::timeout(FULL_STATE_TIMEOUT, first_state_rx).await {
+            Ok(Ok(state)) => state,
+            Ok(Err(_)) => return Err(ConnectError::DisconnectedBeforeState),
+            Err(_) => {
+                // Ends the connection that was made.
+                let _ = shutdown_tx.try_send(());
+                return Err(ConnectError::StateTimeout { address });
+            }
+        };
+        // The state is as it was when the host made it. Where the cues are
+        // now follows from the sync the host answers this with.
+        let _ = request_state_sync_tx.try_send(());
+        state
+    } else {
+        FullShowState::empty()
+    };
+
     Ok((
         BackendHandle {
             model_handle: ShowModelHandle::new(
@@ -445,6 +474,7 @@ pub async fn create_remote_backend(
         asset_list_handle,
         shutdown_tx,
         permission,
+        full_state,
     ))
 }
 

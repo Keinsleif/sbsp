@@ -13,12 +13,11 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sbsp_backend::{
-    FullShowState, StateRequestError,
+    FullShowState,
     api::{
         FileList, Permissions,
         client::{
-            ConnectError, FULL_STATE_TIMEOUT, FileListHandle, ServiceEntry, create_remote_backend,
-            start_discovery,
+            ConnectError, FileListHandle, ServiceEntry, create_remote_backend, start_discovery,
         },
     },
 };
@@ -34,17 +33,13 @@ static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 pub enum RemotePortConnectError {
     #[error("Error while connecting to server: {0}")]
     Connect(ConnectError),
-    #[error("Error while fetching FullState from server: {0}")]
-    FullStateFetch(StateRequestError),
 }
 
 impl From<&RemotePortConnectError> for Retry {
     fn from(value: &RemotePortConnectError) -> Self {
         use sbsp_backend::api::{WsError, client::ConnectError};
 
-        let RemotePortConnectError::Connect(con_err) = value else {
-            return Retry::Later;
-        };
+        let RemotePortConnectError::Connect(con_err) = value;
         match con_err {
             ConnectError::AuthRejected(WsError::AuthenticationFailed) => Retry::GiveUp,
             ConnectError::AuthRejected(WsError::AuthenticationRateLimitExceeded) => {
@@ -74,20 +69,16 @@ impl std::ops::Deref for RemotePort {
 impl RemotePort {
     /// Connects to `address` (`host:port`), authenticates with `password`
     /// (none when the host has no password for the permissions it grants)
-    /// and fetches the host's full state: everything the UI needs for its
-    /// first frame, in one call for `Task::perform`.
+    /// and takes the full state the host sends: everything the UI needs for
+    /// its first frame, in one call for `Task::perform`.
     pub async fn connect(
         address: String,
         password: Option<String>,
     ) -> Result<(Self, FullShowState), RemotePortConnectError> {
-        let (handle, event_rx, file_list, disconnect_tx, permission) =
+        let (handle, event_rx, file_list, disconnect_tx, permission, full_state) =
             create_remote_backend(address.clone(), password)
                 .await
                 .map_err(RemotePortConnectError::Connect)?;
-        let full_state = handle
-            .get_full_state_within(FULL_STATE_TIMEOUT)
-            .await
-            .map_err(RemotePortConnectError::FullStateFetch)?;
         let id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
 
         let port = Self {

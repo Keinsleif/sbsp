@@ -244,6 +244,20 @@ fn extract_client_ip(headers: &HeaderMap) -> Option<String> {
     None
 }
 
+/// The show as it is now, for a client to start from.
+async fn full_show_state(state: &ApiState) -> FullShowState {
+    FullShowState {
+        project_status: state
+            .backend_handle
+            .model_handle
+            .get_project_state()
+            .await
+            .clone(),
+        show_model: state.backend_handle.model_handle.read().await.clone(),
+        show_state: state.state_rx.borrow().clone(),
+    }
+}
+
 async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     let base_time = Instant::now();
     let mut latency = 0.0;
@@ -355,6 +369,20 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
 
     let state_rx = state.state_rx.clone();
     let mut event_rx = state.event_rx_factory.subscribe();
+
+    // The client's starting point, sent without being asked, as the first
+    // thing after authenticating. The subscription above comes first, so
+    // nothing that happens from here on is missed: what is sent is either
+    // in this state or in the events that follow it.
+    if permission.contains(Permissions::READ) {
+        let snapshot = WsFeedback::FullShowState(Box::new(full_show_state(&state).await));
+        if let Ok(payload) = serde_json::to_string(&snapshot)
+            && socket.send(Message::Text(payload.into())).await.is_err()
+        {
+            log::info!("WebSocket client disconnected (send error).");
+            return;
+        }
+    }
 
     let mut ping_timer = interval(Duration::from_secs(10));
     ping_timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -523,17 +551,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                 }
                                 WsCommand::RequestFullShowState => {
                                     if permission.contains(Permissions::READ) {
-                                        let project_status = state.backend_handle.model_handle.get_project_state().await.clone();
-                                        let show_model = state.backend_handle.model_handle.read().await.clone();
-                                        let show_state = state.state_rx.borrow().clone();
-
-                                        let full_state = FullShowState {
-                                            project_status,
-                                            show_model,
-                                            show_state,
-                                        };
-
-                                        let ws_message = WsFeedback::FullShowState(Box::new(full_state));
+                                        let ws_message = WsFeedback::FullShowState(Box::new(full_show_state(&state).await));
                                         if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
                                             log::info!("WebSocket client disconnected (send error).");
                                             break;

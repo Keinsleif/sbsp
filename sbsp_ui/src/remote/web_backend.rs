@@ -171,13 +171,11 @@ impl RemotePort {
 
         let permission = auth_fn.await.map_err(RemotePortConnectError::Connect)?;
 
-        let full_state_fn = async {
-            let request = wire::encode(&WsCommand::RequestFullShowState)
-                .ok_or(StateRequestError::Disconnected)?;
-            write
-                .send(Message::Text(request))
-                .await
-                .map_err(|_| StateRequestError::Disconnected)?;
+        // The host sends its state without being asked, right after
+        // authenticating, to a connection that may read it. One that may
+        // not is sent none, and can still send commands.
+        let readable = permission.contains(Permissions::READ);
+        let state = if readable {
             with_timeout(
                 STATE_TIMEOUT_MS,
                 async {
@@ -201,11 +199,10 @@ impl RemotePort {
                 StateRequestError::Timeout(Duration::from_secs(STATE_TIMEOUT_MS as u64)),
             )
             .await
+            .map_err(RemotePortConnectError::FullStateFetch)?
+        } else {
+            FullShowState::empty()
         };
-
-        let state = full_state_fn
-            .await
-            .map_err(RemotePortConnectError::FullStateFetch)?;
 
         let (commands_tx, commands_rx) = mpsc::unbounded::<String>();
         let (events_tx, events_rx) = mpsc::unbounded::<BackendEvent>();
@@ -213,6 +210,12 @@ impl RemotePort {
         let (disconnect_tx, disconnect_rx) = mpsc::unbounded::<()>();
         let (closed_tx, closed_rx) = oneshot::channel::<()>();
         let level = Arc::new(Levels::default());
+
+        // The state above is as it was when the host made it. Where the
+        // cues are now follows from the sync the host answers this with.
+        if readable && let Some(text) = wire::encode(&WsCommand::RequestSyncState) {
+            let _ = commands_tx.unbounded_send(text);
+        }
 
         wasm_bindgen_futures::spawn_local(pump(
             write,

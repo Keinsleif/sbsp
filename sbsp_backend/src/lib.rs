@@ -45,6 +45,18 @@ pub struct FullShowState {
     pub show_state: ShowState,
 }
 
+impl FullShowState {
+    /// What a connection that may not read the show starts from: nothing
+    /// (the host sends it no state and no events).
+    pub fn empty() -> Self {
+        Self {
+            project_status: ProjectStatus::Unsaved,
+            show_model: ShowModel::default(),
+            show_state: ShowState::default(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct BackendSettings {
     pub copy_assets_when_add: bool,
