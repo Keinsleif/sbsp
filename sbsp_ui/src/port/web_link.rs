@@ -17,7 +17,7 @@ use sbsp_backend::{
     api::WsCommand, controller::ControllerCommand, event::BackendEvent, manager::ModelCommand,
 };
 
-use super::wire;
+use super::{LinkEvent, wire};
 
 /// The host's output level as it last arrived (the bits of two `f32`s).
 #[derive(Default)]
@@ -136,8 +136,8 @@ impl Link {
     }
 
     /// Every event the host sends, as they arrive.
-    pub fn events(&self) -> iced::Subscription<BackendEvent> {
-        subscribe(self.events.clone(), self.id, "sbsp-web-events")
+    pub fn events(&self) -> iced::Subscription<LinkEvent> {
+        subscribe(self.events.clone(), self.id, "sbsp-web-events").map(LinkEvent::Event)
     }
 }
 

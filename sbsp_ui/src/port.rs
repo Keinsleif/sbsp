@@ -25,6 +25,17 @@ use std::sync::Arc;
 #[cfg(backend)]
 pub use link::Link;
 
+/// What a [`Link`]'s event subscription yields.
+#[cfg(backend)]
+#[derive(Debug, Clone)]
+pub enum LinkEvent {
+    Event(sbsp_backend::event::BackendEvent),
+    /// The subscriber fell so far behind that events were dropped. What
+    /// the UI keeps of the show is no longer known to be right, and a new
+    /// snapshot of the host's makes it so.
+    Lagged,
+}
+
 /// The backend the app talks to: the host's own, or the one a remote is
 /// connected to. Everything the two share is on [`Link`], which this
 /// derefs to; what only one has is reached through `host()` / `remote()`.

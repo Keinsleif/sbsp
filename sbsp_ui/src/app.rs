@@ -75,7 +75,7 @@ use crate::features::dialog::update::Stage;
 #[cfg(feature = "host")]
 use crate::host::backend::HostPort;
 #[cfg(backend)]
-use crate::port::Port;
+use crate::port::{LinkEvent, Port};
 #[cfg(client)]
 use crate::remote::backend::RemotePort;
 
@@ -93,6 +93,9 @@ use crate::{fl, platform};
 /// How often `calculate_position` re-derives interpolated positions while
 /// something is active.
 const POSITION_TICK: Duration = Duration::from_millis(50);
+/// How long to wait for the host's state when asking for it again.
+#[cfg(all(backend, not(target_arch = "wasm32")))]
+const RESYNC_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long after the last resize event the window counts as settled, and
 /// how often that is checked.
 const RESIZE_SETTLE: Duration = Duration::from_millis(150);
@@ -478,6 +481,12 @@ pub enum Message {
     SyncTick,
     #[cfg(backend)]
     BackendEvent(BackendEvent),
+    /// Events were dropped on the way to the UI.
+    #[cfg(backend)]
+    BackendLagged,
+    /// The host's state, asked for after `BackendLagged`.
+    #[cfg(backend)]
+    BackendResynced(Box<FullShowState>),
     #[cfg(backend)]
     BackendError(String),
 }
@@ -1034,7 +1043,9 @@ impl State {
                 self.request_assets()
             }
             #[cfg(backend)]
-            message @ Message::BackendEvent(_) => {
+            Message::BackendLagged => self.resync(),
+            #[cfg(backend)]
+            message @ (Message::BackendEvent(_) | Message::BackendResynced(_)) => {
                 self.apply(message);
                 self.request_assets()
             }
@@ -1179,7 +1190,7 @@ impl State {
             | Message::FileListReceived(_)
             | Message::RemoteSettingsLoaded(..) => {}
             #[cfg(backend)]
-            Message::SyncTick => {}
+            Message::SyncTick | Message::BackendLagged => {}
             Message::Toast(message) => self.toasts.update(message),
             #[cfg(target_arch = "wasm32")]
             Message::FontsLoaded(_) => {}
@@ -1222,6 +1233,8 @@ impl State {
             }
             #[cfg(backend)]
             Message::BackendEvent(event) => self.handle_backend_event(event),
+            #[cfg(backend)]
+            Message::BackendResynced(state) => self.apply_snapshot(*state),
             #[cfg(feature = "host")]
             Message::HostSettingsImported(_) => {}
             #[cfg(client)]
@@ -2082,7 +2095,7 @@ impl State {
     /// Replaces the model and the playback state with the host's, keeping
     /// the selection, the cursor and the open groups where the cues are
     /// still there.
-    #[cfg(client)]
+    #[cfg(backend)]
     fn apply_snapshot(&mut self, state: FullShowState) {
         self.live.apply_snapshot(state, time::stamp(Instant::now()));
         self.assets_stale = true;
@@ -3366,6 +3379,36 @@ impl State {
         }
     }
 
+    /// Asks the host for its state again, after events were dropped on the
+    /// way here: what the UI holds no longer follows from them. The answer
+    /// comes as `BackendResynced`.
+    #[cfg(backend)]
+    fn resync(&self) -> Task<Message> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(backend) = &self.backend else {
+                return Task::none();
+            };
+            let handle = backend.handle();
+            Task::perform(
+                async move { handle.get_full_state_within(RESYNC_TIMEOUT).await },
+                |result| match result {
+                    Ok(state) => Message::BackendResynced(Box::new(state)),
+                    Err(error) => {
+                        log::warn!("asking for the host's state again failed: {error}");
+                        Message::Nothing
+                    }
+                },
+            )
+        }
+        // The browser's events are not dropped on the way.
+        #[cfg(target_arch = "wasm32")]
+        {
+            log::warn!("events were dropped");
+            Task::none()
+        }
+    }
+
     #[cfg(backend)]
     fn handle_backend_event(&mut self, event: BackendEvent) {
         // What the event says about the model and the playback is the live
@@ -3433,7 +3476,12 @@ impl State {
         let backend_events = self
             .backend
             .as_ref()
-            .map(|backend| backend.events().map(Message::BackendEvent))
+            .map(|backend| {
+                backend.events().map(|event| match event {
+                    LinkEvent::Event(event) => Message::BackendEvent(event),
+                    LinkEvent::Lagged => Message::BackendLagged,
+                })
+            })
             .unwrap_or(Subscription::none());
         #[cfg(not(backend))]
         let backend_events = Subscription::none();

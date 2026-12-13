@@ -9,6 +9,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use super::LinkEvent;
 use sbsp_backend::{
     BackendHandle, controller::ControllerCommand, event::BackendEvent, manager::ModelCommand,
 };
@@ -123,7 +124,7 @@ impl Link {
     /// (recomputed) from `subscription()` on every call: `Source`'s `Hash`
     /// impl is a constant, so iced treats every call as the same logical
     /// subscription and only spawns the listener once.
-    pub fn events(&self) -> iced::Subscription<BackendEvent> {
+    pub fn events(&self) -> iced::Subscription<LinkEvent> {
         struct Source(Arc<Mutex<Option<broadcast::Receiver<BackendEvent>>>>, u64);
 
         // Deliberately hashes the connection's number rather than the
@@ -151,7 +152,7 @@ impl Link {
                     loop {
                         match rx.recv().await {
                             Ok(event) => {
-                                if output.send(event).await.is_err() {
+                                if output.send(LinkEvent::Event(event)).await.is_err() {
                                     break;
                                 }
                             }
@@ -160,6 +161,9 @@ impl Link {
                                 log::warn!(
                                     "Backend event subscriber lagged, skipped {skipped} events"
                                 );
+                                if output.send(LinkEvent::Lagged).await.is_err() {
+                                    break;
+                                }
                             }
                         }
                     }
