@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-use std::ops::Deref;
-use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;
 
 use futures_util::{SinkExt, TryStreamExt};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
-use tokio::sync::{RwLock, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use super::{FileListHandle, ServiceEntry};
@@ -22,8 +20,7 @@ use crate::{
     controller::{ControllerCommand, CueControllerHandle},
     engine::audio_engine::level_meter::SharedLevel,
     event::{BackendError, BackendEvent},
-    manager::{ModelCommand, ShowModelHandle, project::ProjectStatus},
-    model::ShowModel,
+    manager::{ModelCommand, ShowModelHandle},
 };
 
 type ConnectionHandles = (
@@ -97,8 +94,6 @@ pub async fn create_remote_backend(
     address: String,
     password: Option<String>,
 ) -> Result<ConnectionHandles, ConnectError> {
-    let model = Arc::new(RwLock::new(ShowModel::default()));
-    let project_status = Arc::new(RwLock::new(ProjectStatus::Unsaved));
     let (event_tx, event_rx) = broadcast::channel::<BackendEvent>(32);
     let (model_tx, mut model_rx) = mpsc::channel::<ModelCommand>(32);
     let (controller_tx, mut controller_rx) = mpsc::channel::<ControllerCommand>(32);
@@ -123,9 +118,6 @@ pub async fn create_remote_backend(
     let level_clone = level.clone();
     let (level_stream_tx, mut level_stream_rx) = mpsc::channel::<bool>(4);
     let mut level_seen = false;
-
-    let model_clone = model.clone();
-    let project_status_clone = project_status.clone();
 
     // This server not supports TLS. Use proxy to support secure connection.
     let (mut websocket, _) = tokio::time::timeout(
@@ -236,59 +228,6 @@ pub async fn create_remote_backend(
                             if let Ok(ws_message) = serde_json::from_str::<WsFeedback>(&text) {
                                 match ws_message {
                                     WsFeedback::Event(ui_event) => {
-                                        match ui_event.deref() {
-                                            BackendEvent::ShowModelLoaded { model, project_type, path } => {
-                                                {
-                                                    let mut model_lock = model_clone.write().await;
-                                                    *model_lock = model.clone();
-                                                }
-                                                {
-                                                    let mut project_status = project_status_clone.write().await;
-                                                    *project_status = ProjectStatus::Saved{
-                                                        project_type: *project_type,
-                                                        path: path.clone(),
-                                                    };
-                                                }
-                                            }
-                                            BackendEvent::ShowModelSaved {project_type, path} => {
-                                                {
-                                                    let mut project_status = project_status_clone.write().await;
-                                                    *project_status = ProjectStatus::Saved{
-                                                        project_type: *project_type,
-                                                        path: path.clone(),
-                                                    };
-                                                }
-                                            }
-                                            BackendEvent::ShowModelReset { model } => {
-                                                {
-                                                    let mut model_lock = model_clone.write().await;
-                                                    *model_lock = model.clone();
-                                                }
-                                                {
-                                                    let mut project_status = project_status_clone.write().await;
-                                                    *project_status = ProjectStatus::Unsaved;
-                                                }
-                                            }
-                                            BackendEvent::CueListUpdated { cue_list } => {
-                                                {
-                                                    let mut model_lock = model_clone.write().await;
-                                                    model_lock.cue_list = cue_list.clone();
-                                                }
-                                            }
-                                            BackendEvent::ModelNameUpdated { new_name } => {
-                                                {
-                                                    let mut model_lock = model_clone.write().await;
-                                                    model_lock.name = new_name.clone();
-                                                }
-                                            }
-                                            BackendEvent::SettingsUpdated { new_settings } => {
-                                                {
-                                                    let mut model_lock = model_clone.write().await;
-                                                    model_lock.settings = new_settings.deref().clone();
-                                                }
-                                            }
-                                            _ => {}
-                                        }
                                         // No receiver is normal: the UI subscribes only
                                         // after it has connected. It must not end the
                                         // connection.
@@ -305,15 +244,6 @@ pub async fn create_remote_backend(
                                         while let Some(responder) = full_state_responders.pop_front() {
                                             // Do not log an error if the item has already been dropped (e.g., due to a timeout).
                                             let _ = responder.send((*full_state).clone());
-                                        }
-
-                                        {
-                                            let mut show_model = model_clone.write().await;
-                                            *show_model = full_state.show_model;
-                                        }
-                                        {
-                                            let mut project_status = project_status_clone.write().await;
-                                            *project_status = full_state.project_status;
                                         }
                                     }
                                     WsFeedback::Error(error) => {
@@ -453,12 +383,10 @@ pub async fn create_remote_backend(
 
     Ok((
         BackendHandle {
-            model_handle: ShowModelHandle::new(
-                model,
-                model_tx,
-                project_status,
-                Arc::new(AtomicBool::new(false)), // Behave as saved in client
-            ),
+            // The show is not kept here: what the client follows of it is
+            // its own (`LiveShowState`), made from the state and the events
+            // this connection hands over.
+            model_handle: ShowModelHandle::commands_only(model_tx),
             asset_processor_handle: AssetProcessorHandle {
                 command_tx: asset_tx,
             },

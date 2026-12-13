@@ -46,6 +46,19 @@ impl ShowModelHandle {
         }
     }
 
+    /// A handle that sends commands and holds no show: what it would read
+    /// is an empty model that never changes, and it is never modified. For
+    /// a client, which follows the show through the state and the events it
+    /// is sent (`LiveShowState`) and sends the host its edits.
+    pub fn commands_only(command_tx: mpsc::Sender<ModelCommand>) -> Self {
+        Self::new(
+            Arc::new(RwLock::new(ShowModel::default())),
+            command_tx,
+            Arc::new(RwLock::new(ProjectStatus::Unsaved)),
+            Arc::new(AtomicBool::new(false)),
+        )
+    }
+
     pub async fn send_command(&self, command: ModelCommand) -> anyhow::Result<()> {
         self.command_tx.send(command).await?;
         Ok(())
