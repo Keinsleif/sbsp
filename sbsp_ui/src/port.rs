@@ -16,8 +16,6 @@ mod link;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 #[path = "port/web_link.rs"]
 pub(crate) mod link;
-#[cfg(feature = "web")]
-pub mod wire;
 
 #[cfg(backend)]
 use std::sync::Arc;
