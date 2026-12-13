@@ -9,17 +9,18 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use super::{FileListHandle, ServiceEntry};
-use crate::api::{WsCommand, WsError, WsFeedback};
+use crate::api::{
+    WsCommand, WsError, WsFeedback,
+    session::{Handshake, HandshakeError, HandshakeStep, Received, Session},
+};
 use crate::{
     BackendHandle, FullShowState,
-    api::{
-        Permissions,
-        auth::{generate_authentication_string, generate_secret},
-    },
+    api::Permissions,
     asset_processor::{AssetProcessorCommand, AssetProcessorHandle},
     controller::{ControllerCommand, CueControllerHandle},
     engine::audio_engine::level_meter::SharedLevel,
-    event::{BackendError, BackendEvent},
+    event::BackendEvent,
+    live::Timestamp,
     manager::{ModelCommand, ShowModelHandle},
 };
 
@@ -63,6 +64,15 @@ pub enum ConnectError {
     },
 }
 
+impl From<HandshakeError> for ConnectError {
+    fn from(error: HandshakeError) -> Self {
+        match error {
+            HandshakeError::Rejected(error) => Self::AuthRejected(error),
+            HandshakeError::Unexpected(reason) => Self::protocol(reason),
+        }
+    }
+}
+
 impl ConnectError {
     fn protocol(reason: impl Into<String>) -> Self {
         Self::Protocol {
@@ -83,10 +93,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long to wait for the host's full state once connected.
 pub const FULL_STATE_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long the host may stay silent before the connection is taken for
-/// lost. The UI asks for a sync every 5 or 10 seconds, and the host's
-/// answer is a frame, as are its pings.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(25);
 /// How often the silence is looked at.
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -129,6 +135,7 @@ pub async fn create_remote_backend(
         address: address.clone(),
     })??;
 
+    let mut handshake = Handshake::new(password);
     let permission = tokio::time::timeout(AUTH_TIMEOUT, async {
         loop {
             let message = websocket
@@ -137,42 +144,16 @@ pub async fn create_remote_backend(
                 .ok_or(ConnectError::DisconnectedDuringAuth)?;
             match &message {
                 Message::Text(text) => {
-                    if let WsFeedback::Hello { auth } =
-                        serde_json::from_str::<WsFeedback>(text).map_err(ConnectError::parse)?
-                    {
-                        let response: Option<String> = if let Some(pass) = &password {
-                            let secret = generate_secret(pass, &auth.salt);
-                            Some(generate_authentication_string(&secret, &auth.challenge))
-                        } else {
-                            None
-                        };
-                        let payload = serde_json::to_string(&WsCommand::Authenticate { response })
-                            .map_err(ConnectError::parse)?;
-                        websocket.send(Message::Text(payload.into())).await?;
-                        break;
-                    }
-                }
-                Message::Close { .. } => return Err(ConnectError::DisconnectedDuringAuth),
-                Message::Ping(_) | Message::Pong(_) => {}
-                _ => return Err(ConnectError::protocol("Unexpected binary/frame message")),
-            }
-        }
-
-        loop {
-            let message = websocket
-                .try_next()
-                .await?
-                .ok_or(ConnectError::DisconnectedDuringAuth)?;
-            match &message {
-                Message::Text(text) => {
-                    match serde_json::from_str::<WsFeedback>(text).map_err(ConnectError::parse)? {
-                        WsFeedback::Authenticated { perm } => {
-                            return Ok(perm);
+                    let feedback =
+                        serde_json::from_str::<WsFeedback>(text).map_err(ConnectError::parse)?;
+                    match handshake.on_feedback(feedback)? {
+                        HandshakeStep::Wait => {}
+                        HandshakeStep::Send(command) => {
+                            let payload =
+                                serde_json::to_string(&command).map_err(ConnectError::parse)?;
+                            websocket.send(Message::Text(payload.into())).await?;
                         }
-                        WsFeedback::Error(error) => {
-                            return Err(ConnectError::AuthRejected(error));
-                        }
-                        _ => return Err(ConnectError::protocol("Expected Authenticated message")),
+                        HandshakeStep::Done(permission) => return Ok(permission),
                     }
                 }
                 Message::Close { .. } => return Err(ConnectError::DisconnectedDuringAuth),
@@ -194,16 +175,18 @@ pub async fn create_remote_backend(
     let (first_state_tx, first_state_rx) = oneshot::channel::<FullShowState>();
     full_state_responders.push_back(first_state_tx);
 
+    let clock_origin = std::time::Instant::now();
+    let now = move || Timestamp::from_duration(clock_origin.elapsed());
+    let mut session = Session::new(permission, now());
+
     tokio::spawn(async move {
-        // When the last frame of any kind came from the host.
-        let mut last_received = std::time::Instant::now();
         let mut idle_check = tokio::time::interval(IDLE_CHECK_INTERVAL);
         idle_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
             tokio::select! {
                 _ = idle_check.tick() => {
-                    if last_received.elapsed() > IDLE_TIMEOUT {
+                    if session.is_idle(now()) {
                         log::info!("The host has been silent too long; the connection is taken for lost.");
                         break;
                     }
@@ -211,7 +194,8 @@ pub async fn create_remote_backend(
                 websock_result = websocket.try_next() => {
                     let message = match websock_result {
                         Ok(Some(message)) => {
-                            last_received = std::time::Instant::now();
+                            // Any frame, a ping too, shows the host is there.
+                            session.received(now());
                             message
                         }
                         Ok(None) => {
@@ -225,66 +209,37 @@ pub async fn create_remote_backend(
                     };
                     match message {
                         Message::Text(text) => {
-                            if let Ok(ws_message) = serde_json::from_str::<WsFeedback>(&text) {
-                                match ws_message {
-                                    WsFeedback::Event(ui_event) => {
-                                        // No receiver is normal: the UI subscribes only
-                                        // after it has connected. It must not end the
-                                        // connection.
-                                        if event_tx.send(*ui_event).is_err() {
-                                            log::trace!("No one is listening to backend events.");
-                                        }
-                                    },
-                                    WsFeedback::AssetList(file_list) => {
-                                        if asset_list_tx.send(file_list).is_err() {
-                                            log::error!("Failed to send asset list to channel.");
-                                        }
+                            let Ok(ws_message) = serde_json::from_str::<WsFeedback>(&text) else {
+                                log::error!("Invalid command received.");
+                                continue;
+                            };
+                            match session.on_feedback(ws_message, now()) {
+                                Some(Received::Event(ui_event)) => {
+                                    // No receiver is normal: the UI subscribes only
+                                    // after it has connected. It must not end the
+                                    // connection.
+                                    if event_tx.send(*ui_event).is_err() {
+                                        log::trace!("No one is listening to backend events.");
                                     }
-                                    WsFeedback::FullShowState(full_state) => {
-                                        while let Some(responder) = full_state_responders.pop_front() {
-                                            // Do not log an error if the item has already been dropped (e.g., due to a timeout).
-                                            let _ = responder.send((*full_state).clone());
-                                        }
-                                    }
-                                    WsFeedback::Error(error) => {
-                                        match error {
-                                            WsError::AuthenticationFailed => {
-                                                let _ = event_tx.send(BackendEvent::OperationFailed {
-                                                    error: BackendError::Custom {
-                                                        id: 1,
-                                                        message: "Authentication Failed".to_string(),
-                                                    }
-                                                });
-                                            },
-                                            WsError::AuthenticationRateLimitExceeded => {
-                                                let _ = event_tx.send(BackendEvent::OperationFailed {
-                                                    error: BackendError::Custom {
-                                                        id: 2,
-                                                        message: "Authentication rate limit exceeded".to_string(),
-                                                    }
-                                                });
-                                            },
-                                            WsError::PermissionDenied => {
-                                                let _ = event_tx.send(BackendEvent::OperationFailed {
-                                                    error: BackendError::Custom {
-                                                        id: 3,
-                                                        message: "Permission denied.".to_string(),
-                                                    }
-                                                });
-                                            },
-                                        }
-                                    }
-                                    WsFeedback::Level { left, right } => {
-                                        if !std::mem::replace(&mut level_seen, true) {
-                                            log::info!("Receiving the host's output level.");
-                                        }
-                                        level_clone.set(left, right);
-                                    }
-                                    WsFeedback::Hello { .. } => {},
-                                    WsFeedback::Authenticated { .. } => {},
                                 }
-                            } else {
-                                log::error!("Invalid command received.")
+                                Some(Received::AssetList(file_list)) => {
+                                    if asset_list_tx.send(file_list).is_err() {
+                                        log::error!("Failed to send asset list to channel.");
+                                    }
+                                }
+                                Some(Received::FullState(full_state)) => {
+                                    while let Some(responder) = full_state_responders.pop_front() {
+                                        // Do not log an error if the item has already been dropped (e.g., due to a timeout).
+                                        let _ = responder.send((*full_state).clone());
+                                    }
+                                }
+                                Some(Received::Level { left, right }) => {
+                                    if !std::mem::replace(&mut level_seen, true) {
+                                        log::info!("Receiving the host's output level.");
+                                    }
+                                    level_clone.set(left, right);
+                                }
+                                None => {}
                             }
                         }
                         Message::Close{ .. } => {
