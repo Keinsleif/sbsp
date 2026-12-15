@@ -216,6 +216,8 @@ pub fn run(target: &'static str) -> iced::Result {
     let app = app
         .font(crate::theme::fonts::UI_REGULAR)
         .font(crate::theme::fonts::MONO_REGULAR);
+    #[cfg(target_arch = "wasm32")]
+    let app = app.antialiasing(false);
     app.default_font(crate::theme::fonts::UI).run()
 }
 
