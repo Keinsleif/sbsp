@@ -37,6 +37,10 @@ opt-level = "s" # Prioritizes small binary size. Use `3` if you prefer speed.
 panic = "abort" # Higher performance by disabling panic handlers.
 strip = true # Ensures debug symbols are removed.
 
+[profile.release-wasm]
+inherits = "release"
+strip = false
+
 [profile.dev.package]
 sbsp_backend.opt-level = 2
 ebur128.opt-level = 2
