@@ -47,6 +47,10 @@ static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 /// only as a closed socket), then the first state.
 const AUTH_TIMEOUT_MS: u32 = 15_000;
 const STATE_TIMEOUT_MS: u32 = 10_000;
+/// How long one frame may take to go out. A host that stops reading leaves
+/// a send pending, and while it is, `pump` looks at neither the silence nor
+/// a request to disconnect.
+const SEND_TIMEOUT_MS: u32 = 5_000;
 
 /// The app's clock, as the session counts time.
 fn clock() -> Timestamp {
@@ -381,7 +385,20 @@ async fn pump(
                 break;
             }
             Wake::Command(Some(text)) => {
-                if let Err(e) = write.send(Message::Text(text)).await {
+                // A send cut short leaves the socket half-written, so a
+                // failure ends the connection.
+                if let Err(e) = with_timeout(
+                    SEND_TIMEOUT_MS,
+                    async {
+                        write
+                            .send(Message::Text(text))
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                    "timed out".to_string(),
+                )
+                .await
+                {
                     log::info!("WebSocket send failed: {e}");
                     break;
                 }
@@ -389,7 +406,13 @@ async fn pump(
             // Every handle to the connection is gone.
             Wake::Command(None) => break,
             Wake::Disconnect => {
-                let _ = write.close().await;
+                // Whether it closes in time or not, this ends.
+                let _ = with_timeout(
+                    SEND_TIMEOUT_MS,
+                    async { write.close().await.map_err(|e| e.to_string()) },
+                    "timed out".to_string(),
+                )
+                .await;
                 break;
             }
         }

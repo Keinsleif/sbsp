@@ -95,6 +95,48 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 pub const FULL_STATE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often the silence is looked at.
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+/// How long one frame may take to go out. A host that stops reading leaves
+/// a send pending, and while it is, the loop looks at neither the silence
+/// nor the shutdown request; this keeps that short next to the idle
+/// timeout.
+const SEND_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Sends one frame within [`SEND_TIMEOUT`]. `false`: it did not go out, and
+/// the connection is to be ended (a send cut short leaves the socket
+/// half-written, so it is not used again).
+async fn send_frame<S>(websocket: &mut S, message: Message) -> bool
+where
+    S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    match tokio::time::timeout(SEND_TIMEOUT, websocket.send(message)).await {
+        Ok(Ok(())) => true,
+        Ok(Err(e)) => {
+            log::info!("WebSocket client disconnected (send error): {e}");
+            false
+        }
+        Err(_) => {
+            log::info!(
+                "A send did not complete within {SEND_TIMEOUT:?}; the connection is taken for lost."
+            );
+            false
+        }
+    }
+}
+
+/// Encodes a command and sends it as [`send_frame`] does. A command that
+/// cannot be encoded is dropped, and the connection goes on.
+async fn send_command<S>(websocket: &mut S, command: &WsCommand) -> bool
+where
+    S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    match serde_json::to_string(command) {
+        Ok(payload) => send_frame(websocket, Message::Text(payload.into())).await,
+        Err(e) => {
+            log::error!("Failed to encode a command: {e}");
+            true
+        }
+    }
+}
 
 pub async fn create_remote_backend(
     address: String,
@@ -246,72 +288,59 @@ pub async fn create_remote_backend(
                             log::info!("WebSocket server sent close message.");
                             break;
                         }
-                        Message::Ping(bytes) if websocket.send(Message::Pong(bytes.clone())).await.is_err() => {
-                            log::info!("WebSocket client disconnected (send error).");
-                            break;
+                        Message::Ping(bytes) => {
+                            if !send_frame(&mut websocket, Message::Pong(bytes)).await {
+                                break;
+                            }
                         }
                         _ => {}
                     }
                 }
                 Some(model_command) = model_rx.recv() => {
                     let api_command = WsCommand::Model(Box::new(model_command));
-                    if let Ok(payload) = serde_json::to_string(&api_command)
-                    && websocket.send(Message::Text(payload.into())).await.is_err() {
-                        log::info!("WebSocket client disconnected (send error).");
+                    if !send_command(&mut websocket, &api_command).await {
                         break;
                     }
                 }
                 Some(controller_command) = controller_rx.recv() => {
                     let api_command = WsCommand::Control(controller_command);
-                    if let Ok(payload) = serde_json::to_string(&api_command)
-                    && websocket.send(Message::Text(payload.into())).await.is_err() {
-                        log::info!("WebSocket client disconnected (send error).");
+                    if !send_command(&mut websocket, &api_command).await {
                         break;
                     }
                 }
                 Some(asset_processor_command) = asset_rx.recv() => {
                     let api_command = WsCommand::AssetProcessor(asset_processor_command);
-                    if let Ok(payload) = serde_json::to_string(&api_command)
-                    && websocket.send(Message::Text(payload.into())).await.is_err() {
-                        log::info!("WebSocket client disconnected (send error).");
+                    if !send_command(&mut websocket, &api_command).await {
                         break;
                     }
                 }
                 Some(_) = asset_list_command_rx.recv() => {
-                    if let Ok(payload) = serde_json::to_string(&WsCommand::RequestAssetList) && websocket.send(Message::Text(payload.into())).await.is_err() {
-                        log::info!("WebSocket client disconnected (send error).");
+                    if !send_command(&mut websocket, &WsCommand::RequestAssetList).await {
                         break;
                     }
                 }
                 Some(_) = request_state_sync_rx.recv() => {
-                    if let Ok(payload) = serde_json::to_string(&WsCommand::RequestSyncState) && websocket.send(Message::Text(payload.into())).await.is_err() {
-                        log::info!("WebSocket client disconnected (send error).");
+                    if !send_command(&mut websocket, &WsCommand::RequestSyncState).await {
                         break;
                     }
                 }
                 Some(responder) = request_full_state_rx.recv() => {
                     if !responder.is_closed() {
                         full_state_responders.push_back(responder);
-                        if let Ok(payload) = serde_json::to_string(&WsCommand::RequestFullShowState)
-                            && websocket.send(Message::Text(payload.into())).await.is_err()
-                        {
-                            log::info!("WebSocket client disconnected (send error).");
+                        if !send_command(&mut websocket, &WsCommand::RequestFullShowState).await {
                             break;
                         }
                     }
                 }
                 Some(enabled) = level_stream_rx.recv() => {
                     log::info!("Asking the host to {} its output level.", if enabled { "send" } else { "stop sending" });
-                    if let Ok(payload) = serde_json::to_string(&WsCommand::SubscribeLevel { enabled })
-                    && websocket.send(Message::Text(payload.into())).await.is_err() {
-                        log::info!("WebSocket client disconnected (send error).");
+                    if !send_command(&mut websocket, &WsCommand::SubscribeLevel { enabled }).await {
                         break;
                     }
                 }
                 _ = shutdown_rx.recv() => {
-                    if let Err(e) = websocket.send(Message::Close(None)).await {
-                        log::warn!("Failed to send Close message to client: {}", e);
-                    }
+                    // Whether the Close goes out or not, this ends.
+                    send_frame(&mut websocket, Message::Close(None)).await;
                     break;
                 }
             }
