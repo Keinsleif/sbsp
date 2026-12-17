@@ -177,6 +177,7 @@ impl PlaybackState {
             new_active.insert(id, active_cue.clone());
         }
 
+        self.latency = 0.0;
         self.synced_data = new_synced;
         self.active_cues = new_active;
         self.corrections.clear();
