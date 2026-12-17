@@ -1043,3 +1043,26 @@ async fn load_from_file_fails_when_file_does_not_exist() {
     .await;
     assert_eq!(path, missing_path);
 }
+
+#[tokio::test]
+async fn reset_sends_the_model_it_left_behind() {
+    let cue_id = Uuid::new_v4();
+    let (model_handle, mut event_rx) = setup_manager(
+        Some(build_model(
+            vec![make_audio_cue(cue_id, None, "1", PathBuf::from("a.mp3"))],
+            vec![cue_id],
+        )),
+        ProjectStatus::Unsaved,
+    )
+    .await;
+
+    model_handle.reset().await.unwrap();
+
+    let sent = recv_event_matching(&mut event_rx, |e| match e {
+        BackendEvent::ShowModelReset { model } => Some(model.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(sent.cue_list.cues.is_empty());
+    assert!(model_handle.read().await.cue_list.cues.is_empty());
+}

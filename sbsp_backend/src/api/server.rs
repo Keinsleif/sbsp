@@ -244,16 +244,31 @@ fn extract_client_ip(headers: &HeaderMap) -> Option<String> {
     None
 }
 
-/// The show as it is now, for a client to start from.
-async fn full_show_state(state: &ApiState) -> FullShowState {
+/// The show as it is now, for a client that follows it by events.
+///
+/// What the client is sent after this is the events that come after it, and
+/// none that this already holds: the locks the model is changed under are
+/// taken first, so a change that is under way is finished, and its event is
+/// out (the model's events are sent before its locks are let go); then what
+/// the client's subscription has gathered up to here is dropped, since all
+/// of it is in what is read next. (An event sent between this and the
+/// reading of the playback state is let through; it is told again by the
+/// next sync.)
+async fn full_show_state(
+    state: &ApiState,
+    event_rx: &mut broadcast::Receiver<BackendEvent>,
+) -> FullShowState {
+    let model_handle = &state.backend_handle.model_handle;
+    // The order of the locks everywhere in the manager: the project status,
+    // then the model.
+    let project_status = model_handle.get_project_state().await;
+    let show_model = model_handle.read().await;
+
+    while let Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) = event_rx.try_recv() {}
+
     FullShowState {
-        project_status: state
-            .backend_handle
-            .model_handle
-            .get_project_state()
-            .await
-            .clone(),
-        show_model: state.backend_handle.model_handle.read().await.clone(),
+        project_status: project_status.clone(),
+        show_model: show_model.clone(),
         show_state: state.state_rx.borrow().clone(),
     }
 }
@@ -375,7 +390,8 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     // nothing that happens from here on is missed: what is sent is either
     // in this state or in the events that follow it.
     if permission.contains(Permissions::READ) {
-        let snapshot = WsFeedback::FullShowState(Box::new(full_show_state(&state).await));
+        let snapshot =
+            WsFeedback::FullShowState(Box::new(full_show_state(&state, &mut event_rx).await));
         if let Ok(payload) = serde_json::to_string(&snapshot)
             && socket.send(Message::Text(payload.into())).await.is_err()
         {
@@ -551,7 +567,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                 }
                                 WsCommand::RequestFullShowState => {
                                     if permission.contains(Permissions::READ) {
-                                        let ws_message = WsFeedback::FullShowState(Box::new(full_show_state(&state).await));
+                                        let ws_message = WsFeedback::FullShowState(Box::new(full_show_state(&state, &mut event_rx).await));
                                         if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
                                             log::info!("WebSocket client disconnected (send error).");
                                             break;
