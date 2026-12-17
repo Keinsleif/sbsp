@@ -296,6 +296,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
 
     'auth: loop {
         if let Some(Ok(msg)) = socket.recv().await {
+            last_received = Instant::now();
             if let Message::Text(text) = msg {
                 if let Ok(command) = serde_json::from_str::<WsCommand>(&text)
                     && let WsCommand::Authenticate { response } = command
