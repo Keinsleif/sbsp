@@ -212,7 +212,7 @@ impl RemotePort {
                         }
                     }
                 },
-                StateRequestError::Timeout(Duration::from_secs(STATE_TIMEOUT_MS as u64)),
+                StateRequestError::Timeout(Duration::from_millis(STATE_TIMEOUT_MS as u64)),
             )
             .await
             .map_err(RemotePortConnectError::FullStateFetch)?
