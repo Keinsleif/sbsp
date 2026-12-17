@@ -5,7 +5,6 @@
 target = "index.html"
 dist = "dist"
 public_url = "/"
-cargo_profile = "release-wasm"
 
 [[hooks]]
 stage = "pre_build"
