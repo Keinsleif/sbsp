@@ -24,7 +24,7 @@ use sbsp_backend::{
 use tokio::sync::mpsc;
 
 use super::Retry;
-use crate::port::Link;
+use crate::port::{EventSource, Link};
 
 /// Numbers the connections, so each has its own event subscription.
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
@@ -82,7 +82,7 @@ impl RemotePort {
         let id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
 
         let port = Self {
-            link: Link::new(handle, event_rx, id),
+            link: Link::new(handle, EventSource::Remote(event_rx), id),
             address,
             permission,
             file_list,

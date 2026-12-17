@@ -20,6 +20,8 @@ pub(crate) mod link;
 #[cfg(backend)]
 use std::sync::Arc;
 
+#[cfg(any(feature = "host", feature = "remote"))]
+pub use link::EventSource;
 #[cfg(backend)]
 pub use link::Link;
 
@@ -28,10 +30,11 @@ pub use link::Link;
 #[derive(Debug, Clone)]
 pub enum LinkEvent {
     Event(sbsp_backend::event::BackendEvent),
-    /// The subscriber fell so far behind that events were dropped. What
-    /// the UI keeps of the show is no longer known to be right, and a new
-    /// snapshot of the host's makes it so.
-    Lagged,
+    /// The host's state as it is, to replace what the UI keeps of the show.
+    /// It comes after events were dropped (the subscriber fell behind), when
+    /// what the UI keeps is no longer known to be right. On a remote it
+    /// arrives among the events, where the host put it.
+    Snapshot(Box<sbsp_backend::FullShowState>),
 }
 
 /// The backend the app talks to: the host's own, or the one a remote is

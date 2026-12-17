@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, TryStreamExt};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-use super::{FileListHandle, ServiceEntry};
+use super::{ClientEvent, FileListHandle, ServiceEntry};
 use crate::api::{
     WsCommand, WsError, WsFeedback,
     session::{Handshake, HandshakeError, HandshakeStep, Received, Session},
@@ -19,14 +19,13 @@ use crate::{
     asset_processor::{AssetProcessorCommand, AssetProcessorHandle},
     controller::{ControllerCommand, CueControllerHandle},
     engine::audio_engine::level_meter::SharedLevel,
-    event::BackendEvent,
     live::Timestamp,
     manager::{ModelCommand, ShowModelHandle},
 };
 
 type ConnectionHandles = (
     BackendHandle,
-    broadcast::Receiver<BackendEvent>,
+    broadcast::Receiver<ClientEvent>,
     FileListHandle,
     mpsc::Sender<()>,
     Permissions,
@@ -93,6 +92,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long to wait for the host's full state once connected.
 pub const FULL_STATE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a requested snapshot may take. A host that is there and does not
+/// answer is not following the protocol, and the connection is ended (to be
+/// made again) rather than waited on.
+const RESYNC_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often the silence is looked at.
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// How long one frame may take to go out. A host that stops reading leaves
@@ -142,7 +145,7 @@ pub async fn create_remote_backend(
     address: String,
     password: Option<String>,
 ) -> Result<ConnectionHandles, ConnectError> {
-    let (event_tx, event_rx) = broadcast::channel::<BackendEvent>(32);
+    let (event_tx, event_rx) = broadcast::channel::<ClientEvent>(32);
     let (model_tx, mut model_rx) = mpsc::channel::<ModelCommand>(32);
     let (controller_tx, mut controller_rx) = mpsc::channel::<ControllerCommand>(32);
     let (asset_tx, mut asset_rx) = mpsc::channel::<AssetProcessorCommand>(32);
@@ -152,11 +155,7 @@ pub async fn create_remote_backend(
     let asset_list_handle = FileListHandle::new(asset_list_rx, asset_list_command_tx);
 
     let (request_state_sync_tx, mut request_state_sync_rx) = mpsc::channel(8);
-    let (request_full_state_tx, mut request_full_state_rx) =
-        mpsc::channel::<oneshot::Sender<FullShowState>>(8);
-
-    let mut full_state_responders: std::collections::VecDeque<oneshot::Sender<FullShowState>> =
-        std::collections::VecDeque::new();
+    let (request_resync_tx, mut request_resync_rx) = mpsc::channel::<()>(2);
 
     let (shutdown_tx, mut shutdown_rx) = mpsc::channel(1);
 
@@ -209,19 +208,56 @@ pub async fn create_remote_backend(
         address: address.clone(),
     })??;
 
-    // The host sends its state without being asked, right after
-    // authenticating, to a connection that may read it. This waits for it
-    // in the usual place, so the first frame is handled like any other.
-    // A connection that may not read has none to wait for, and can still
-    // send commands.
-    let (first_state_tx, first_state_rx) = oneshot::channel::<FullShowState>();
-    full_state_responders.push_back(first_state_tx);
-
     let clock_origin = std::time::Instant::now();
     let now = move || Timestamp::from_duration(clock_origin.elapsed());
     let mut session = Session::new(permission, now());
 
+    // The host sends its state without being asked, right after
+    // authenticating, to a connection that may read it, and nothing before
+    // it. A connection that may not read has none to wait for, and can
+    // still send commands.
+    let full_state = if session.expects_state() {
+        let state = tokio::time::timeout(FULL_STATE_TIMEOUT, async {
+            loop {
+                let message = websocket
+                    .try_next()
+                    .await?
+                    .ok_or(ConnectError::DisconnectedBeforeState)?;
+                session.received(now());
+                match message {
+                    Message::Text(text) => {
+                        let feedback = serde_json::from_str::<WsFeedback>(&text)
+                            .map_err(ConnectError::parse)?;
+                        if let Some(Received::FullState(state)) =
+                            session.on_feedback(feedback, now())
+                        {
+                            return Ok(*state);
+                        }
+                    }
+                    Message::Close { .. } => return Err(ConnectError::DisconnectedBeforeState),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .map_err(|_| ConnectError::StateTimeout {
+            address: address.clone(),
+        })??;
+        // The state is as it was when the host made it. Where the cues are
+        // now follows from the sync the host answers this with.
+        for command in session.initial_commands() {
+            if !send_command(&mut websocket, &command).await {
+                return Err(ConnectError::DisconnectedBeforeState);
+            }
+        }
+        state
+    } else {
+        FullShowState::empty()
+    };
+
     tokio::spawn(async move {
+        // Since when a requested snapshot has been awaited.
+        let mut resync_since: Option<std::time::Instant> = None;
         let mut idle_check = tokio::time::interval(IDLE_CHECK_INTERVAL);
         idle_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -230,6 +266,10 @@ pub async fn create_remote_backend(
                 _ = idle_check.tick() => {
                     if session.is_idle(now()) {
                         log::info!("The host has been silent too long; the connection is taken for lost.");
+                        break;
+                    }
+                    if resync_since.is_some_and(|since| since.elapsed() > RESYNC_TIMEOUT) {
+                        log::warn!("The host did not answer the request for its state; the connection is taken for lost.");
                         break;
                     }
                 }
@@ -260,7 +300,7 @@ pub async fn create_remote_backend(
                                     // No receiver is normal: the UI subscribes only
                                     // after it has connected. It must not end the
                                     // connection.
-                                    if event_tx.send(*ui_event).is_err() {
+                                    if event_tx.send(ClientEvent::Event(*ui_event)).is_err() {
                                         log::trace!("No one is listening to backend events.");
                                     }
                                 }
@@ -270,9 +310,9 @@ pub async fn create_remote_backend(
                                     }
                                 }
                                 Some(Received::FullState(full_state)) => {
-                                    while let Some(responder) = full_state_responders.pop_front() {
-                                        // Do not log an error if the item has already been dropped (e.g., due to a timeout).
-                                        let _ = responder.send((*full_state).clone());
+                                    resync_since = None;
+                                    if event_tx.send(ClientEvent::Snapshot(full_state)).is_err() {
+                                        log::trace!("No one is listening to backend events.");
                                     }
                                 }
                                 Some(Received::Level { left, right }) => {
@@ -324,9 +364,12 @@ pub async fn create_remote_backend(
                         break;
                     }
                 }
-                Some(responder) = request_full_state_rx.recv() => {
-                    if !responder.is_closed() {
-                        full_state_responders.push_back(responder);
+                Some(_) = request_resync_rx.recv() => {
+                    // One request at a time: the answer to the one on its way
+                    // is as new as a second would get. Without `READ`, the host
+                    // has no state to give.
+                    if resync_since.is_none() && permission.contains(Permissions::READ) {
+                        resync_since = Some(std::time::Instant::now());
                         if !send_command(&mut websocket, &WsCommand::RequestFullShowState).await {
                             break;
                         }
@@ -347,24 +390,6 @@ pub async fn create_remote_backend(
         }
     });
 
-    let full_state = if permission.contains(Permissions::READ) {
-        let state = match tokio::time::timeout(FULL_STATE_TIMEOUT, first_state_rx).await {
-            Ok(Ok(state)) => state,
-            Ok(Err(_)) => return Err(ConnectError::DisconnectedBeforeState),
-            Err(_) => {
-                // Ends the connection that was made.
-                let _ = shutdown_tx.try_send(());
-                return Err(ConnectError::StateTimeout { address });
-            }
-        };
-        // The state is as it was when the host made it. Where the cues are
-        // now follows from the sync the host answers this with.
-        let _ = request_state_sync_tx.try_send(());
-        state
-    } else {
-        FullShowState::empty()
-    };
-
     Ok((
         BackendHandle {
             // The show is not kept here: what the client follows of it is
@@ -379,7 +404,8 @@ pub async fn create_remote_backend(
             },
             level_meter: Some(level),
             request_state_sync_tx,
-            request_full_state_tx,
+            request_full_state_tx: None,
+            request_resync_tx: Some(request_resync_tx),
             level_stream_tx: Some(level_stream_tx),
         },
         event_rx,

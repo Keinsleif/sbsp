@@ -11,27 +11,32 @@ use std::sync::{Arc, Mutex};
 
 use super::LinkEvent;
 use sbsp_backend::{
-    BackendHandle, controller::ControllerCommand, event::BackendEvent, manager::ModelCommand,
+    BackendHandle, api::client::ClientEvent, controller::ControllerCommand, event::BackendEvent,
+    manager::ModelCommand,
 };
 use tokio::sync::broadcast;
 
+/// Where a link's events come from. The host's are the backend's own; a
+/// remote's are what the connection passes on, which include the snapshots
+/// it asked the host for.
+pub enum EventSource {
+    Host(broadcast::Receiver<BackendEvent>),
+    Remote(broadcast::Receiver<ClientEvent>),
+}
+
 pub struct Link {
     handle: BackendHandle,
-    event_rx_slot: Arc<Mutex<Option<broadcast::Receiver<BackendEvent>>>>,
+    event_rx_slot: Arc<Mutex<Option<EventSource>>>,
     /// Which connection this is (0 for the host's one backend). A remote
     /// connects more than once; the event subscription is keyed on this.
     id: u64,
 }
 
 impl Link {
-    pub fn new(
-        handle: BackendHandle,
-        event_rx: broadcast::Receiver<BackendEvent>,
-        id: u64,
-    ) -> Self {
+    pub fn new(handle: BackendHandle, events: EventSource, id: u64) -> Self {
         Self {
             handle,
-            event_rx_slot: Arc::new(Mutex::new(Some(event_rx))),
+            event_rx_slot: Arc::new(Mutex::new(Some(events))),
             id,
         }
     }
@@ -125,7 +130,7 @@ impl Link {
     /// impl is a constant, so iced treats every call as the same logical
     /// subscription and only spawns the listener once.
     pub fn events(&self) -> iced::Subscription<LinkEvent> {
-        struct Source(Arc<Mutex<Option<broadcast::Receiver<BackendEvent>>>>, u64);
+        struct Source(Arc<Mutex<Option<EventSource>>>, u64, BackendHandle);
 
         // Deliberately hashes the connection's number rather than the
         // sender itself: it only needs to say "the same logical
@@ -139,33 +144,73 @@ impl Link {
         }
 
         iced::Subscription::run_with(
-            Source(self.event_rx_slot.clone(), self.id),
-            |Source(rx_slot, _)| {
+            Source(self.event_rx_slot.clone(), self.id, self.handle.clone()),
+            |Source(rx_slot, _, handle)| {
                 let rx_slot = rx_slot.clone();
+                let handle = handle.clone();
                 iced::stream::channel(64, async move |mut output| {
                     use iced::futures::SinkExt;
 
-                    let Some(mut rx) = rx_slot.lock().unwrap().take() else {
+                    let Some(source) = rx_slot.lock().unwrap().take() else {
                         return;
                     };
 
-                    loop {
-                        match rx.recv().await {
-                            Ok(event) => {
-                                if output.send(LinkEvent::Event(event)).await.is_err() {
-                                    break;
+                    match source {
+                        EventSource::Host(mut rx) => loop {
+                            match rx.recv().await {
+                                Ok(event) => {
+                                    if output.send(LinkEvent::Event(event)).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(broadcast::error::RecvError::Closed) => break,
+                                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                                    log::warn!(
+                                        "Backend event subscriber lagged, skipped {skipped} events"
+                                    );
+                                    // The show is in this process: read it as it is.
+                                    match handle.get_full_state().await {
+                                        Ok(state) => {
+                                            if output
+                                                .send(LinkEvent::Snapshot(Box::new(state)))
+                                                .await
+                                                .is_err()
+                                            {
+                                                break;
+                                            }
+                                        }
+                                        Err(e) => {
+                                            log::warn!("Could not read the show after lag: {e}");
+                                            break;
+                                        }
+                                    }
                                 }
                             }
-                            Err(broadcast::error::RecvError::Closed) => break,
-                            Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                                log::warn!(
-                                    "Backend event subscriber lagged, skipped {skipped} events"
-                                );
-                                if output.send(LinkEvent::Lagged).await.is_err() {
-                                    break;
+                        },
+                        EventSource::Remote(mut rx) => loop {
+                            match rx.recv().await {
+                                Ok(ClientEvent::Event(event)) => {
+                                    if output.send(LinkEvent::Event(event)).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Ok(ClientEvent::Snapshot(state)) => {
+                                    if output.send(LinkEvent::Snapshot(state)).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(broadcast::error::RecvError::Closed) => break,
+                                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                                    log::warn!(
+                                        "Backend event subscriber lagged, skipped {skipped} events"
+                                    );
+                                    // The host's answer comes among the events, so
+                                    // reading goes on. If this snapshot is itself
+                                    // dropped, the lag shows again and asks again.
+                                    handle.request_resync().await;
                                 }
                             }
-                        }
+                        },
                     }
                 })
             },

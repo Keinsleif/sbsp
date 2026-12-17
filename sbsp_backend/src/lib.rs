@@ -37,7 +37,7 @@ pub mod model;
 #[cfg(feature = "protocol")]
 pub mod api;
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct FullShowState {
     pub project_status: ProjectStatus,
@@ -77,6 +77,8 @@ pub enum StateRequestError {
     Disconnected,
     #[error("Host did not respond within {0:?}")]
     Timeout(std::time::Duration),
+    #[error("This handle's snapshot comes through the event stream, not as a return value")]
+    NotLocal,
 }
 
 #[cfg(feature = "backend")]
@@ -87,7 +89,13 @@ pub struct BackendHandle {
     pub controller_handle: CueControllerHandle,
     pub level_meter: Option<SharedLevel>,
     request_state_sync_tx: mpsc::Sender<()>,
-    request_full_state_tx: mpsc::Sender<oneshot::Sender<FullShowState>>,
+    /// The host's (in-process) way to get its state: a task that reads the
+    /// show answers each request itself. A remote's handle has none.
+    request_full_state_tx: Option<mpsc::Sender<oneshot::Sender<FullShowState>>>,
+    /// A remote's way to ask the host for its state, which then comes back
+    /// among the events (`ClientEvent::Snapshot`). The host's own handle
+    /// has none.
+    request_resync_tx: Option<mpsc::Sender<()>>,
     /// A remote's way to ask the host for its output level (which then
     /// arrives in `level_meter`). The host's own handle has none.
     level_stream_tx: Option<mpsc::Sender<bool>>,
@@ -112,26 +120,33 @@ impl BackendHandle {
         }
     }
 
-    /// Like [`Self::get_full_state`], but gives up when the answer has not
-    /// come within `limit`, for a peer that stays connected and says nothing.
-    pub async fn get_full_state_within(
-        &self,
-        limit: std::time::Duration,
-    ) -> Result<FullShowState, StateRequestError> {
-        tokio::time::timeout(limit, self.get_full_state())
-            .await
-            .map_err(|_| StateRequestError::Timeout(limit))?
-    }
-
+    /// The host's state as it is now, for the host's own UI (a remote's
+    /// comes through the events, see [`Self::request_resync`]).
     pub async fn get_full_state(&self) -> Result<FullShowState, StateRequestError> {
+        let Some(request_full_state_tx) = &self.request_full_state_tx else {
+            return Err(StateRequestError::NotLocal);
+        };
         let (request_responder_tx, request_responder_rx) = oneshot::channel();
-        self.request_full_state_tx
+        request_full_state_tx
             .send(request_responder_tx)
             .await
             .map_err(|_| StateRequestError::Disconnected)?;
         request_responder_rx
             .await
             .map_err(|_| StateRequestError::Disconnected)
+    }
+
+    /// Asks the host for its state again, after events were dropped on the
+    /// way here. It does not wait for the answer: that comes among the
+    /// events as `ClientEvent::Snapshot`, in the order the host sent it
+    /// (one request at a time; it does nothing without `READ`). Does
+    /// nothing on the host's own handle.
+    pub async fn request_resync(&self) {
+        if let Some(tx) = &self.request_resync_tx
+            && tx.send(()).await.is_err()
+        {
+            log::debug!("Resync request dropped: the connection is closed.");
+        }
     }
 }
 
@@ -221,7 +236,8 @@ pub fn start_backend(
             controller_handle,
             level_meter,
             request_state_sync_tx,
-            request_full_state_tx,
+            request_full_state_tx: Some(request_full_state_tx),
+            request_resync_tx: None,
             level_stream_tx: None,
         },
         state_rx,

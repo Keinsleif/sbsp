@@ -24,7 +24,7 @@ use sbsp_backend::event::BackendEvent;
 use sbsp_backend::{BackendSettings, FullShowState, start_backend};
 use tokio::sync::{broadcast, watch};
 
-use crate::port::Link;
+use crate::port::{EventSource, Link};
 
 pub struct HostPort {
     link: Link,
@@ -79,7 +79,7 @@ impl HostPort {
         let full_state = handle.get_full_state().await?;
 
         let port = Self {
-            link: Link::new(handle, event_rx, 0),
+            link: Link::new(handle, EventSource::Host(event_rx), 0),
             state_rx,
             event_tx,
             server: Arc::new(tokio::sync::Mutex::new(Server::default())),
