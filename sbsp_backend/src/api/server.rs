@@ -277,7 +277,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     let base_time = Instant::now();
     let mut latency = 0.0;
     // When the last frame of any kind came from the client.
-    let mut last_received = Instant::now();
+    let mut last_received;
     let challenge = generate_salt();
     let auth_info = AuthInfo {
         challenge: challenge.clone(),
