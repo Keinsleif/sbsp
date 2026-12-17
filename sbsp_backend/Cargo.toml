@@ -22,7 +22,6 @@ backend = [
     "dep:symphonia-adapter-libopus",
     "dep:log",
     "dep:anyhow",
-    "dep:thiserror",
     "dep:ebur128",
     "dep:normpath",
     "dep:sha2",
@@ -30,7 +29,7 @@ backend = [
     "dep:rmp-serde",
     "dep:windows-sys",
 ]
-protocol = ["dep:bitflags", "dep:sha2", "dep:base64", "dep:thiserror"]
+protocol = ["dep:bitflags", "dep:sha2", "dep:base64"]
 server = [
     "backend",
     "protocol",
@@ -58,6 +57,7 @@ cli = ["dep:env_logger", "dep:clap", "dep:termtree"]
 serde = { workspace = true, features = ["derive"] }
 uuid = { workspace = true, features = ["serde", "v4"] }
 indexmap = { version = "2", features = ["serde"] }
+thiserror = { workspace = true }
 
 log = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "macros", "sync", "fs", "signal"], optional = true }
@@ -67,7 +67,6 @@ rtrb = { version = "0.4", optional = true }
 symphonia = { version = "0.5", features = ["all", "opt-simd"], optional = true }
 symphonia-adapter-libopus = { version = "0.2", optional = true }
 anyhow = { workspace = true, optional = true }
-thiserror = { workspace = true, optional = true }
 ebur128 = { version = "0.1", optional = true }
 normpath = { version = "1.5", optional = true }
 sha2 = { version = "0.11", optional = true }
