@@ -1210,7 +1210,7 @@ impl State {
                     state.show_state.active_cues.len()
                 );
                 self.live
-                    .apply_snapshot(*state, time::stamp(Instant::now()));
+                    .apply_snapshot(*state, time::stamp(Instant::now()), false);
                 self.ui.set_playback_cursor(
                     self.live.model().cue_list.root_ids.first().copied(),
                     self.preferences.general.lock_cursor_to_selection,
@@ -1229,7 +1229,7 @@ impl State {
             #[cfg(backend)]
             Message::BackendEvent(event) => self.handle_backend_event(event),
             #[cfg(backend)]
-            Message::BackendSnapshot(state) => self.apply_snapshot(*state),
+            Message::BackendSnapshot(state) => self.apply_snapshot(*state, true),
             #[cfg(feature = "host")]
             Message::HostSettingsImported(_) => {}
             #[cfg(client)]
@@ -1977,7 +1977,8 @@ impl State {
         self.connect.connecting = false;
         self.disconnecting = false;
         self.reconnect = None;
-        self.live.apply_snapshot(state, time::stamp(Instant::now()));
+        self.live
+            .apply_snapshot(state, time::stamp(Instant::now()), false);
         self.ui.set_playback_cursor(
             self.live.model().cue_list.root_ids.first().copied(),
             self.preferences.general.lock_cursor_to_selection,
@@ -2073,7 +2074,7 @@ impl State {
         );
         self.reconnect = None;
         self.disconnecting = false;
-        self.apply_snapshot(state);
+        self.apply_snapshot(state, false);
         self.ui.set_permission(port.permission());
         let closed = port.closed();
         let stream_level = port.stream_level(true);
@@ -2091,8 +2092,9 @@ impl State {
     /// the selection, the cursor and the open groups where the cues are
     /// still there.
     #[cfg(backend)]
-    fn apply_snapshot(&mut self, state: FullShowState) {
-        self.live.apply_snapshot(state, time::stamp(Instant::now()));
+    fn apply_snapshot(&mut self, state: FullShowState, is_resync: bool) {
+        self.live
+            .apply_snapshot(state, time::stamp(Instant::now()), is_resync);
         self.assets_stale = true;
 
         let lock = self.preferences.general.lock_cursor_to_selection;

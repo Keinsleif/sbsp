@@ -160,6 +160,11 @@ impl PlaybackState {
         }
     }
 
+    // reset latency for new Connection
+    pub fn reset_latency(&mut self) {
+        self.latency = 0.0;
+    }
+
     /// A full replace from a freshly (re)connected `ShowState` snapshot.
     pub fn update(&mut self, state: &ShowState, now: Timestamp) {
         let mut new_synced = HashMap::with_capacity(state.active_cues.len());
@@ -177,7 +182,6 @@ impl PlaybackState {
             new_active.insert(id, active_cue.clone());
         }
 
-        self.latency = 0.0;
         self.synced_data = new_synced;
         self.active_cues = new_active;
         self.corrections.clear();

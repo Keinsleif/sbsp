@@ -44,7 +44,10 @@ impl LiveShowState {
     /// Replaces everything with the host's state, as it was when the
     /// snapshot was made. The host's project status is not kept: a remote
     /// does not save.
-    pub fn apply_snapshot(&mut self, snapshot: FullShowState, now: Timestamp) {
+    pub fn apply_snapshot(&mut self, snapshot: FullShowState, now: Timestamp, is_resync: bool) {
+        if !is_resync {
+            self.playback.reset_latency();
+        }
         self.playback.update(&snapshot.show_state, now);
         self.model = snapshot.show_model;
     }
@@ -159,6 +162,7 @@ mod tests {
                 vec![active(old, 1.0, PlaybackStatus::Playing)],
             ),
             Timestamp::ZERO,
+            true,
         );
 
         live.apply_snapshot(
@@ -167,6 +171,7 @@ mod tests {
                 vec![active(new, 2.0, PlaybackStatus::Paused)],
             ),
             Timestamp::ZERO,
+            true,
         );
 
         assert_eq!(live.model().name, "new");
@@ -180,7 +185,11 @@ mod tests {
     fn model_events_replace_what_they_carry() {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         let mut live = LiveShowState::new();
-        live.apply_snapshot(snapshot(model_of("show", &[a]), vec![]), Timestamp::ZERO);
+        live.apply_snapshot(
+            snapshot(model_of("show", &[a]), vec![]),
+            Timestamp::ZERO,
+            true,
+        );
 
         live.apply_event(
             &BackendEvent::CueListUpdated {
@@ -230,7 +239,11 @@ mod tests {
     fn a_loaded_or_reset_model_replaces_the_whole_model() {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         let mut live = LiveShowState::new();
-        live.apply_snapshot(snapshot(model_of("first", &[a]), vec![]), Timestamp::ZERO);
+        live.apply_snapshot(
+            snapshot(model_of("first", &[a]), vec![]),
+            Timestamp::ZERO,
+            true,
+        );
 
         live.apply_event(
             &BackendEvent::ShowModelLoaded {
@@ -263,6 +276,7 @@ mod tests {
                 vec![active(a, 1.0, PlaybackStatus::Playing)],
             ),
             Timestamp::ZERO,
+            true,
         );
         let model = live.model().clone();
 
@@ -326,6 +340,7 @@ mod tests {
                 ],
             ),
             Timestamp::ZERO,
+            true,
         );
 
         live.apply_event(
