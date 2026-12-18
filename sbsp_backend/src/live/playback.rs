@@ -128,9 +128,11 @@ impl PlaybackState {
 
             match plan {
                 Resync::Keep => {
+                    // The base is kept, so a change of the repeat mode
+                    // has to be taken in first (see `replace_params`).
+                    self.replace_params(&cue.cue_id, cue.params, now);
                     if let Some(active) = self.active_cues.get_mut(&cue.cue_id) {
                         active.duration = cue.duration;
-                        active.params = cue.params;
                     }
                     continue;
                 }
@@ -365,11 +367,45 @@ impl PlaybackState {
                 self.corrections.remove(cue_id);
             }
             E::StateParamUpdated { cue_id, params } => {
-                if let Some(active) = self.active_cues.get_mut(cue_id) {
-                    active.params = *params;
-                }
+                self.replace_params(cue_id, *params, now);
             }
         }
+    }
+
+    /// Replaces a running cue's parameters without moving what is shown.
+    ///
+    /// What is shown is the base (`synced_data`) plus the time since it was
+    /// taken, wrapped for a repeating cue and clamped for another. A base
+    /// that has been carried across several loops only makes sense for the
+    /// repeat mode it was carried under, so when the mode changes the base
+    /// is first moved to where the cue is now, as the old mode shows it, and
+    /// then the mode is changed. The time of the base, and so a correction
+    /// that belongs to it, stay as they are. Any other change (the volume)
+    /// leaves the base alone.
+    fn replace_params(&mut self, cue_id: &Uuid, params: StateParam, now: Timestamp) {
+        let Some(active) = self.active_cues.get_mut(cue_id) else {
+            return;
+        };
+
+        if is_repeating(&active.params) != is_repeating(&params)
+            && active.duration > 0.0
+            && let Some(synced) = self.synced_data.get_mut(cue_id)
+            && is_in_flight(synced.status)
+        {
+            let elapsed = now
+                .saturating_duration_since(synced.last_synced_at)
+                .as_secs_f64();
+            let raw = synced.position + elapsed;
+            let shown = if is_repeating(&active.params) {
+                raw.rem_euclid(active.duration)
+            } else {
+                raw.clamp(0.0, active.duration)
+            };
+            // Not necessarily within the duration: it is a base for `elapsed`.
+            synced.position = shown - elapsed;
+        }
+
+        active.params = params;
     }
 
     /// Every synced cue's interpolated position right now. When
@@ -422,6 +458,10 @@ impl PlaybackState {
             now,
         ))
     }
+}
+
+fn is_repeating(params: &StateParam) -> bool {
+    matches!(params, StateParam::Audio(p) if p.repeating)
 }
 
 /// Whether a status is one in which the position moves by itself.
@@ -880,6 +920,113 @@ mod tests {
         );
 
         assert!(close(state.get_position(id, t2).unwrap(), 8.0));
+    }
+
+    fn audio(repeating: bool) -> StateParam {
+        StateParam::Audio(AudioStateParam {
+            repeating,
+            volume: Default::default(),
+        })
+    }
+
+    /// A 10 second cue playing from 1.0 at `t0`, repeating.
+    fn repeating_from_one(id: Uuid, t0: Timestamp) -> PlaybackState {
+        let mut state = PlaybackState::new();
+        state
+            .synced_data
+            .insert(id, synced(1.0, PlaybackStatus::Playing, t0));
+        state.active_cues.insert(
+            id,
+            active(id, 1.0, 10.0, PlaybackStatus::Playing, audio(true)),
+        );
+        state
+    }
+
+    #[test]
+    fn turning_repeat_off_keeps_the_position_shown_and_ends_at_the_end() {
+        let id = Uuid::new_v4();
+        let t0 = Timestamp::ZERO;
+        let mut state = repeating_from_one(id, t0);
+
+        // 1.0 + 21 s, wrapped over 10 s: 2.0.
+        let t1 = t0 + Duration::from_secs(21);
+        assert!(close(state.get_position(id, t1).unwrap(), 2.0));
+
+        state.handle_cue_state_event(
+            &CueStatusEventParam::StateParamUpdated {
+                cue_id: id,
+                params: audio(false),
+            },
+            t1,
+        );
+        assert!(close(state.get_position(id, t1).unwrap(), 2.0));
+        assert!(close(
+            state.get_position(id, t1 + Duration::from_secs(2)).unwrap(),
+            4.0
+        ));
+        // It runs on to the end and stays there.
+        assert!(close(
+            state
+                .get_position(id, t1 + Duration::from_secs(20))
+                .unwrap(),
+            10.0
+        ));
+    }
+
+    #[test]
+    fn turning_repeat_off_does_not_disturb_a_fade() {
+        let id = Uuid::new_v4();
+        let t0 = Timestamp::ZERO;
+        let mut state = repeating_from_one(id, t0);
+        state.corrections.insert(
+            id,
+            Correction {
+                offset: -0.5,
+                synced_at: t0,
+            },
+        );
+
+        // A second in, half of the fade (SLEW is 2 s) is left: -0.25.
+        let t1 = t0 + Duration::from_secs(1);
+        let before = state.get_position(id, t1).unwrap();
+        assert!(close(before, 1.0 + 1.0 - 0.25));
+
+        state.handle_cue_state_event(
+            &CueStatusEventParam::StateParamUpdated {
+                cue_id: id,
+                params: audio(false),
+            },
+            t1,
+        );
+        assert!(close(state.get_position(id, t1).unwrap(), before));
+        // The fade goes on as it was: 1.5 s in, a quarter (-0.125) is left.
+        let t2 = t1 + Duration::from_millis(500);
+        assert!(close(
+            state.get_position(id, t2).unwrap(),
+            1.0 + 1.5 - 0.125
+        ));
+    }
+
+    #[test]
+    fn a_volume_change_leaves_the_base_alone() {
+        let id = Uuid::new_v4();
+        let t0 = Timestamp::ZERO;
+        let mut state = repeating_from_one(id, t0);
+
+        let t1 = t0 + Duration::from_secs(21);
+        state.handle_cue_state_event(
+            &CueStatusEventParam::StateParamUpdated {
+                cue_id: id,
+                params: StateParam::Audio(AudioStateParam {
+                    repeating: true,
+                    volume: Default::default(),
+                }),
+            },
+            t1,
+        );
+
+        assert_eq!(state.synced_data[&id].last_synced_at, t0);
+        assert_eq!(state.synced_data[&id].position, 1.0);
     }
 
     #[test]
