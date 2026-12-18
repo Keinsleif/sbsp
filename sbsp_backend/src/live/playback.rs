@@ -201,6 +201,7 @@ impl PlaybackState {
                 position,
                 duration,
             } => {
+                self.corrections.remove(cue_id);
                 if !self.synced_data.contains_key(cue_id) {
                     self.synced_data.insert(
                         *cue_id,
@@ -223,6 +224,7 @@ impl PlaybackState {
                 }
             }
             E::PreWaitStarted { cue_id, duration } => {
+                self.corrections.remove(cue_id);
                 let adjusted = if *duration > 0.0 { latency / 2.0 } else { 0.0 };
                 self.synced_data.insert(
                     *cue_id,
@@ -244,6 +246,7 @@ impl PlaybackState {
                 );
             }
             E::PreWaitPaused { cue_id, position } => {
+                self.corrections.remove(cue_id);
                 self.synced_data.insert(
                     *cue_id,
                     SyncedCue {
@@ -258,6 +261,7 @@ impl PlaybackState {
                 }
             }
             E::PreWaitResumed { cue_id } => {
+                self.corrections.remove(cue_id);
                 let has_duration = self
                     .active_cues
                     .get(cue_id)
@@ -278,6 +282,7 @@ impl PlaybackState {
                 duration,
                 params,
             } => {
+                self.corrections.remove(cue_id);
                 let adjusted = if *duration > 0.0 {
                     *position + latency / 2.0
                 } else {
@@ -303,6 +308,7 @@ impl PlaybackState {
                 );
             }
             E::Paused { cue_id, position } => {
+                self.corrections.remove(cue_id);
                 self.synced_data.insert(
                     *cue_id,
                     SyncedCue {
@@ -317,6 +323,7 @@ impl PlaybackState {
                 }
             }
             E::Resumed { cue_id } => {
+                self.corrections.remove(cue_id);
                 let has_duration = self
                     .active_cues
                     .get(cue_id)
@@ -335,6 +342,7 @@ impl PlaybackState {
                 }
             }
             E::Seeked { cue_id, position } => {
+                self.corrections.remove(cue_id);
                 let has_duration = self
                     .active_cues
                     .get(cue_id)
