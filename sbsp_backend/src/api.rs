@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-#[cfg(feature = "protocol")]
 pub mod auth;
 #[cfg(any(feature = "protocol", feature = "client"))]
 pub mod client;
 mod file_list;
 #[cfg(feature = "server")]
 pub mod server;
+pub mod session;
 
 pub use file_list::FileList;
 
-#[cfg(feature = "protocol")]
 use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "protocol")]
 use std::str::FromStr;
 
 use crate::{
@@ -25,7 +23,6 @@ use crate::{
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct Permissions(u8);
 
-#[cfg(feature = "protocol")]
 bitflags! {
     impl Permissions: u8 {
         const READ = 0b0001;
@@ -34,7 +31,6 @@ bitflags! {
     }
 }
 
-#[cfg(feature = "protocol")]
 impl FromStr for Permissions {
     type Err = String;
 
@@ -71,7 +67,6 @@ pub struct PermissionInfo {
     pub permission: Permissions,
 }
 
-#[cfg(feature = "protocol")]
 impl FromStr for PermissionInfo {
     type Err = String;
 
@@ -170,10 +165,15 @@ mod tests {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum WsError {
+    #[error("Authentication failed")]
     AuthenticationFailed,
+
+    #[error("Authentication rate limit exceeded")]
     AuthenticationRateLimitExceeded,
+
+    #[error("Permission denied")]
     PermissionDenied,
 }

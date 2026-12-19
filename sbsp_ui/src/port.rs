@@ -16,11 +16,26 @@ mod link;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 #[path = "port/web_link.rs"]
 pub(crate) mod link;
-#[cfg(feature = "web")]
-pub mod wire;
 
 #[cfg(backend)]
+use std::sync::Arc;
+
+#[cfg(any(feature = "host", feature = "remote"))]
+pub use link::EventSource;
+#[cfg(backend)]
 pub use link::Link;
+
+/// What a [`Link`]'s event subscription yields.
+#[cfg(backend)]
+#[derive(Debug, Clone)]
+pub enum LinkEvent {
+    Event(sbsp_backend::event::BackendEvent),
+    /// The host's state as it is, to replace what the UI keeps of the show.
+    /// It comes after events were dropped (the subscriber fell behind), when
+    /// what the UI keeps is no longer known to be right. On a remote it
+    /// arrives among the events, where the host put it.
+    Snapshot(Box<sbsp_backend::FullShowState>),
+}
 
 /// The backend the app talks to: the host's own, or the one a remote is
 /// connected to. Everything the two share is on [`Link`], which this
@@ -29,9 +44,9 @@ pub use link::Link;
 #[derive(Clone)]
 pub enum Port {
     #[cfg(feature = "host")]
-    Host(crate::host::backend::HostPort),
+    Host(Arc<crate::host::backend::HostPort>),
     #[cfg(client)]
-    Remote(crate::remote::backend::RemotePort),
+    Remote(Arc<crate::remote::backend::RemotePort>),
 }
 
 #[cfg(backend)]

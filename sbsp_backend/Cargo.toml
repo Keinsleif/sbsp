@@ -13,7 +13,6 @@ path = "src/main.rs"
 required-features = ["backend", "server", "cli"]
 
 [features]
-default = ["backend"]
 backend = [
     "dep:tokio",
     "dep:serde_json",
@@ -58,6 +57,7 @@ cli = ["dep:env_logger", "dep:clap", "dep:termtree"]
 serde = { workspace = true, features = ["derive"] }
 uuid = { workspace = true, features = ["serde", "v4"] }
 indexmap = { version = "2", features = ["serde"] }
+thiserror = { workspace = true }
 
 log = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "macros", "sync", "fs", "signal"], optional = true }

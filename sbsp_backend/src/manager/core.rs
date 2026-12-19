@@ -372,17 +372,20 @@ impl ShowModelManager {
                 self.send_event(BackendEvent::SettingsUpdated { new_settings });
             }
             ModelCommand::Reset => {
-                {
-                    let mut model = self.model.write().await;
-                    *model = ShowModel::default();
-                }
+                // The event goes out while the locks are still held, so a
+                // snapshot (which takes them to read) is either before the
+                // reset, and followed by this event, or after the event.
+                // The order of the locks is the one everything here uses:
+                // the project status, then the model.
+                let mut project_status = self.project_status.write().await;
+                let mut model = self.model.write().await;
+                *model = ShowModel::default();
+                *project_status = ProjectStatus::Unsaved;
+
                 self.modify_status.store(false, Ordering::Release);
-                {
-                    let mut project_status_lock = self.project_status.write().await;
-                    *project_status_lock = ProjectStatus::Unsaved;
-                }
+
                 self.send_event(BackendEvent::ShowModelReset {
-                    model: self.read().await.clone(),
+                    model: model.clone(),
                 });
             }
             ModelCommand::Save => {
@@ -501,34 +504,16 @@ impl ShowModelManager {
                 self.send_event(event);
             }
             ModelCommand::LoadFromFile(path) => {
-                let event = match self.load_from_file(path.as_path()).await {
-                    Err(error) => {
-                        log::error!("Failed to load model file: {}", error);
-                        BackendEvent::OperationFailed {
-                            error: BackendError::LoadFromFile {
-                                path,
-                                message: error.to_string(),
-                            },
-                        }
-                    }
-                    Ok(project_type) => {
-                        self.modify_status.store(false, Ordering::Release);
-                        {
-                            let mut project_status = self.project_status.write().await;
-                            *project_status = ProjectStatus::Saved {
-                                project_type,
-                                path: path.clone(),
-                            };
-                        }
-                        let model = self.read().await.clone();
-                        BackendEvent::ShowModelLoaded {
-                            model,
-                            project_type,
+                // On success `load_from_file` has sent `ShowModelLoaded`.
+                if let Err(error) = self.load_from_file(path.as_path()).await {
+                    log::error!("Failed to load model file: {}", error);
+                    self.send_event(BackendEvent::OperationFailed {
+                        error: BackendError::LoadFromFile {
                             path,
-                        }
-                    }
-                };
-                self.send_event(event);
+                            message: error.to_string(),
+                        },
+                    });
+                }
             }
         }
     }
@@ -903,26 +888,32 @@ impl ShowModelManager {
         }
     }
 
-    pub async fn load_from_file(&self, path: &Path) -> Result<ProjectType, anyhow::Error> {
+    /// Loads the show in `path` and sends `ShowModelLoaded`. The event goes
+    /// out while the locks are still held (see `ModelCommand::Reset`).
+    pub async fn load_from_file(&self, path: &Path) -> Result<(), anyhow::Error> {
         let content = tokio::fs::read_to_string(path).await?;
 
         let project_file: ProjectFile =
             tokio::task::spawn_blocking(move || serde_json::from_str(&content)).await??;
+        let project_type = project_file.project_type;
+        let new_model: ShowModel = project_file.model.try_into()?;
 
-        {
-            let mut model = self.model.write().await;
-            *model = project_file.model.try_into()?;
-        }
-        {
-            let mut project_status = self.project_status.write().await;
-            *project_status = ProjectStatus::Saved {
-                project_type: project_file.project_type,
-                path: path.to_path_buf(),
-            };
-        }
+        let mut project_status = self.project_status.write().await;
+        let mut model = self.model.write().await;
+        *model = new_model;
+        *project_status = ProjectStatus::Saved {
+            project_type,
+            path: path.to_path_buf(),
+        };
+        self.modify_status.store(false, Ordering::Release);
+        self.send_event(BackendEvent::ShowModelLoaded {
+            model: model.clone(),
+            project_type,
+            path: path.to_path_buf(),
+        });
 
         log::info!("Show loaded from: {}", path.display());
-        Ok(project_file.project_type)
+        Ok(())
     }
 
     pub async fn export_to_folder(&self, folder_path: &Path) -> Result<bool, anyhow::Error> {

@@ -55,6 +55,17 @@ fn menu_about_shows_a_toast() {
     );
 }
 
+/// Changes the model the way the host would, with an event: the model is
+/// the host's, and the app changes it only by what the host sends.
+fn edit_model(state: &mut State, edit: impl FnOnce(&mut sbsp_backend::model::ShowModel)) {
+    let mut model = state.live.model().clone();
+    edit(&mut model);
+    state.live.apply_event(
+        &sbsp_backend::event::BackendEvent::ShowModelReset { model },
+        sbsp_backend::live::Timestamp::ZERO,
+    );
+}
+
 /// Three root wait cues named "Wait 1s"/"Wait 2s"/"Wait 3s" (distinct
 /// names, since `Simulator` selects rows by their exact text).
 fn populated_state() -> (State, [sbsp_backend::model::cue::Uuid; 3]) {
@@ -65,8 +76,9 @@ fn populated_state() -> (State, [sbsp_backend::model::cue::Uuid; 3]) {
     let ids = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
     let mut state = new_state();
 
+    let mut model = state.live.model().clone();
     for (i, id) in ids.iter().enumerate() {
-        state.model.cue_list.cues.insert(
+        model.cue_list.cues.insert(
             *id,
             Cue {
                 id: *id,
@@ -85,7 +97,8 @@ fn populated_state() -> (State, [sbsp_backend::model::cue::Uuid; 3]) {
             },
         );
     }
-    state.model.cue_list.root_ids = ids.to_vec();
+    model.cue_list.root_ids = ids.to_vec();
+    edit_model(&mut state, |m| *m = model);
 
     (state, ids)
 }
@@ -347,13 +360,14 @@ fn the_phone_layout_has_its_screens_and_the_controls_only_with_the_permission() 
 fn the_skip_buttons_move_the_playback_cursor() {
     let mut state = new_state();
     let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-    for id in [a, b] {
-        let mut cue = TemplateSettings::default().wait;
-        cue.id = id;
-        state.model.cue_list.cues.insert(id, cue);
-    }
-    state.model.cue_list.root_ids = vec![a, b];
-    state.ui.playback_cursor = Some(a);
+    edit_model(&mut state, |model| {
+        for id in [a, b] {
+            let mut cue = TemplateSettings::default().wait;
+            cue.id = id;
+            model.cue_list.cues.insert(id, cue);
+        }
+        model.cue_list.root_ids = vec![a, b];
+    });
 
     let _ = state.update(Message::Mobile(mobile::Message::Skip(mobile::Skip::Next)));
     assert_eq!(state.ui.playback_cursor, Some(b));
@@ -608,7 +622,7 @@ fn copy_works_outside_edit_mode_but_cut_keeps_the_cues_there() {
 
     let _ = state.update(mod_key("x"));
     assert_eq!(clipboard_ids(&state), vec![ids[1]]);
-    assert!(state.model.cue_list.cues.contains_key(&ids[1]));
+    assert!(state.live.model().cue_list.cues.contains_key(&ids[1]));
 }
 
 #[test]
@@ -756,7 +770,7 @@ fn delete_asks_before_removing_and_cancel_keeps_everything() {
 
     assert_eq!(state.pending_remove, None);
     assert_eq!(
-        state.model.cue_list.cues.len(),
+        state.live.model().cue_list.cues.len(),
         3,
         "nothing is removed locally"
     );
@@ -1152,7 +1166,9 @@ fn a_prompt_answer_goes_to_the_cue_selected_when_it_was_asked() {
 #[serial]
 fn a_name_the_user_gave_is_what_the_list_shows() {
     let (mut state, ids) = populated_state();
-    state.model.cue_list.cues.get_mut(&ids[0]).unwrap().name = Some("Opening".to_string());
+    edit_model(&mut state, |model| {
+        model.cue_list.cues.get_mut(&ids[0]).unwrap().name = Some("Opening".to_string());
+    });
 
     let mut ui = iced_test::simulator(state.view());
     assert!(ui.find("Opening").is_ok());
@@ -1227,7 +1243,7 @@ fn menus_show_the_bindings() {
 #[serial]
 fn the_cog_opens_the_settings_dialog_with_the_current_values() {
     let mut state = new_state();
-    state.model.name = "Evening".to_owned();
+    edit_model(&mut state, |model| model.name = "Evening".to_owned());
     let _ = state.update(Message::StatusBar(status_bar::Message::OpenSettings));
 
     let dialog = state.settings_dialog.as_ref().expect("the dialog opens");
@@ -1370,7 +1386,7 @@ fn a_waiting_hotkey_input_takes_the_next_press_including_escape() {
 fn the_template_editor_edits_the_template_not_the_selected_cue() {
     let (mut state, ids) = editing_state();
     state.ui.set_selected(ids[0], false);
-    let number_before = state.model.cue_list.cues[&ids[0]].number.clone();
+    let number_before = state.live.model().cue_list.cues[&ids[0]].number.clone();
 
     let _ = state.update(Message::StatusBar(status_bar::Message::OpenSettings));
     let _ = state.update(Message::Settings(settings_dialog::Message::SelectTab(
@@ -1386,7 +1402,10 @@ fn the_template_editor_edits_the_template_not_the_selected_cue() {
     let _ = state.update(Message::Settings(settings_dialog::Message::Done));
 
     assert_eq!(state.preferences.template.wait.number, "W9");
-    assert_eq!(state.model.cue_list.cues[&ids[0]].number, number_before);
+    assert_eq!(
+        state.live.model().cue_list.cues[&ids[0]].number,
+        number_before
+    );
 }
 
 #[test]
@@ -1438,8 +1457,12 @@ fn changing_the_hardware_while_audio_plays_asks_first() {
     // Active cues are only known from the backend's state; here only the
     // question and its answers are exercised.
     state.settings_dialog = Some(
-        settings_dialog::SettingsDialog::new("Show", &state.model.settings, &state.preferences)
-            .with_audio(AudioHardwareSettings::default()),
+        settings_dialog::SettingsDialog::new(
+            "Show",
+            &state.live.model().settings,
+            &state.preferences,
+        )
+        .with_audio(AudioHardwareSettings::default()),
     );
     let key = |named| press(keyboard::Key::Named(named), keyboard::Modifiers::empty());
 
@@ -1690,4 +1713,38 @@ mod remote {
         let _ = state.update(Message::FilePicker(file_list::Message::Cancel));
         assert!(state.file_picker.is_none());
     }
+}
+
+#[cfg(backend)]
+#[test]
+fn sync_is_asked_less_often_while_nothing_plays() {
+    assert_eq!(sync_interval(true), Duration::from_secs(5));
+    assert_eq!(sync_interval(false), Duration::from_secs(10));
+}
+
+#[cfg(client)]
+#[test]
+fn reconnecting_backs_off_to_a_cap() {
+    let secs: Vec<u64> = (0..6).map(|n| reconnect_delay(n).as_secs()).collect();
+    assert_eq!(secs, [1, 2, 4, 8, 10, 10]);
+}
+
+#[cfg(client)]
+#[test]
+fn only_a_wrong_password_ends_reconnecting() {
+    use crate::remote::backend::RemotePortConnectError;
+    use sbsp_backend::api::{WsError, client::ConnectError};
+
+    let failed =
+        RemotePortConnectError::Connect(ConnectError::AuthRejected(WsError::AuthenticationFailed));
+    let limited = RemotePortConnectError::Connect(ConnectError::AuthRejected(
+        WsError::AuthenticationRateLimitExceeded,
+    ));
+    let refused1 =
+        RemotePortConnectError::Connect(ConnectError::AuthRejected(WsError::PermissionDenied));
+    let refused2 = RemotePortConnectError::Connect(ConnectError::DisconnectedDuringAuth);
+    assert_eq!(Retry::from(&failed), Retry::GiveUp);
+    assert_eq!(Retry::from(&limited), Retry::RateLimited);
+    assert_eq!(Retry::from(&refused1), Retry::Later);
+    assert_eq!(Retry::from(&refused2), Retry::Later);
 }

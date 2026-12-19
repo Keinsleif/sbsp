@@ -35,7 +35,7 @@ use crate::{
     },
     asset_processor::AssetProcessorCommand,
     controller::state::ShowState,
-    event::{BackendEvent, CueState, SyncData},
+    event::{BackendEvent, SyncData},
     manager::{
         ModelCommand,
         project::{ProjectStatus, ProjectType},
@@ -43,6 +43,13 @@ use crate::{
 };
 
 const SMOOTH_FACTOR: f64 = 0.2;
+
+/// How long a client may stay silent (no frame at all, a Pong included)
+/// before its connection is closed. The pings are 10 seconds apart, so this
+/// is three of them. A client whose network went away without a word
+/// would otherwise stay until a send fails.
+const PEER_TIMEOUT: Duration = Duration::from_secs(30);
+
 const MAX_ATTEMPTS: u32 = 5;
 const WINDOW_DURATION: Duration = Duration::from_secs(60);
 
@@ -237,9 +244,40 @@ fn extract_client_ip(headers: &HeaderMap) -> Option<String> {
     None
 }
 
+/// The show as it is now, for a client that follows it by events.
+///
+/// What the client is sent after this is the events that come after it, and
+/// none that this already holds: the locks the model is changed under are
+/// taken first, so a change that is under way is finished, and its event is
+/// out (the model's events are sent before its locks are let go); then what
+/// the client's subscription has gathered up to here is dropped, since all
+/// of it is in what is read next. (An event sent between this and the
+/// reading of the playback state is let through; it is told again by the
+/// next sync.)
+async fn full_show_state(
+    state: &ApiState,
+    event_rx: &mut broadcast::Receiver<BackendEvent>,
+) -> FullShowState {
+    let model_handle = &state.backend_handle.model_handle;
+    // The order of the locks everywhere in the manager: the project status,
+    // then the model.
+    let project_status = model_handle.get_project_state().await;
+    let show_model = model_handle.read().await;
+
+    while let Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) = event_rx.try_recv() {}
+
+    FullShowState {
+        project_status: project_status.clone(),
+        show_model: show_model.clone(),
+        show_state: state.state_rx.borrow().clone(),
+    }
+}
+
 async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     let base_time = Instant::now();
     let mut latency = 0.0;
+    // When the last frame of any kind came from the client.
+    let mut last_received;
     let challenge = generate_salt();
     let auth_info = AuthInfo {
         challenge: challenge.clone(),
@@ -258,6 +296,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
 
     'auth: loop {
         if let Some(Ok(msg)) = socket.recv().await {
+            last_received = Instant::now();
             if let Message::Text(text) = msg {
                 if let Ok(command) = serde_json::from_str::<WsCommand>(&text)
                     && let WsCommand::Authenticate { response } = command
@@ -347,6 +386,21 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     let state_rx = state.state_rx.clone();
     let mut event_rx = state.event_rx_factory.subscribe();
 
+    // The client's starting point, sent without being asked, as the first
+    // thing after authenticating. The subscription above comes first, so
+    // nothing that happens from here on is missed: what is sent is either
+    // in this state or in the events that follow it.
+    if permission.contains(Permissions::READ) {
+        let snapshot =
+            WsFeedback::FullShowState(Box::new(full_show_state(&state, &mut event_rx).await));
+        if let Ok(payload) = serde_json::to_string(&snapshot)
+            && socket.send(Message::Text(payload.into())).await.is_err()
+        {
+            log::info!("WebSocket client disconnected (send error).");
+            return;
+        }
+    }
+
     let mut ping_timer = interval(Duration::from_secs(10));
     ping_timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
@@ -380,8 +434,12 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                         }
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
-                    Err(_) => {
-                        log::warn!("Event serving receiver Lagged.");
+                    Err(e) => {
+                        // Events were dropped, and the client works from
+                        // events: closing the connection makes it connect
+                        // again, which starts from the full state.
+                        log::warn!("Event serving receiver lagged ({e}); closing the connection.");
+                        break;
                     },
                 }
             }
@@ -405,6 +463,10 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                 }
             }
             _ = ping_timer.tick() => {
+                if last_received.elapsed() > PEER_TIMEOUT {
+                    log::info!("WebSocket client timed out.");
+                    break;
+                }
                 let time_bytes = base_time.elapsed().as_secs_f64().to_le_bytes();
                 if socket.send(Message::Ping(time_bytes.to_vec().into())).await.is_err() {
                     log::info!("WebSocket client disconnected (send error).");
@@ -412,6 +474,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                 }
             }
             Some(Ok(msg)) = socket.recv() => {
+                last_received = Instant::now();
                 match msg {
                     Message::Text(text) => {
                         if let Ok(command_request) = serde_json::from_str::<WsCommand>(&text) {
@@ -505,17 +568,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                 }
                                 WsCommand::RequestFullShowState => {
                                     if permission.contains(Permissions::READ) {
-                                        let project_status = state.backend_handle.model_handle.get_project_state().await.clone();
-                                        let show_model = state.backend_handle.model_handle.read().await.clone();
-                                        let show_state = state.state_rx.borrow().clone();
-
-                                        let full_state = FullShowState {
-                                            project_status,
-                                            show_model,
-                                            show_state,
-                                        };
-
-                                        let ws_message = WsFeedback::FullShowState(Box::new(full_state));
+                                        let ws_message = WsFeedback::FullShowState(Box::new(full_show_state(&state, &mut event_rx).await));
                                         if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
                                             log::info!("WebSocket client disconnected (send error).");
                                             break;
@@ -551,13 +604,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                 }
                                 WsCommand::RequestSyncState => {
                                     if permission.contains(Permissions::READ) {
-                                        let mut cues = Vec::new();
-                                        {
-                                            let state = state_rx.borrow();
-                                            for (id, active_cue) in &state.active_cues {
-                                                cues.push(CueState { id: *id, position: active_cue.position })
-                                            }
-                                        }
+                                        let cues = state_rx.borrow().active_cues.values().cloned().collect();
 
                                         let ws_message = WsFeedback::Event(Box::new(BackendEvent::SyncState(SyncData { latency, cues})));
                                         if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
@@ -778,6 +825,7 @@ fn get_dirs_recursive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn mdns_hostname() {
         // without .local.
