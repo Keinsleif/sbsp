@@ -204,8 +204,7 @@ impl RemotePort {
                     if let WsFeedback::Error(error) = feedback {
                         return Err(ConnectError::Refused(error));
                     }
-                    if let Some(Received::FullState(state)) =
-                        session.on_feedback(feedback, clock())
+                    if let Some(Received::FullState(state)) = session.on_feedback(feedback, clock())
                     {
                         return Ok(*state);
                     }

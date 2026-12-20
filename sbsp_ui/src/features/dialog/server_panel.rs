@@ -277,18 +277,10 @@ fn row_view<'a>(panel: &Panel, index: usize, row: &Row) -> Element<'a, Message> 
         .style(button::danger)
         .on_press_maybe(editable.then_some(Message::Delete(index)));
 
-    row![
-        password,
-        read,
-        control,
-        edit,
-        generate,
-        info,
-        delete,
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center)
-    .into()
+    row![password, read, control, edit, generate, info, delete,]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 fn copy_field<'a>(label: String, value: &str, placeholder: String) -> Element<'a, Message> {

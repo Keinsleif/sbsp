@@ -230,8 +230,7 @@ pub async fn create_remote_backend(
                     if let WsFeedback::Error(error) = feedback {
                         return Err(ConnectError::Refused(error));
                     }
-                    if let Some(Received::FullState(state)) = session.on_feedback(feedback, now())
-                    {
+                    if let Some(Received::FullState(state)) = session.on_feedback(feedback, now()) {
                         return Ok(*state);
                     }
                 }
