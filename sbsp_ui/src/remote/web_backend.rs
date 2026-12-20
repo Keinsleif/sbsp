@@ -15,7 +15,6 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::Duration;
 
 use gloo_net::websocket::{Message, WebSocketError, futures::WebSocket};
 use gloo_timers::future::TimeoutFuture;
@@ -25,7 +24,7 @@ use iced::futures::{
     future::{self, Either, Shared},
 };
 use sbsp_backend::{
-    FullShowState, StateRequestError,
+    FullShowState,
     api::{
         FileList, Role, WsCommand, WsError, WsFeedback,
         client::ServiceEntry,
@@ -76,6 +75,15 @@ pub enum ConnectError {
 
     #[error("Protocol error: {0}")]
     Protocol(String),
+
+    #[error("The host did not send its state within the time allowed ({address})")]
+    StateTimeout { address: String },
+
+    #[error("Connection closed before the host sent its state")]
+    DisconnectedBeforeState,
+
+    #[error("The host refused to send its state: {0}")]
+    Refused(WsError),
 }
 
 impl From<HandshakeError> for ConnectError {
@@ -91,17 +99,13 @@ impl From<HandshakeError> for ConnectError {
 pub enum RemotePortConnectError {
     #[error("Error while connecting to server: {0}")]
     Connect(ConnectError),
-    #[error("Error while fetching FullState from server: {0}")]
-    FullStateFetch(StateRequestError),
 }
 
 impl From<&RemotePortConnectError> for Retry {
     fn from(value: &RemotePortConnectError) -> Self {
         use sbsp_backend::api::WsError;
 
-        let RemotePortConnectError::Connect(con_err) = value else {
-            return Retry::Later;
-        };
+        let RemotePortConnectError::Connect(con_err) = value;
         match con_err {
             ConnectError::AuthRejected(WsError::AuthenticationFailed) => Retry::GiveUp,
             ConnectError::AuthRejected(WsError::AuthenticationRateLimitExceeded) => {
@@ -191,15 +195,14 @@ impl RemotePort {
                     let message = read
                         .next()
                         .await
-                        .ok_or(StateRequestError::Disconnected)?
-                        .map_err(|_| StateRequestError::Disconnected)?;
+                        .ok_or(ConnectError::DisconnectedBeforeState)??;
                     let Message::Text(text) = message else {
                         continue;
                     };
                     let feedback = serde_json::from_str(&text)
-                        .map_err(|_| StateRequestError::Disconnected)?;
-                    if matches!(feedback, WsFeedback::Error(_)) {
-                        return Err(StateRequestError::Disconnected);
+                        .map_err(|e| ConnectError::Protocol(e.to_string()))?;
+                    if let WsFeedback::Error(error) = feedback {
+                        return Err(ConnectError::Refused(error));
                     }
                     if let Some(Received::FullState(state)) =
                         session.on_feedback(feedback, clock())
@@ -208,10 +211,12 @@ impl RemotePort {
                     }
                 }
             },
-            StateRequestError::Timeout(Duration::from_millis(STATE_TIMEOUT_MS as u64)),
+            ConnectError::StateTimeout {
+                address: address.clone(),
+            },
         )
         .await
-        .map_err(RemotePortConnectError::FullStateFetch)?;
+        .map_err(RemotePortConnectError::Connect)?;
 
         let (commands_tx, commands_rx) = mpsc::unbounded::<String>();
         let (events_tx, events_rx) = mpsc::unbounded::<BackendEvent>();

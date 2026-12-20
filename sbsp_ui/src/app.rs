@@ -143,6 +143,8 @@ const RATE_LIMITED_DELAY: Duration = Duration::from_secs(10);
 /// A lost connection that is being made again.
 #[cfg(client)]
 struct Reconnect {
+    /// Tells the loss apart from an earlier one whose try is still running.
+    id: u64,
     request: connect::Request,
     /// The tries made so far.
     attempt: u32,
@@ -325,6 +327,8 @@ pub struct State {
     /// Set while a lost connection is being made again.
     #[cfg(client)]
     reconnect: Option<Reconnect>,
+    #[cfg(client)]
+    reconnect_seq: u64,
     /// The browser has no fonts until they are fetched; nothing is drawn
     /// (it would be boxes) before then.
     #[cfg(target_arch = "wasm32")]
@@ -465,13 +469,14 @@ pub enum Message {
     /// The connection ended.
     #[cfg(client)]
     RemoteClosed,
-    /// Time to try to connect again.
+    /// Time to try to connect again. The number is the `Reconnect`'s `id`,
+    /// here and in the two that follow.
     #[cfg(client)]
-    ReconnectTick,
+    ReconnectTick(u64),
     #[cfg(client)]
-    Reconnected(Arc<RemotePort>, Box<FullShowState>),
+    Reconnected(u64, Arc<RemotePort>, Box<FullShowState>),
     #[cfg(client)]
-    ReconnectFailed(Retry, String),
+    ReconnectFailed(u64, Retry, String),
     /// Stop trying and go back to the connect screen.
     #[cfg(client)]
     ReconnectCancel,
@@ -704,6 +709,8 @@ impl State {
             #[cfg(client)]
             reconnect: None,
             #[cfg(client)]
+            reconnect_seq: 0,
+            #[cfg(client)]
             autoconnect,
             #[cfg(target_arch = "wasm32")]
             fonts_ready: false,
@@ -890,32 +897,34 @@ impl State {
             #[cfg(client)]
             Message::RemoteClosed => self.remote_lost(),
             #[cfg(client)]
-            Message::ReconnectTick => match &self.reconnect {
-                Some(reconnect) => {
+            Message::ReconnectTick(id) => match &self.reconnect {
+                Some(reconnect) if reconnect.id == id => {
                     let request = reconnect.request.clone();
                     Task::perform(
                         RemotePort::connect(request.address, request.password),
-                        |result| match result {
+                        move |result| match result {
                             Ok((port, state)) => {
-                                Message::Reconnected(Arc::new(port), Box::new(state))
+                                Message::Reconnected(id, Arc::new(port), Box::new(state))
                             }
-                            Err(e) => Message::ReconnectFailed((&e).into(), e.to_string()),
+                            Err(e) => Message::ReconnectFailed(id, (&e).into(), e.to_string()),
                         },
                     )
                 }
-                None => Task::none(),
+                _ => Task::none(),
             },
             #[cfg(client)]
-            Message::Reconnected(port, state) => {
-                if self.reconnect.is_some() {
+            Message::Reconnected(id, port, state) => {
+                if self.reconnect.as_ref().is_some_and(|r| r.id == id) {
                     self.remote_reconnected(port, *state)
                 } else {
-                    // Given up on while it was connecting.
+                    // Given up on, or for a loss that is over.
                     Task::perform(port.disconnect(), |()| Message::Nothing)
                 }
             }
             #[cfg(client)]
-            Message::ReconnectFailed(retry, message) => self.reconnect_failed(retry, message),
+            Message::ReconnectFailed(id, retry, message) => {
+                self.reconnect_failed(id, retry, message)
+            }
             #[cfg(client)]
             Message::ReconnectCancel => {
                 self.stop_reconnecting();
@@ -1176,7 +1185,7 @@ impl State {
             | Message::RemoteConnected(..)
             | Message::RemoteFailed(_)
             | Message::RemoteClosed
-            | Message::ReconnectTick
+            | Message::ReconnectTick(_)
             | Message::Reconnected(..)
             | Message::ReconnectFailed(..)
             | Message::ReconnectCancel
@@ -1228,7 +1237,11 @@ impl State {
             #[cfg(backend)]
             Message::BackendEvent(event) => self.handle_backend_event(event),
             #[cfg(backend)]
-            Message::BackendSnapshot(state) => self.apply_snapshot(*state, true),
+            Message::BackendSnapshot(state) => {
+                self.apply_snapshot(*state, true);
+                self.toasts
+                    .push(toast::Kind::Warning, fl!("notification-resynced"));
+            }
             #[cfg(feature = "host")]
             Message::HostSettingsImported(_) => {}
             #[cfg(client)]
@@ -2016,21 +2029,27 @@ impl State {
         self.file_picker = None;
         self.cue_drag = None;
         self.mobile_seek = None;
+        self.reconnect_seq += 1;
+        let id = self.reconnect_seq;
         self.reconnect = Some(Reconnect {
+            id,
             request,
             attempt: 0,
         });
-        Task::perform(platform::sleep(reconnect_delay(0)), |()| {
-            Message::ReconnectTick
+        Task::perform(platform::sleep(reconnect_delay(0)), move |()| {
+            Message::ReconnectTick(id)
         })
     }
 
     /// A try to connect again failed.
     #[cfg(client)]
-    fn reconnect_failed(&mut self, retry: Retry, message: String) -> Task<Message> {
+    fn reconnect_failed(&mut self, id: u64, retry: Retry, message: String) -> Task<Message> {
         let Some(reconnect) = &mut self.reconnect else {
             return Task::none();
         };
+        if reconnect.id != id {
+            return Task::none();
+        }
         log::warn!("Connecting again failed: {message}");
 
         if retry == Retry::GiveUp {
@@ -2047,7 +2066,7 @@ impl State {
             Retry::RateLimited => RATE_LIMITED_DELAY,
             _ => reconnect_delay(reconnect.attempt),
         };
-        Task::perform(platform::sleep(delay), |()| Message::ReconnectTick)
+        Task::perform(platform::sleep(delay), move |()| Message::ReconnectTick(id))
     }
 
     /// Stops making the connection again, and goes back to the connect
@@ -2073,6 +2092,7 @@ impl State {
         );
         self.reconnect = None;
         self.disconnecting = false;
+        self.assets.clear();
         self.apply_snapshot(state, false);
         self.ui.set_role(Some(port.role()));
         let closed = port.closed();
@@ -2094,6 +2114,7 @@ impl State {
     fn apply_snapshot(&mut self, state: FullShowState, is_resync: bool) {
         self.live
             .apply_snapshot(state, time::stamp(Instant::now()), is_resync);
+        self.assets.forget_requests();
         self.assets_stale = true;
 
         let lock = self.preferences.general.lock_cursor_to_selection;
@@ -2126,7 +2147,7 @@ impl State {
         self.backend = None;
         self.file_picker = None;
         self.live = LiveShowState::new();
-        self.assets.clear();
+        self.assets.reset();
         self.ui.reset_selected();
         self.ui.expanded_rows.clear();
         self.ui.playback_cursor = None;

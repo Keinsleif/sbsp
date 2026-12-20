@@ -55,6 +55,9 @@ pub enum ConnectError {
     #[error("Connection closed before the host sent its state")]
     DisconnectedBeforeState,
 
+    #[error("The host refused to send its state: {0}")]
+    Refused(WsError),
+
     #[error("Protocol error during handshake: {reason}")]
     Protocol {
         reason: String,
@@ -145,7 +148,7 @@ pub async fn create_remote_backend(
     address: String,
     password: Option<String>,
 ) -> Result<ConnectionHandles, ConnectError> {
-    let (event_tx, event_rx) = broadcast::channel::<ClientEvent>(32);
+    let (event_tx, event_rx) = broadcast::channel::<ClientEvent>(256);
     let (model_tx, mut model_rx) = mpsc::channel::<ModelCommand>(32);
     let (controller_tx, mut controller_rx) = mpsc::channel::<ControllerCommand>(32);
     let (asset_tx, mut asset_rx) = mpsc::channel::<AssetProcessorCommand>(32);
@@ -224,6 +227,9 @@ pub async fn create_remote_backend(
                 Message::Text(text) => {
                     let feedback =
                         serde_json::from_str::<WsFeedback>(&text).map_err(ConnectError::parse)?;
+                    if let WsFeedback::Error(error) = feedback {
+                        return Err(ConnectError::Refused(error));
+                    }
                     if let Some(Received::FullState(state)) = session.on_feedback(feedback, now())
                     {
                         return Ok(*state);
