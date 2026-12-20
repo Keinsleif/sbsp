@@ -25,18 +25,6 @@ pub use link::EventSource;
 #[cfg(backend)]
 pub use link::Link;
 
-/// What a [`Link`]'s event subscription yields.
-#[cfg(backend)]
-#[derive(Debug, Clone)]
-pub enum LinkEvent {
-    Event(sbsp_backend::event::BackendEvent),
-    /// The host's state as it is, to replace what the UI keeps of the show.
-    /// It comes after events were dropped (the subscriber fell behind), when
-    /// what the UI keeps is no longer known to be right. On a remote it
-    /// arrives among the events, where the host put it.
-    Snapshot(Box<sbsp_backend::FullShowState>),
-}
-
 /// The backend the app talks to: the host's own, or the one a remote is
 /// connected to. Everything the two share is on [`Link`], which this
 /// derefs to; what only one has is reached through `host()` / `remote()`.

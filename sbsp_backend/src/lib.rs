@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "backend")]
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 
 #[cfg(feature = "backend")]
 use crate::{
@@ -46,8 +46,7 @@ pub struct FullShowState {
 }
 
 impl FullShowState {
-    /// What a connection that may not read the show starts from: nothing
-    /// (the host sends it no state and no events).
+    /// A show with nothing in it.
     pub fn empty() -> Self {
         Self {
             project_status: ProjectStatus::Unsaved,
@@ -73,10 +72,6 @@ pub struct BackendAudioSettings {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StateRequestError {
-    #[error("Backend connection is already closed")]
-    Disconnected,
-    #[error("Host did not respond within {0:?}")]
-    Timeout(std::time::Duration),
     #[error("This handle's snapshot comes through the event stream, not as a return value")]
     NotLocal,
 }
@@ -89,9 +84,9 @@ pub struct BackendHandle {
     pub controller_handle: CueControllerHandle,
     pub level_meter: Option<SharedLevel>,
     request_state_sync_tx: mpsc::Sender<()>,
-    /// The host's (in-process) way to get its state: a task that reads the
-    /// show answers each request itself. A remote's handle has none.
-    request_full_state_tx: Option<mpsc::Sender<oneshot::Sender<FullShowState>>>,
+    /// The playback state, for the host's own handle to read its state
+    /// with. A remote's handle has none.
+    state_rx: Option<watch::Receiver<ShowState>>,
     /// A remote's way to ask the host for its state, which then comes back
     /// among the events (`ClientEvent::Snapshot`). The host's own handle
     /// has none.
@@ -122,18 +117,17 @@ impl BackendHandle {
 
     /// The host's state as it is now, for the host's own UI (a remote's
     /// comes through the events, see [`Self::request_resync`]).
-    pub async fn get_full_state(&self) -> Result<FullShowState, StateRequestError> {
-        let Some(request_full_state_tx) = &self.request_full_state_tx else {
+    ///
+    /// `events` is the subscription the state is to be followed by: what it
+    /// holds by the time the state is read is dropped, as the state has it.
+    pub async fn get_full_state(
+        &self,
+        events: &mut broadcast::Receiver<BackendEvent>,
+    ) -> Result<FullShowState, StateRequestError> {
+        let Some(state_rx) = &self.state_rx else {
             return Err(StateRequestError::NotLocal);
         };
-        let (request_responder_tx, request_responder_rx) = oneshot::channel();
-        request_full_state_tx
-            .send(request_responder_tx)
-            .await
-            .map_err(|_| StateRequestError::Disconnected)?;
-        request_responder_rx
-            .await
-            .map_err(|_| StateRequestError::Disconnected)
+        Ok(read_full_state(&self.model_handle, state_rx, events).await)
     }
 
     /// Asks the host for its state again, after events were dropped on the
@@ -226,8 +220,6 @@ pub fn start_backend(
 
     let request_state_sync_tx = handle_state_sync(state_rx.clone(), event_tx.clone());
 
-    let request_full_state_tx = handle_full_state(model_handle.clone(), state_rx.clone());
-
     Ok((
         BackendHandle {
             model_handle,
@@ -235,7 +227,7 @@ pub fn start_backend(
             controller_handle,
             level_meter,
             request_state_sync_tx,
-            request_full_state_tx: Some(request_full_state_tx),
+            state_rx: Some(state_rx.clone()),
             request_resync_tx: None,
             level_stream_tx: None,
         },
@@ -272,28 +264,31 @@ fn handle_state_sync(
     sender
 }
 
+/// The show as it is now, for a subscriber that follows it by events.
+///
+/// What the subscriber is sent after this is the events that come after it,
+/// and none that this already holds: the locks the model is changed under are
+/// taken first, so a change that is under way is finished, and its event is
+/// out (the model's events are sent before its locks are let go); then what
+/// the subscription has gathered up to here is dropped, since all of it is
+/// in what is read next. (An event sent between this and the reading of the
+/// playback state is let through; it is told again by the next sync.)
 #[cfg(feature = "backend")]
-fn handle_full_state(
-    model_handle: ShowModelHandle,
-    state_rx: watch::Receiver<ShowState>,
-) -> mpsc::Sender<oneshot::Sender<FullShowState>> {
-    let (request_full_state_tx, mut request_full_state_rx) =
-        mpsc::channel::<oneshot::Sender<FullShowState>>(8);
+pub(crate) async fn read_full_state(
+    model_handle: &ShowModelHandle,
+    state_rx: &watch::Receiver<ShowState>,
+    events: &mut broadcast::Receiver<BackendEvent>,
+) -> FullShowState {
+    // The order of the locks everywhere in the manager: the project status,
+    // then the model.
+    let project_status = model_handle.get_project_state().await;
+    let show_model = model_handle.read().await;
 
-    tokio::spawn(async move {
-        while let Some(responder) = request_full_state_rx.recv().await {
-            if responder
-                .send(FullShowState {
-                    project_status: model_handle.get_project_state().await.clone(),
-                    show_model: model_handle.read().await.clone(),
-                    show_state: state_rx.borrow().clone(),
-                })
-                .is_err()
-            {
-                log::error!("error on responding full show state.");
-                break;
-            }
-        }
-    });
-    request_full_state_tx
+    while let Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) = events.try_recv() {}
+
+    FullShowState {
+        project_status: project_status.clone(),
+        show_model: show_model.clone(),
+        show_state: state_rx.borrow().clone(),
+    }
 }

@@ -398,7 +398,7 @@ pub async fn create_remote_backend(
             },
             level_meter: Some(level),
             request_state_sync_tx,
-            request_full_state_tx: None,
+            state_rx: None,
             request_resync_tx: Some(request_resync_tx),
             level_stream_tx: Some(level_stream_tx),
         },

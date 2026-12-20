@@ -75,8 +75,8 @@ impl HostPort {
     pub async fn start(
         settings_rx: watch::Receiver<BackendSettings>,
     ) -> anyhow::Result<(Self, FullShowState)> {
-        let (handle, state_rx, event_tx, event_rx) = start_backend(settings_rx, true)?;
-        let full_state = handle.get_full_state().await?;
+        let (handle, state_rx, event_tx, mut event_rx) = start_backend(settings_rx, true)?;
+        let full_state = handle.get_full_state(&mut event_rx).await?;
 
         let port = Self {
             link: Link::new(handle, EventSource::Host(event_rx), 0),

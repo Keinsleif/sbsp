@@ -9,7 +9,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::LinkEvent;
 use sbsp_backend::{
     BackendHandle, api::client::ClientEvent, controller::ControllerCommand, event::BackendEvent,
     manager::ModelCommand,
@@ -129,7 +128,7 @@ impl Link {
     /// (recomputed) from `subscription()` on every call: `Source`'s `Hash`
     /// impl is a constant, so iced treats every call as the same logical
     /// subscription and only spawns the listener once.
-    pub fn events(&self) -> iced::Subscription<LinkEvent> {
+    pub fn events(&self) -> iced::Subscription<ClientEvent> {
         struct Source(Arc<Mutex<Option<EventSource>>>, u64, BackendHandle);
 
         // Deliberately hashes the connection's number rather than the
@@ -157,45 +156,30 @@ impl Link {
 
                     match source {
                         EventSource::Host(mut rx) => loop {
-                            match rx.recv().await {
-                                Ok(event) => {
-                                    if output.send(LinkEvent::Event(event)).await.is_err() {
-                                        break;
-                                    }
-                                }
+                            let event = match rx.recv().await {
+                                Ok(event) => ClientEvent::Event(event),
                                 Err(broadcast::error::RecvError::Closed) => break,
                                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
                                     log::warn!(
                                         "Backend event subscriber lagged, skipped {skipped} events"
                                     );
-                                    // The show is in this process: read it as it is.
-                                    match handle.get_full_state().await {
-                                        Ok(state) => {
-                                            if output
-                                                .send(LinkEvent::Snapshot(Box::new(state)))
-                                                .await
-                                                .is_err()
-                                            {
-                                                break;
-                                            }
-                                        }
+                                    match handle.get_full_state(&mut rx).await {
+                                        Ok(state) => ClientEvent::Snapshot(Box::new(state)),
                                         Err(e) => {
                                             log::warn!("Could not read the show after lag: {e}");
                                             break;
                                         }
                                     }
                                 }
+                            };
+                            if output.send(event).await.is_err() {
+                                break;
                             }
                         },
                         EventSource::Remote(mut rx) => loop {
                             match rx.recv().await {
-                                Ok(ClientEvent::Event(event)) => {
-                                    if output.send(LinkEvent::Event(event)).await.is_err() {
-                                        break;
-                                    }
-                                }
-                                Ok(ClientEvent::Snapshot(state)) => {
-                                    if output.send(LinkEvent::Snapshot(state)).await.is_err() {
+                                Ok(event) => {
+                                    if output.send(event).await.is_err() {
                                         break;
                                     }
                                 }
@@ -205,8 +189,7 @@ impl Link {
                                         "Backend event subscriber lagged, skipped {skipped} events"
                                     );
                                     // The host's answer comes among the events, so
-                                    // reading goes on. If this snapshot is itself
-                                    // dropped, the lag shows again and asks again.
+                                    // reading goes on.
                                     handle.request_resync().await;
                                 }
                             }

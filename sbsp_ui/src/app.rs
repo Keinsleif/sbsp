@@ -45,7 +45,7 @@ use sbsp_backend::controller::ControllerCommand;
 use sbsp_backend::manager::ModelCommand;
 use sbsp_backend::model::cue::audio::Decibels;
 #[cfg(backend)]
-use sbsp_backend::{FullShowState, event::BackendEvent};
+use sbsp_backend::{FullShowState, api::client::ClientEvent, event::BackendEvent};
 
 #[cfg(backend)]
 use crate::domain::cursor::{CueEvent, CursorMove, advance};
@@ -75,7 +75,7 @@ use crate::features::dialog::update::Stage;
 #[cfg(feature = "host")]
 use crate::host::backend::HostPort;
 #[cfg(backend)]
-use crate::port::{LinkEvent, Port};
+use crate::port::Port;
 #[cfg(client)]
 use crate::remote::backend::RemotePort;
 
@@ -486,7 +486,7 @@ pub enum Message {
     #[cfg(backend)]
     BackendEvent(BackendEvent),
     /// The host's state, sent after events were dropped on the way to the
-    /// UI (see `LinkEvent::Snapshot`).
+    /// UI (see `ClientEvent::Snapshot`).
     #[cfg(backend)]
     BackendSnapshot(Box<FullShowState>),
     #[cfg(backend)]
@@ -3464,8 +3464,8 @@ impl State {
             .as_ref()
             .map(|backend| {
                 backend.events().map(|event| match event {
-                    LinkEvent::Event(event) => Message::BackendEvent(event),
-                    LinkEvent::Snapshot(state) => Message::BackendSnapshot(state),
+                    ClientEvent::Event(event) => Message::BackendEvent(event),
+                    ClientEvent::Snapshot(state) => Message::BackendSnapshot(state),
                 })
             })
             .unwrap_or(Subscription::none());

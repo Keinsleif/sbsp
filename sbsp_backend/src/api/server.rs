@@ -40,6 +40,7 @@ use crate::{
         ModelCommand,
         project::{ProjectStatus, ProjectType},
     },
+    read_full_state,
 };
 
 const SMOOTH_FACTOR: f64 = 0.2;
@@ -244,33 +245,16 @@ fn extract_client_ip(headers: &HeaderMap) -> Option<String> {
     None
 }
 
-/// The show as it is now, for a client that follows it by events.
-///
-/// What the client is sent after this is the events that come after it, and
-/// none that this already holds: the locks the model is changed under are
-/// taken first, so a change that is under way is finished, and its event is
-/// out (the model's events are sent before its locks are let go); then what
-/// the client's subscription has gathered up to here is dropped, since all
-/// of it is in what is read next. (An event sent between this and the
-/// reading of the playback state is let through; it is told again by the
-/// next sync.)
 async fn full_show_state(
     state: &ApiState,
     event_rx: &mut broadcast::Receiver<BackendEvent>,
 ) -> FullShowState {
-    let model_handle = &state.backend_handle.model_handle;
-    // The order of the locks everywhere in the manager: the project status,
-    // then the model.
-    let project_status = model_handle.get_project_state().await;
-    let show_model = model_handle.read().await;
-
-    while let Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) = event_rx.try_recv() {}
-
-    FullShowState {
-        project_status: project_status.clone(),
-        show_model: show_model.clone(),
-        show_state: state.state_rx.borrow().clone(),
-    }
+    read_full_state(
+        &state.backend_handle.model_handle,
+        &state.state_rx,
+        event_rx,
+    )
+    .await
 }
 
 async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
