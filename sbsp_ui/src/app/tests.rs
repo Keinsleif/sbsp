@@ -186,7 +186,7 @@ fn transport_buttons_show_outside_view_mode_only() {
     let mut state = new_state();
     state
         .ui
-        .set_permission(sbsp_backend::api::Permissions::all());
+        .set_role(Some(sbsp_backend::api::Role::FULL));
     assert!(state.show_controls(), "shown in edit mode");
 
     state.ui.set_mode(Mode::View);
@@ -199,7 +199,7 @@ fn hide_controls_setting_hides_the_transport_buttons() {
     let mut state = new_state();
     state
         .ui
-        .set_permission(sbsp_backend::api::Permissions::all());
+        .set_role(Some(sbsp_backend::api::Role::FULL));
     state.preferences.appearance.hide_controls = true;
 
     assert!(!state.show_controls());
@@ -232,7 +232,7 @@ fn selecting_a_mode_switches_it_when_allowed() {
     // Without the `host` feature a state starts with no permissions.
     state
         .ui
-        .set_permission(sbsp_backend::api::Permissions::all());
+        .set_role(Some(sbsp_backend::api::Role::FULL));
     assert_eq!(state.ui.mode, Mode::Edit);
 
     let _ = state.update(Message::StatusBar(status_bar::Message::ModeSelected(
@@ -249,7 +249,7 @@ fn hotkeys_that_move_the_selection_still_work_in_view_mode() {
     let (mut state, ids) = populated_state();
     state
         .ui
-        .set_permission(sbsp_backend::api::Permissions::all());
+        .set_role(Some(sbsp_backend::api::Role::FULL));
     state.ui.set_mode(Mode::View);
     state.ui.set_selected(ids[0], false);
 
@@ -331,13 +331,13 @@ fn shell_skeleton_renders_the_footer_count() {
 #[test]
 #[serial]
 fn the_phone_layout_has_its_screens_and_the_controls_only_with_the_permission() {
-    use sbsp_backend::api::Permissions;
+    use sbsp_backend::api::Role;
 
     let mut state = new_state();
     // With every permission all three screens are offered.
     state
         .ui
-        .set_permission(Permissions::READ | Permissions::CONTROL | Permissions::EDIT);
+        .set_role(Some(Role::FULL));
     let mut ui = iced_test::simulator(state.mobile_view(false));
     assert!(ui.find(fl!("main-mobile-list").as_str()).is_ok());
     assert!(ui.find(fl!("main-mobile-controls").as_str()).is_ok());
@@ -349,7 +349,7 @@ fn the_phone_layout_has_its_screens_and_the_controls_only_with_the_permission() 
     let _ = state.mobile_view(false);
 
     // Without the permission the controls are gone, and so is the choice.
-    state.ui.set_permission(Permissions::READ);
+    state.ui.set_role(Some(Role::READ_ONLY));
     let mut ui = iced_test::simulator(state.mobile_view(false));
     assert!(ui.find(fl!("main-mobile-controls").as_str()).is_err());
     assert!(ui.find(fl!("main-mobile-list").as_str()).is_ok());
@@ -428,7 +428,7 @@ fn a_seek_from_the_viewer_is_ignored_in_view_mode() {
     let mut state = new_state();
     state
         .ui
-        .set_permission(sbsp_backend::api::Permissions::all());
+        .set_role(Some(sbsp_backend::api::Role::FULL));
     let _ = state.update(Message::StatusBar(status_bar::Message::ModeSelected(
         Mode::View,
     )));
@@ -581,7 +581,7 @@ fn editing_state() -> (State, [Uuid; 3]) {
     let (mut state, ids) = populated_state();
     state
         .ui
-        .set_permission(sbsp_backend::api::Permissions::all());
+        .set_role(Some(sbsp_backend::api::Role::FULL));
     state.ui.set_mode(Mode::Edit);
     (state, ids)
 }
@@ -1483,7 +1483,7 @@ fn server_options() -> sbsp_backend::api::ApiServerOptions {
         discoverry: None,
         auth_map: vec![sbsp_backend::api::PermissionInfo {
             password: "pw".to_owned(),
-            permission: sbsp_backend::api::Permissions::READ,
+            role: sbsp_backend::api::Role::READ_ONLY,
         }],
         trust_ip_headers: false,
     }

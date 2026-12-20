@@ -27,7 +27,7 @@ use iced::futures::{
 use sbsp_backend::{
     FullShowState, StateRequestError,
     api::{
-        FileList, Permissions, WsCommand, WsError, WsFeedback,
+        FileList, Role, WsCommand, WsError, WsFeedback,
         client::ServiceEntry,
         session::{Handshake, HandshakeError, HandshakeStep, Received, Session},
     },
@@ -116,7 +116,7 @@ impl From<&RemotePortConnectError> for Retry {
 pub struct RemotePort {
     link: Link,
     address: String,
-    permission: Permissions,
+    role: Role,
     files: Handoff<Vec<FileList>>,
     disconnect_tx: mpsc::UnboundedSender<()>,
     closed: Shared<oneshot::Receiver<()>>,
@@ -169,7 +169,7 @@ impl RemotePort {
                                 })?;
                                 write.send(Message::Text(text)).await?;
                             }
-                            HandshakeStep::Done(permission) => return Ok(permission),
+                            HandshakeStep::Done(role) => return Ok(role),
                         }
                     }
                 },
@@ -180,45 +180,38 @@ impl RemotePort {
             .await
         };
 
-        let permission = auth_fn.await.map_err(RemotePortConnectError::Connect)?;
+        let role = auth_fn.await.map_err(RemotePortConnectError::Connect)?;
 
-        // The host sends its state without being asked, right after
-        // authenticating, to a connection that may read it. One that may
-        // not is sent none, and can still send commands.
-        let mut session = Session::new(permission, clock());
-        let state = if session.expects_state() {
-            with_timeout(
-                STATE_TIMEOUT_MS,
-                async {
-                    loop {
-                        let message = read
-                            .next()
-                            .await
-                            .ok_or(StateRequestError::Disconnected)?
-                            .map_err(|_| StateRequestError::Disconnected)?;
-                        let Message::Text(text) = message else {
-                            continue;
-                        };
-                        let feedback = serde_json::from_str(&text)
-                            .map_err(|_| StateRequestError::Disconnected)?;
-                        if matches!(feedback, WsFeedback::Error(_)) {
-                            return Err(StateRequestError::Disconnected);
-                        }
-                        // Events before the snapshot are older than it.
-                        if let Some(Received::FullState(state)) =
-                            session.on_feedback(feedback, clock())
-                        {
-                            return Ok(*state);
-                        }
+        // The host sends its full state first, before anything else.
+        let mut session = Session::new(clock());
+        let state = with_timeout(
+            STATE_TIMEOUT_MS,
+            async {
+                loop {
+                    let message = read
+                        .next()
+                        .await
+                        .ok_or(StateRequestError::Disconnected)?
+                        .map_err(|_| StateRequestError::Disconnected)?;
+                    let Message::Text(text) = message else {
+                        continue;
+                    };
+                    let feedback = serde_json::from_str(&text)
+                        .map_err(|_| StateRequestError::Disconnected)?;
+                    if matches!(feedback, WsFeedback::Error(_)) {
+                        return Err(StateRequestError::Disconnected);
                     }
-                },
-                StateRequestError::Timeout(Duration::from_millis(STATE_TIMEOUT_MS as u64)),
-            )
-            .await
-            .map_err(RemotePortConnectError::FullStateFetch)?
-        } else {
-            FullShowState::empty()
-        };
+                    if let Some(Received::FullState(state)) =
+                        session.on_feedback(feedback, clock())
+                    {
+                        return Ok(*state);
+                    }
+                }
+            },
+            StateRequestError::Timeout(Duration::from_millis(STATE_TIMEOUT_MS as u64)),
+        )
+        .await
+        .map_err(RemotePortConnectError::FullStateFetch)?;
 
         let (commands_tx, commands_rx) = mpsc::unbounded::<String>();
         let (events_tx, events_rx) = mpsc::unbounded::<BackendEvent>();
@@ -227,9 +220,7 @@ impl RemotePort {
         let (closed_tx, closed_rx) = oneshot::channel::<()>();
         let level = Arc::new(Levels::default());
 
-        // The state above is as it was when the host made it. Where the
-        // cues are now follows from the sync the host answers this with.
-        for command in session.initial_commands() {
+        for command in Session::initial_commands() {
             if let Ok(text) = serde_json::to_string(&command) {
                 let _ = commands_tx.unbounded_send(text);
             }
@@ -251,7 +242,7 @@ impl RemotePort {
         let port = Self {
             link: Link::new(commands_tx, events_rx, level, id),
             address,
-            permission,
+            role,
             files: Arc::new(Mutex::new(Some(files_rx))),
             disconnect_tx,
             closed: closed_rx.shared(),
@@ -260,8 +251,8 @@ impl RemotePort {
     }
 
     /// What the host lets this connection do.
-    pub fn permission(&self) -> Permissions {
-        self.permission
+    pub fn role(&self) -> Role {
+        self.role
     }
 
     pub fn address(&self) -> &str {

@@ -15,7 +15,7 @@ use crate::api::{
 };
 use crate::{
     BackendHandle, FullShowState,
-    api::Permissions,
+    api::Role,
     asset_processor::{AssetProcessorCommand, AssetProcessorHandle},
     controller::{ControllerCommand, CueControllerHandle},
     engine::audio_engine::level_meter::SharedLevel,
@@ -28,7 +28,7 @@ type ConnectionHandles = (
     broadcast::Receiver<ClientEvent>,
     FileListHandle,
     mpsc::Sender<()>,
-    Permissions,
+    Role,
     FullShowState,
 );
 
@@ -177,7 +177,7 @@ pub async fn create_remote_backend(
     })??;
 
     let mut handshake = Handshake::new(password);
-    let permission = tokio::time::timeout(AUTH_TIMEOUT, async {
+    let role = tokio::time::timeout(AUTH_TIMEOUT, async {
         loop {
             let message = websocket
                 .try_next()
@@ -194,7 +194,7 @@ pub async fn create_remote_backend(
                                 serde_json::to_string(&command).map_err(ConnectError::parse)?;
                             websocket.send(Message::Text(payload.into())).await?;
                         }
-                        HandshakeStep::Done(permission) => return Ok(permission),
+                        HandshakeStep::Done(role) => return Ok(role),
                     }
                 }
                 Message::Close { .. } => return Err(ConnectError::DisconnectedDuringAuth),
@@ -210,50 +210,39 @@ pub async fn create_remote_backend(
 
     let clock_origin = std::time::Instant::now();
     let now = move || Timestamp::from_duration(clock_origin.elapsed());
-    let mut session = Session::new(permission, now());
+    let mut session = Session::new(now());
 
-    // The host sends its state without being asked, right after
-    // authenticating, to a connection that may read it, and nothing before
-    // it. A connection that may not read has none to wait for, and can
-    // still send commands.
-    let full_state = if session.expects_state() {
-        let state = tokio::time::timeout(FULL_STATE_TIMEOUT, async {
-            loop {
-                let message = websocket
-                    .try_next()
-                    .await?
-                    .ok_or(ConnectError::DisconnectedBeforeState)?;
-                session.received(now());
-                match message {
-                    Message::Text(text) => {
-                        let feedback = serde_json::from_str::<WsFeedback>(&text)
-                            .map_err(ConnectError::parse)?;
-                        if let Some(Received::FullState(state)) =
-                            session.on_feedback(feedback, now())
-                        {
-                            return Ok(*state);
-                        }
+    // The host sends its full state first, before anything else.
+    let full_state = tokio::time::timeout(FULL_STATE_TIMEOUT, async {
+        loop {
+            let message = websocket
+                .try_next()
+                .await?
+                .ok_or(ConnectError::DisconnectedBeforeState)?;
+            session.received(now());
+            match message {
+                Message::Text(text) => {
+                    let feedback =
+                        serde_json::from_str::<WsFeedback>(&text).map_err(ConnectError::parse)?;
+                    if let Some(Received::FullState(state)) = session.on_feedback(feedback, now())
+                    {
+                        return Ok(*state);
                     }
-                    Message::Close { .. } => return Err(ConnectError::DisconnectedBeforeState),
-                    _ => {}
                 }
-            }
-        })
-        .await
-        .map_err(|_| ConnectError::StateTimeout {
-            address: address.clone(),
-        })??;
-        // The state is as it was when the host made it. Where the cues are
-        // now follows from the sync the host answers this with.
-        for command in session.initial_commands() {
-            if !send_command(&mut websocket, &command).await {
-                return Err(ConnectError::DisconnectedBeforeState);
+                Message::Close { .. } => return Err(ConnectError::DisconnectedBeforeState),
+                _ => {}
             }
         }
-        state
-    } else {
-        FullShowState::empty()
-    };
+    })
+    .await
+    .map_err(|_| ConnectError::StateTimeout {
+        address: address.clone(),
+    })??;
+    for command in Session::initial_commands() {
+        if !send_command(&mut websocket, &command).await {
+            return Err(ConnectError::DisconnectedBeforeState);
+        }
+    }
 
     tokio::spawn(async move {
         // Since when a requested snapshot has been awaited.
@@ -366,9 +355,8 @@ pub async fn create_remote_backend(
                 }
                 Some(_) = request_resync_rx.recv() => {
                     // One request at a time: the answer to the one on its way
-                    // is as new as a second would get. Without `READ`, the host
-                    // has no state to give.
-                    if resync_since.is_none() && permission.contains(Permissions::READ) {
+                    // is as new as a second would get.
+                    if resync_since.is_none() {
                         resync_since = Some(std::time::Instant::now());
                         if !send_command(&mut websocket, &WsCommand::RequestFullShowState).await {
                             break;
@@ -411,7 +399,7 @@ pub async fn create_remote_backend(
         event_rx,
         asset_list_handle,
         shutdown_tx,
-        permission,
+        role,
         full_state,
     ))
 }

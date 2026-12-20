@@ -15,7 +15,7 @@ use std::time::Duration;
 use crate::{
     FullShowState,
     api::{
-        FileList, Permissions, WsCommand, WsError, WsFeedback,
+        FileList, Role, WsCommand, WsError, WsFeedback,
         auth::{generate_authentication_string, generate_secret},
     },
     event::{BackendError, BackendEvent},
@@ -43,8 +43,8 @@ pub enum HandshakeStep {
     Wait,
     /// Send this, then wait for the next message.
     Send(WsCommand),
-    /// Authenticated with these permissions; the handshake is over.
-    Done(Permissions),
+    /// Authenticated with this role; the handshake is over.
+    Done(Role),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,36 +105,18 @@ pub enum Received {
 /// An authenticated connection: classifies what arrives and watches for
 /// silence.
 pub struct Session {
-    permission: Permissions,
     last_received: Timestamp,
 }
 
 impl Session {
-    pub fn new(permission: Permissions, now: Timestamp) -> Self {
-        Self {
-            permission,
-            last_received: now,
-        }
+    pub fn new(now: Timestamp) -> Self {
+        Self { last_received: now }
     }
 
-    pub fn permission(&self) -> Permissions {
-        self.permission
-    }
-
-    /// Whether the host pushes the full state first. Without `READ` it
-    /// does not, and the client starts from an empty state.
-    pub fn expects_state(&self) -> bool {
-        self.permission.contains(Permissions::READ)
-    }
-
-    /// What to send once the full state (or, without `READ`, nothing) is in:
-    /// the host's playback state, to correct the client's own.
-    pub fn initial_commands(&self) -> Vec<WsCommand> {
-        if self.expects_state() {
-            vec![WsCommand::RequestSyncState]
-        } else {
-            Vec::new()
-        }
+    /// What to send once the host's full state is in: its playback state,
+    /// to correct the client's own.
+    pub fn initial_commands() -> Vec<WsCommand> {
+        vec![WsCommand::RequestSyncState]
     }
 
     /// Notes that something arrived (a text frame, a ping, anything). Call
@@ -213,13 +195,13 @@ mod tests {
 
         let step = handshake
             .on_feedback(WsFeedback::Authenticated {
-                perm: Permissions::READ | Permissions::CONTROL,
+                perm: Role::new(true, false),
             })
             .ok()
             .unwrap();
         assert!(matches!(
             step,
-            HandshakeStep::Done(perm) if perm == (Permissions::READ | Permissions::CONTROL)
+            HandshakeStep::Done(role) if role == Role::new(true, false)
         ));
     }
 
@@ -271,22 +253,16 @@ mod tests {
     }
 
     #[test]
-    fn a_session_expects_the_state_only_with_read() {
-        let reader = Session::new(Permissions::READ, at(0));
-        assert!(reader.expects_state());
+    fn a_session_starts_by_asking_for_the_playback_state() {
         assert!(matches!(
-            reader.initial_commands().as_slice(),
+            Session::initial_commands().as_slice(),
             [WsCommand::RequestSyncState]
         ));
-
-        let controller = Session::new(Permissions::CONTROL, at(0));
-        assert!(!controller.expects_state());
-        assert!(controller.initial_commands().is_empty());
     }
 
     #[test]
     fn a_session_passes_the_messages_through() {
-        let mut session = Session::new(Permissions::READ, at(0));
+        let mut session = Session::new(at(0));
 
         assert!(matches!(
             session.on_feedback(
@@ -313,7 +289,7 @@ mod tests {
             (WsError::AuthenticationRateLimitExceeded, 2),
             (WsError::PermissionDenied, 3),
         ];
-        let mut session = Session::new(Permissions::READ, at(0));
+        let mut session = Session::new(at(0));
         for (error, expected_id) in cases {
             let received = session.on_feedback(WsFeedback::Error(error), at(1));
             let Some(Received::Event(event)) = received else {
@@ -330,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_session_is_idle_after_the_timeout_of_silence() {
-        let session = Session::new(Permissions::READ, at(10));
+        let session = Session::new(at(10));
         assert!(!session.is_idle(at(10 + 25)));
         assert!(session.is_idle(at(10 + 26)));
         assert_eq!(session.until_idle(at(10 + 20)), Duration::from_secs(5));
@@ -339,7 +315,7 @@ mod tests {
 
     #[test]
     fn anything_received_postpones_the_idle_timeout() {
-        let mut session = Session::new(Permissions::READ, at(0));
+        let mut session = Session::new(at(0));
         session.received(at(20));
         assert!(!session.is_idle(at(40)));
         session.on_feedback(WsFeedback::AssetList(Vec::new()), at(40));

@@ -11,7 +11,6 @@ pub mod session;
 
 pub use file_list::FileList;
 
-use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
@@ -20,43 +19,80 @@ use crate::{
     event::BackendEvent, manager::ModelCommand,
 };
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
-pub struct Permissions(u8);
+/// What a password allows. Every role can read; it may also control the
+/// playback and edit the show, independently.
+///
+/// On the wire it is the bit set read = 1, control = 2, edit = 4.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(into = "u8", try_from = "u8")]
+pub struct Role {
+    control: bool,
+    edit: bool,
+}
 
-bitflags! {
-    impl Permissions: u8 {
-        const READ = 0b0001;
-        const CONTROL = 0b0010;
-        const EDIT = 0b0100;
+impl Role {
+    pub const READ_ONLY: Self = Self::new(false, false);
+    pub const FULL: Self = Self::new(true, true);
+
+    pub const fn new(control: bool, edit: bool) -> Self {
+        Self { control, edit }
+    }
+
+    pub const fn can_control(self) -> bool {
+        self.control
+    }
+
+    pub const fn can_edit(self) -> bool {
+        self.edit
+    }
+
+    pub const fn with_control(self, control: bool) -> Self {
+        Self { control, ..self }
+    }
+
+    pub const fn with_edit(self, edit: bool) -> Self {
+        Self { edit, ..self }
     }
 }
 
-impl FromStr for Permissions {
+impl From<Role> for u8 {
+    fn from(role: Role) -> Self {
+        1 | (u8::from(role.control) << 1) | (u8::from(role.edit) << 2)
+    }
+}
+
+impl TryFrom<u8> for Role {
+    type Error = String;
+
+    fn try_from(bits: u8) -> Result<Self, Self::Error> {
+        if bits & 0b111 == 0 {
+            return Err("No permissions are specified".to_string());
+        }
+        Ok(Self::new(bits & 0b010 != 0, bits & 0b100 != 0))
+    }
+}
+
+impl FromStr for Role {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let mut perms = Self::empty();
+        let mut bits = 0u8;
 
         for item in s.split(',') {
             match item.trim().to_lowercase().as_str() {
-                "read" | "r" => perms |= Self::READ,
-                "control" | "c" => perms |= Self::CONTROL,
-                "edit" | "e" => perms |= Self::EDIT,
+                "read" | "r" => bits |= 0b001,
+                "control" | "c" => bits |= 0b010,
+                "edit" | "e" => bits |= 0b100,
                 other => {
-                    if let Ok(num) = other.parse::<u8>() {
-                        perms |= Self::from_bits_truncate(num);
-                    } else {
-                        return Err(format!("Invalid permission specifier: '{other}'"));
-                    }
+                    let num = other
+                        .parse::<u8>()
+                        .map_err(|_| format!("Invalid permission specifier: '{other}'"))?;
+                    bits |= num;
                 }
             }
         }
 
-        if perms.is_empty() {
-            return Err("No permissions are specified".to_string());
-        }
-
-        Ok(perms)
+        Self::try_from(bits)
     }
 }
 
@@ -64,7 +100,7 @@ impl FromStr for Permissions {
 #[serde(rename_all = "camelCase")]
 pub struct PermissionInfo {
     pub password: String,
-    pub permission: Permissions,
+    pub role: Role,
 }
 
 impl FromStr for PermissionInfo {
@@ -75,11 +111,11 @@ impl FromStr for PermissionInfo {
             "Format error: permission must be in '<password>:<permissions>' format".to_string()
         })?;
 
-        let permission = perm_str.parse::<Permissions>()?;
+        let role = perm_str.parse::<Role>()?;
 
         Ok(PermissionInfo {
             password: password.to_string(),
-            permission,
+            role,
         })
     }
 }
@@ -107,7 +143,7 @@ pub enum WsFeedback {
         auth: AuthInfo,
     },
     Authenticated {
-        perm: Permissions,
+        perm: Role,
     },
     Event(Box<BackendEvent>),
     AssetList(Vec<FileList>),

@@ -1216,8 +1216,7 @@ impl State {
                     self.preferences.general.lock_cursor_to_selection,
                     &self.live.model().cue_list.cues,
                 );
-                self.ui
-                    .set_permission(sbsp_backend::api::Permissions::all());
+                self.ui.set_role(Some(sbsp_backend::api::Role::FULL));
                 self.backend = Some(Port::Host(backend));
                 self.assets_stale = true;
             }
@@ -1984,7 +1983,7 @@ impl State {
             self.preferences.general.lock_cursor_to_selection,
             &self.live.model().cue_list.cues,
         );
-        self.ui.set_permission(port.permission());
+        self.ui.set_role(Some(port.role()));
         self.assets_stale = true;
         let closed = port.closed();
         // The host sends its output level only to a connection that asks.
@@ -2075,7 +2074,7 @@ impl State {
         self.reconnect = None;
         self.disconnecting = false;
         self.apply_snapshot(state, false);
-        self.ui.set_permission(port.permission());
+        self.ui.set_role(Some(port.role()));
         let closed = port.closed();
         let stream_level = port.stream_level(true);
         self.backend = Some(Port::Remote(port));
@@ -2131,8 +2130,7 @@ impl State {
         self.ui.reset_selected();
         self.ui.expanded_rows.clear();
         self.ui.playback_cursor = None;
-        self.ui
-            .set_permission(sbsp_backend::api::Permissions::empty());
+        self.ui.set_role(None);
         self.clipboard.clear();
         self.store_clipboard();
         self.cue_drag = None;
@@ -3949,10 +3947,7 @@ impl State {
 
     /// The main screen of a phone.
     fn mobile_view(&self, landscape: bool) -> Element<'_, Message> {
-        let can_control = self
-            .ui
-            .permission
-            .contains(sbsp_backend::api::Permissions::CONTROL);
+        let can_control = self.ui.can_control();
         let tab = mobile::effective_tab(self.mobile_tab, can_control);
         let body: Element<'_, Message> = match tab {
             mobile::Tab::List => cue_list::view(

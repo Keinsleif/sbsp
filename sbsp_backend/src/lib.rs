@@ -139,8 +139,7 @@ impl BackendHandle {
     /// Asks the host for its state again, after events were dropped on the
     /// way here. It does not wait for the answer: that comes among the
     /// events as `ClientEvent::Snapshot`, in the order the host sent it
-    /// (one request at a time; it does nothing without `READ`). Does
-    /// nothing on the host's own handle.
+    /// (one request at a time). Does nothing on the host's own handle.
     pub async fn request_resync(&self) {
         if let Some(tx) = &self.request_resync_tx
             && tx.send(()).await.is_err()

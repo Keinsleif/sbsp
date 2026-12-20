@@ -8,14 +8,14 @@
 //! has, whose calls go over the connection instead of to an in-process
 //! backend. So most of what the UI does (playback commands, model edits,
 //! events) is on the shared [`Link`]; this adds what only a connection has:
-//! the permissions the host granted, the address, and the way to end it.
+//! the role the host granted, the address, and the way to end it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sbsp_backend::{
     FullShowState,
     api::{
-        FileList, Permissions,
+        FileList, Role,
         client::{
             ConnectError, FileListHandle, ServiceEntry, create_remote_backend, start_discovery,
         },
@@ -53,7 +53,7 @@ impl From<&RemotePortConnectError> for Retry {
 pub struct RemotePort {
     link: Link,
     address: String,
-    permission: Permissions,
+    role: Role,
     file_list: FileListHandle,
     disconnect_tx: mpsc::Sender<()>,
 }
@@ -75,7 +75,7 @@ impl RemotePort {
         address: String,
         password: Option<String>,
     ) -> Result<(Self, FullShowState), RemotePortConnectError> {
-        let (handle, event_rx, file_list, disconnect_tx, permission, full_state) =
+        let (handle, event_rx, file_list, disconnect_tx, role, full_state) =
             create_remote_backend(address.clone(), password)
                 .await
                 .map_err(RemotePortConnectError::Connect)?;
@@ -84,7 +84,7 @@ impl RemotePort {
         let port = Self {
             link: Link::new(handle, EventSource::Remote(event_rx), id),
             address,
-            permission,
+            role,
             file_list,
             disconnect_tx,
         };
@@ -92,8 +92,8 @@ impl RemotePort {
     }
 
     /// What the host lets this connection do.
-    pub fn permission(&self) -> Permissions {
-        self.permission
+    pub fn role(&self) -> Role {
+        self.role
     }
 
     pub fn address(&self) -> &str {
