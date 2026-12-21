@@ -552,16 +552,41 @@ impl CueController {
             ExecutorEvent::AudioOutputFallback { .. } => {}
         }
 
-        if state_changed && self.state_tx.send(show_state).is_err() {
-            log::trace!("No UI clients are listening to state updates.");
-        }
+        let ui_event: Option<BackendEvent> = if send_event { event.into() } else { None };
+        publish(
+            &self.state_tx,
+            &self.event_tx,
+            state_changed.then_some(show_state),
+            ui_event,
+        );
+        Ok(())
+    }
+}
 
-        if send_event
-            && let Some(ui_event) = event.into()
-            && self.event_tx.send(ui_event).is_err()
-        {
+/// Publishes a state change and its event as one step for
+/// [`crate::read_playback_state`]: it sees both or neither.
+pub(crate) fn publish(
+    state_tx: &watch::Sender<ShowState>,
+    event_tx: &broadcast::Sender<BackendEvent>,
+    state: Option<ShowState>,
+    event: Option<BackendEvent>,
+) {
+    let send = |event: BackendEvent| {
+        if event_tx.send(event).is_err() {
             log::trace!("No UI clients are listening to playback events.");
         }
-        Ok(())
+    };
+    match state {
+        Some(state) => state_tx.send_modify(|current| {
+            *current = state;
+            if let Some(event) = event {
+                send(event);
+            }
+        }),
+        None => {
+            if let Some(event) = event {
+                send(event);
+            }
+        }
     }
 }

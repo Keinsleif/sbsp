@@ -249,7 +249,11 @@ fn handle_state_sync(
             if receiver.recv().await.is_some() {
                 use crate::event::SyncData;
 
-                let cues = state_rx.borrow().active_cues.values().cloned().collect();
+                // The state is held while the event is sent, so that
+                // `read_playback_state` does not take the event for later
+                // than the state it reads.
+                let state = state_rx.borrow();
+                let cues = state.active_cues.values().cloned().collect();
                 if let Err(e) =
                     event_tx.send(BackendEvent::SyncState(SyncData { latency: 0.0, cues }))
                 {
@@ -269,10 +273,8 @@ fn handle_state_sync(
 /// What the subscriber is sent after this is the events that come after it,
 /// and none that this already holds: the locks the model is changed under are
 /// taken first, so a change that is under way is finished, and its event is
-/// out (the model's events are sent before its locks are let go); then what
-/// the subscription has gathered up to here is dropped, since all of it is
-/// in what is read next. (An event sent between this and the reading of the
-/// playback state is let through; it is told again by the next sync.)
+/// out (the model's events are sent before its locks are let go); the
+/// playback state is read by [`read_playback_state`].
 #[cfg(feature = "backend")]
 pub(crate) async fn read_full_state(
     model_handle: &ShowModelHandle,
@@ -280,15 +282,103 @@ pub(crate) async fn read_full_state(
     events: &mut broadcast::Receiver<BackendEvent>,
 ) -> FullShowState {
     // The order of the locks everywhere in the manager: the project status,
-    // then the model.
+    // then the model; the playback state last.
     let project_status = model_handle.get_project_state().await;
     let show_model = model_handle.read().await;
 
-    while let Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) = events.try_recv() {}
+    let show_state = read_playback_state(state_rx, events);
 
     FullShowState {
         project_status: project_status.clone(),
         show_model: show_model.clone(),
-        show_state: state_rx.borrow().clone(),
+        show_state,
+    }
+}
+
+/// The playback state, with what `events` has gathered up to it dropped, as
+/// the state has all of it.
+///
+/// The controller changes the state and sends its event while holding the
+/// state's write lock ([`controller::publish`]), so holding the read lock
+/// here leaves no event that the state has and `events` has not yet.
+#[cfg(feature = "backend")]
+pub(crate) fn read_playback_state(
+    state_rx: &watch::Receiver<ShowState>,
+    events: &mut broadcast::Receiver<BackendEvent>,
+) -> ShowState {
+    let state = state_rx.borrow();
+    while let Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) = events.try_recv() {}
+    state.clone()
+}
+
+#[cfg(all(test, feature = "backend"))]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::{
+        controller::{
+            publish,
+            state::{ActiveCue, PlaybackStatus, StateParam},
+        },
+        event::CueStatusEventParam,
+    };
+
+    fn state_at(cue_id: Uuid, position: f64) -> ShowState {
+        let mut state = ShowState::new();
+        state.active_cues.insert(
+            cue_id,
+            ActiveCue {
+                cue_id,
+                position,
+                duration: 1.0e9,
+                status: PlaybackStatus::Paused,
+                params: StateParam::None,
+            },
+        );
+        state
+    }
+
+    #[test]
+    fn a_read_state_is_not_followed_by_the_events_it_has() {
+        const COUNT: u32 = 20_000;
+        let cue_id = Uuid::new_v4();
+        let (state_tx, state_rx) = watch::channel(ShowState::new());
+        let (event_tx, mut events) = broadcast::channel::<BackendEvent>(COUNT as usize);
+        let done = AtomicBool::new(false);
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for position in 1..=COUNT {
+                    let position = f64::from(position);
+                    publish(
+                        &state_tx,
+                        &event_tx,
+                        Some(state_at(cue_id, position)),
+                        Some(BackendEvent::CueStatus(CueStatusEventParam::Paused {
+                            cue_id,
+                            position,
+                        })),
+                    );
+                }
+                done.store(true, Ordering::Release);
+            });
+
+            let mut reads = 0;
+            while !done.load(Ordering::Acquire) {
+                let state = read_playback_state(&state_rx, &mut events);
+                let read = state.active_cues.get(&cue_id).map_or(0.0, |cue| cue.position);
+                if let Ok(BackendEvent::CueStatus(CueStatusEventParam::Paused {
+                    position, ..
+                })) = events.try_recv()
+                {
+                    assert!(position > read, "event {position} follows state {read}");
+                }
+                reads += 1;
+            }
+            assert!(reads > 0);
+        });
     }
 }
