@@ -380,7 +380,8 @@ impl PlaybackState {
     /// repeat mode it was carried under, so when the mode changes the base
     /// is first moved to where the cue is now, as the old mode shows it, and
     /// then the mode is changed. The time of the base, and so a correction
-    /// that belongs to it, stay as they are. Any other change (the volume)
+    /// that belongs to it, stay as they are, and the position the correction
+    /// still adds is taken in with the base's. Any other change (the volume)
     /// leaves the base alone.
     fn replace_params(&mut self, cue_id: &Uuid, params: StateParam, now: Timestamp) {
         let Some(active) = self.active_cues.get_mut(cue_id) else {
@@ -395,14 +396,18 @@ impl PlaybackState {
             let elapsed = now
                 .saturating_duration_since(synced.last_synced_at)
                 .as_secs_f64();
-            let raw = synced.position + elapsed;
+            let remaining = self.corrections.get(cue_id).map_or(0.0, |c| {
+                remaining_correction(c, synced.last_synced_at, elapsed)
+            });
+            let raw = synced.position + elapsed + remaining;
             let shown = if is_repeating(&active.params) {
                 raw.rem_euclid(active.duration)
             } else {
                 raw.clamp(0.0, active.duration)
             };
-            // Not necessarily within the duration: it is a base for `elapsed`.
-            synced.position = shown - elapsed;
+            // Not necessarily within the duration: it is a base for `elapsed`
+            // and what is left of the correction.
+            synced.position = shown - elapsed - remaining;
         }
 
         active.params = params;
@@ -478,6 +483,16 @@ fn is_in_flight(status: PlaybackStatus) -> bool {
 /// wrapping for a repeating audio cue or clamping otherwise.
 /// Anything else (not in-flight, or no known duration yet) just reports
 /// the last synced position as-is.
+/// What of the correction is still to be added to the position, `elapsed`
+/// seconds after its base was taken.
+fn remaining_correction(correction: &Correction, base_at: Timestamp, elapsed: f64) -> f64 {
+    if correction.synced_at == base_at {
+        correction.offset * (1.0 - elapsed / SLEW).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 fn resolve_position(
     synced: &SyncedCue,
     active: &ActiveCue,
@@ -488,9 +503,9 @@ fn resolve_position(
         let elapsed = now
             .saturating_duration_since(synced.last_synced_at)
             .as_secs_f64();
-        let remaining = correction
-            .filter(|c| c.synced_at == synced.last_synced_at)
-            .map_or(0.0, |c| c.offset * (1.0 - elapsed / SLEW).clamp(0.0, 1.0));
+        let remaining = correction.map_or(0.0, |c| {
+            remaining_correction(c, synced.last_synced_at, elapsed)
+        });
         let raw = synced.position + elapsed + remaining;
 
         if matches!(active.params, StateParam::Audio(p) if p.repeating) {
@@ -971,6 +986,37 @@ mod tests {
                 .unwrap(),
             10.0
         ));
+    }
+
+    #[test]
+    fn turning_repeat_off_keeps_the_position_when_a_fade_crosses_the_end() {
+        let id = Uuid::new_v4();
+        let t0 = Timestamp::ZERO;
+        let mut state = repeating_from_one(id, t0);
+        state.synced_data.get_mut(&id).unwrap().position = 9.0;
+        state.corrections.insert(
+            id,
+            Correction {
+                offset: 1.6,
+                synced_at: t0,
+            },
+        );
+
+        // Half a second in, 1.2 of the 1.6 is left: 9.5 + 1.2 wraps to 0.7.
+        let t1 = t0 + Duration::from_millis(500);
+        assert!(close(state.get_position(id, t1).unwrap(), 0.7));
+
+        state.handle_cue_state_event(
+            &CueStatusEventParam::StateParamUpdated {
+                cue_id: id,
+                params: audio(false),
+            },
+            t1,
+        );
+        assert!(close(state.get_position(id, t1).unwrap(), 0.7));
+        // A second in, 0.8 is left: the fade goes on as it was.
+        let t2 = t0 + Duration::from_secs(1);
+        assert!(close(state.get_position(id, t2).unwrap(), 0.8));
     }
 
     #[test]
