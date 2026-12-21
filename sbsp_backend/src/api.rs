@@ -65,8 +65,8 @@ impl TryFrom<u8> for Role {
     type Error = String;
 
     fn try_from(bits: u8) -> Result<Self, Self::Error> {
-        if bits & 0b111 == 0 {
-            return Err("No permissions are specified".to_string());
+        if bits & 0b001 == 0 {
+            return Err("The read permission is required".to_string());
         }
         Ok(Self::new(bits & 0b010 != 0, bits & 0b100 != 0))
     }
@@ -198,6 +198,18 @@ mod tests {
             command,
             WsCommand::SubscribeLevel { enabled: true }
         ));
+    }
+
+    #[test]
+    fn a_role_needs_the_read_permission() {
+        assert_eq!("read".parse::<Role>(), Ok(Role::READ_ONLY));
+        assert_eq!("r,c,e".parse::<Role>(), Ok(Role::FULL));
+        assert_eq!("read,edit".parse::<Role>(), Ok(Role::new(false, true)));
+        assert!("control".parse::<Role>().is_err());
+        assert!("c,e".parse::<Role>().is_err());
+        assert!("4".parse::<Role>().is_err());
+        assert!(Role::try_from(0).is_err());
+        assert_eq!(Role::try_from(u8::from(Role::FULL)), Ok(Role::FULL));
     }
 }
 
