@@ -1897,6 +1897,15 @@ impl State {
         }
     }
 
+    /// Whether `id` is the connection the app is on now; what comes from
+    /// another is what an earlier one left on its way.
+    #[cfg(backend)]
+    fn is_current_connection(&self, id: u64) -> bool {
+        self.backend
+            .as_ref()
+            .is_some_and(|backend| backend.id() == id)
+    }
+
     /// Whether there is a log folder to show (not on the web, and not when
     /// the log file could not be opened).
     fn can_show_log_files(&self) -> bool {
@@ -4318,15 +4327,6 @@ impl State {
     /// run in one, with `target` "test".)
     fn needs_connection(&self) -> bool {
         matches!(self.target, "remote" | "web") && self.backend.is_none() && !self.is_reconnecting()
-    }
-
-    /// Whether `id` is the connection the app is on now; what comes from
-    /// another is what an earlier one left on its way.
-    #[cfg(backend)]
-    fn is_current_connection(&self, id: u64) -> bool {
-        self.backend
-            .as_ref()
-            .is_some_and(|backend| backend.id() == id)
     }
 
     /// Whether a lost connection is being made again (the screen then stays
