@@ -138,19 +138,22 @@ impl Link {
         false
     }
 
-    /// Every event the host sends, as they arrive.
-    pub fn events(&self) -> iced::Subscription<ClientEvent> {
-        subscribe(self.events.clone(), self.id, "sbsp-web-events").map(ClientEvent::Event)
+    /// Every event the host sends, as they arrive, with the number of the
+    /// connection it is from.
+    pub fn events(&self) -> iced::Subscription<(u64, ClientEvent)> {
+        subscribe(self.events.clone(), self.id, "sbsp-web-events")
+            .map(|(id, event)| (id, ClientEvent::Event(event)))
     }
 }
 
-/// A subscription over a queue that is handed over once. It is keyed on the
-/// connection's number, so a new connection is listened to anew.
+/// A subscription over a queue that is handed over once, whose items come
+/// with the connection's number. It is keyed on it, so a new connection is
+/// listened to anew.
 pub fn subscribe<T: Send + 'static>(
     queue: Handoff<T>,
     id: u64,
     name: &'static str,
-) -> iced::Subscription<T> {
+) -> iced::Subscription<(u64, T)> {
     struct Source<T>(Handoff<T>, u64, &'static str);
 
     impl<T> std::hash::Hash for Source<T> {
@@ -160,8 +163,9 @@ pub fn subscribe<T: Send + 'static>(
         }
     }
 
-    iced::Subscription::run_with(Source(queue, id, name), |Source(queue, _, _)| {
+    iced::Subscription::run_with(Source(queue, id, name), |Source(queue, id, _)| {
         let slot = queue.clone();
+        let id = *id;
         let receiver = queue.lock().ok().and_then(|mut slot| slot.take());
         iced::stream::channel(64, async move |mut output| {
             use iced::futures::{SinkExt, StreamExt};
@@ -181,7 +185,7 @@ pub fn subscribe<T: Send + 'static>(
             };
             let mut guard = Restore(slot, Some(receiver));
             while let Some(item) = guard.1.as_mut().unwrap().next().await {
-                if output.send(item).await.is_err() {
+                if output.send((id, item)).await.is_err() {
                     break;
                 }
             }

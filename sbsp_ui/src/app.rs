@@ -45,7 +45,9 @@ use sbsp_backend::controller::ControllerCommand;
 use sbsp_backend::manager::ModelCommand;
 use sbsp_backend::model::cue::audio::Decibels;
 #[cfg(backend)]
-use sbsp_backend::{FullShowState, api::client::ClientEvent, event::BackendEvent};
+use sbsp_backend::{
+    FullShowState, api::client::ClientEvent, event::BackendEvent, manager::project::ProjectStatus,
+};
 
 #[cfg(backend)]
 use crate::domain::cursor::{CueEvent, CursorMove, advance};
@@ -306,6 +308,9 @@ pub struct State {
     /// `request_assets` pass looks for audio files nobody has analyzed yet.
     #[cfg(backend)]
     assets_stale: bool,
+    /// The host's project as the events and snapshots last said.
+    #[cfg(backend)]
+    project_status: Option<ProjectStatus>,
     toasts: toast::Toasts,
     /// The host's audio files to choose from (the remote has none of its own).
     #[cfg(client)]
@@ -484,11 +489,11 @@ pub enum Message {
     #[cfg(backend)]
     SyncTick,
     #[cfg(backend)]
-    BackendEvent(BackendEvent),
+    BackendEvent(u64, BackendEvent),
     /// The host's state, sent after events were dropped on the way to the
     /// UI (see `ClientEvent::Snapshot`).
     #[cfg(backend)]
-    BackendSnapshot(Box<FullShowState>),
+    BackendSnapshot(u64, Box<FullShowState>),
     #[cfg(backend)]
     BackendError(String),
 }
@@ -695,6 +700,8 @@ impl State {
             template_editor: editor::Editor::default(),
             #[cfg(backend)]
             assets_stale: false,
+            #[cfg(backend)]
+            project_status: None,
             toasts: toast::Toasts::new(),
             #[cfg(client)]
             file_picker: None,
@@ -1049,7 +1056,7 @@ impl State {
                 self.request_assets()
             }
             #[cfg(backend)]
-            message @ (Message::BackendEvent(_) | Message::BackendSnapshot(_)) => {
+            message @ (Message::BackendEvent(..) | Message::BackendSnapshot(..)) => {
                 self.apply(message);
                 self.request_assets()
             }
@@ -1218,6 +1225,7 @@ impl State {
                     "backend started, {} active cue(s) at connect",
                     state.show_state.active_cues.len()
                 );
+                self.project_status = Some(state.project_status.clone());
                 self.live
                     .apply_snapshot(*state, time::stamp(Instant::now()), false);
                 self.ui.set_playback_cursor(
@@ -1235,12 +1243,18 @@ impl State {
                 self.assets.add_error(path);
             }
             #[cfg(backend)]
-            Message::BackendEvent(event) => self.handle_backend_event(event),
+            Message::BackendEvent(id, event) => {
+                if self.is_current_connection(id) {
+                    self.handle_backend_event(event);
+                }
+            }
             #[cfg(backend)]
-            Message::BackendSnapshot(state) => {
-                self.apply_snapshot(*state, true);
-                self.toasts
-                    .push(toast::Kind::Warning, fl!("notification-resynced"));
+            Message::BackendSnapshot(id, state) => {
+                if self.is_current_connection(id) {
+                    self.apply_snapshot(*state, true);
+                    self.toasts
+                        .push(toast::Kind::Warning, fl!("notification-resynced"));
+                }
             }
             #[cfg(feature = "host")]
             Message::HostSettingsImported(_) => {}
@@ -1989,6 +2003,7 @@ impl State {
         self.connect.connecting = false;
         self.disconnecting = false;
         self.reconnect = None;
+        self.project_status = Some(state.project_status.clone());
         self.live
             .apply_snapshot(state, time::stamp(Instant::now()), false);
         self.ui.set_playback_cursor(
@@ -2112,6 +2127,16 @@ impl State {
     /// still there.
     #[cfg(backend)]
     fn apply_snapshot(&mut self, state: FullShowState, is_resync: bool) {
+        // A resync may have lost the event that replaced the project, and
+        // what is known of the files is of the other one then.
+        let project_changed = self
+            .project_status
+            .replace(state.project_status.clone())
+            .as_ref()
+            != Some(&state.project_status);
+        if project_changed {
+            self.assets.clear();
+        }
         self.live
             .apply_snapshot(state, time::stamp(Instant::now()), is_resync);
         self.assets.forget_requests();
@@ -3404,16 +3429,21 @@ impl State {
         match event {
             BackendEvent::CueStatus(param) => self.on_cue_status(&param),
             BackendEvent::SyncState(_) => {}
-            BackendEvent::ShowModelLoaded { .. } => {
+            BackendEvent::ShowModelLoaded {
+                project_type, path, ..
+            } => {
+                self.project_status = Some(ProjectStatus::Saved { project_type, path });
                 self.model_replaced(true);
                 self.toasts
                     .push(toast::Kind::Success, fl!("notification-model-loaded"));
             }
-            BackendEvent::ShowModelSaved { .. } => {
+            BackendEvent::ShowModelSaved { project_type, path } => {
+                self.project_status = Some(ProjectStatus::Saved { project_type, path });
                 self.toasts
                     .push(toast::Kind::Success, fl!("notification-model-saved"));
             }
             BackendEvent::ShowModelReset { .. } => {
+                self.project_status = Some(ProjectStatus::Unsaved);
                 self.model_replaced(false);
             }
             BackendEvent::CueRemoved { cue_ids } => {
@@ -3463,9 +3493,9 @@ impl State {
             .backend
             .as_ref()
             .map(|backend| {
-                backend.events().map(|event| match event {
-                    ClientEvent::Event(event) => Message::BackendEvent(event),
-                    ClientEvent::Snapshot(state) => Message::BackendSnapshot(state),
+                backend.events().map(|(id, event)| match event {
+                    ClientEvent::Event(event) => Message::BackendEvent(id, event),
+                    ClientEvent::Snapshot(state) => Message::BackendSnapshot(id, state),
                 })
             })
             .unwrap_or(Subscription::none());
@@ -4288,6 +4318,13 @@ impl State {
     /// run in one, with `target` "test".)
     fn needs_connection(&self) -> bool {
         matches!(self.target, "remote" | "web") && self.backend.is_none() && !self.is_reconnecting()
+    }
+
+    /// Whether `id` is the connection the app is on now; what comes from
+    /// another is what an earlier one left on its way.
+    #[cfg(backend)]
+    fn is_current_connection(&self, id: u64) -> bool {
+        self.backend.as_ref().is_some_and(|backend| backend.id() == id)
     }
 
     /// Whether a lost connection is being made again (the screen then stays

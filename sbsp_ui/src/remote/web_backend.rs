@@ -290,6 +290,7 @@ impl RemotePort {
     /// The lists of files the host sends after `request_file_list`.
     pub fn file_lists(&self) -> iced::Subscription<Vec<FileList>> {
         subscribe(self.files.clone(), self.link.id(), "sbsp-web-file-lists")
+            .map(|(_, files)| files)
     }
 }
 

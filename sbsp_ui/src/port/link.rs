@@ -128,7 +128,11 @@ impl Link {
     /// (recomputed) from `subscription()` on every call: `Source`'s `Hash`
     /// impl is a constant, so iced treats every call as the same logical
     /// subscription and only spawns the listener once.
-    pub fn events(&self) -> iced::Subscription<ClientEvent> {
+    ///
+    /// Each event comes with the number of the connection it is from, as
+    /// what an earlier connection left on its way can still arrive after the
+    /// next one is made.
+    pub fn events(&self) -> iced::Subscription<(u64, ClientEvent)> {
         struct Source(Arc<Mutex<Option<EventSource>>>, u64, BackendHandle);
 
         // Deliberately hashes the connection's number rather than the
@@ -144,8 +148,9 @@ impl Link {
 
         iced::Subscription::run_with(
             Source(self.event_rx_slot.clone(), self.id, self.handle.clone()),
-            |Source(rx_slot, _, handle)| {
+            |Source(rx_slot, id, handle)| {
                 let rx_slot = rx_slot.clone();
+                let id = *id;
                 let handle = handle.clone();
                 iced::stream::channel(64, async move |mut output| {
                     use iced::futures::SinkExt;
@@ -178,7 +183,7 @@ impl Link {
                             };
                             let mut closed = false;
                             for event in events {
-                                if output.send(event).await.is_err() {
+                                if output.send((id, event)).await.is_err() {
                                     closed = true;
                                     break;
                                 }
@@ -190,7 +195,7 @@ impl Link {
                         EventSource::Remote(mut rx) => loop {
                             match rx.recv().await {
                                 Ok(event) => {
-                                    if output.send(event).await.is_err() {
+                                    if output.send((id, event)).await.is_err() {
                                         break;
                                     }
                                 }
