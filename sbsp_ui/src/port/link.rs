@@ -156,15 +156,19 @@ impl Link {
 
                     match source {
                         EventSource::Host(mut rx) => loop {
-                            let event = match rx.recv().await {
-                                Ok(event) => ClientEvent::Event(event),
+                            let events = match rx.recv().await {
+                                Ok(event) => vec![ClientEvent::Event(event)],
                                 Err(broadcast::error::RecvError::Closed) => break,
                                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
                                     log::warn!(
                                         "Backend event subscriber lagged, skipped {skipped} events"
                                     );
                                     match handle.get_full_state(&mut rx).await {
-                                        Ok(state) => ClientEvent::Snapshot(Box::new(state)),
+                                        Ok((state, uncovered)) => {
+                                            std::iter::once(ClientEvent::Snapshot(Box::new(state)))
+                                                .chain(uncovered.into_iter().map(ClientEvent::Event))
+                                                .collect()
+                                        }
                                         Err(e) => {
                                             log::warn!("Could not read the show after lag: {e}");
                                             break;
@@ -172,7 +176,14 @@ impl Link {
                                     }
                                 }
                             };
-                            if output.send(event).await.is_err() {
+                            let mut closed = false;
+                            for event in events {
+                                if output.send(event).await.is_err() {
+                                    closed = true;
+                                    break;
+                                }
+                            }
+                            if closed {
                                 break;
                             }
                         },

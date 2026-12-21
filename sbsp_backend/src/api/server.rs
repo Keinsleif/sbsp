@@ -248,7 +248,7 @@ fn extract_client_ip(headers: &HeaderMap) -> Option<String> {
 async fn full_show_state(
     state: &ApiState,
     event_rx: &mut broadcast::Receiver<BackendEvent>,
-) -> FullShowState {
+) -> (FullShowState, Vec<BackendEvent>) {
     read_full_state(
         &state.backend_handle.model_handle,
         &state.state_rx,
@@ -374,8 +374,8 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     // thing after authenticating. The subscription above comes first, so
     // nothing that happens from here on is missed: what is sent is either
     // in this state or in the events that follow it.
-    let snapshot =
-        WsFeedback::FullShowState(Box::new(full_show_state(&state, &mut event_rx).await));
+    let (full_state, _) = full_show_state(&state, &mut event_rx).await;
+    let snapshot = WsFeedback::FullShowState(Box::new(full_state));
     if let Ok(payload) = serde_json::to_string(&snapshot)
         && socket.send(Message::Text(payload.into())).await.is_err()
     {
@@ -529,8 +529,17 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                     }
                                 }
                                 WsCommand::RequestFullShowState => {
-                                    let ws_message = WsFeedback::FullShowState(Box::new(full_show_state(&state, &mut event_rx).await));
-                                    if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
+                                    let (full_state, uncovered) = full_show_state(&state, &mut event_rx).await;
+                                    let mut feedbacks = vec![WsFeedback::FullShowState(Box::new(full_state))];
+                                    feedbacks.extend(uncovered.into_iter().map(|event| WsFeedback::Event(Box::new(event))));
+                                    let mut disconnected = false;
+                                    for ws_message in feedbacks {
+                                        if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
+                                            disconnected = true;
+                                            break;
+                                        }
+                                    }
+                                    if disconnected {
                                         log::info!("WebSocket client disconnected (send error).");
                                         break;
                                     }

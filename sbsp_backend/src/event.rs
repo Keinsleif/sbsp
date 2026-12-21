@@ -71,6 +71,28 @@ pub enum BackendEvent {
     },
 }
 
+impl BackendEvent {
+    /// Whether a snapshot of the show has all this event tells. What it has
+    /// not (the outcome of a request) is not for a snapshot to take the place
+    /// of.
+    pub fn is_covered_by_state(&self) -> bool {
+        match self {
+            BackendEvent::CueStatus(_)
+            | BackendEvent::SyncState(_)
+            | BackendEvent::ShowModelLoaded { .. }
+            | BackendEvent::ShowModelSaved { .. }
+            | BackendEvent::ShowModelReset { .. }
+            | BackendEvent::CueRemoved { .. }
+            | BackendEvent::CueListUpdated { .. }
+            | BackendEvent::SettingsUpdated { .. }
+            | BackendEvent::ModelNameUpdated { .. } => true,
+            BackendEvent::AssetMetadata { .. }
+            | BackendEvent::AssetResult { .. }
+            | BackendEvent::OperationFailed { .. } => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(
     tag = "type",

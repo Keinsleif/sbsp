@@ -120,10 +120,13 @@ impl BackendHandle {
     ///
     /// `events` is the subscription the state is to be followed by: what it
     /// holds by the time the state is read is dropped, as the state has it.
+    /// What the state does not have (see
+    /// [`BackendEvent::is_covered_by_state`]) is returned, to be delivered
+    /// after the state.
     pub async fn get_full_state(
         &self,
         events: &mut broadcast::Receiver<BackendEvent>,
-    ) -> Result<FullShowState, StateRequestError> {
+    ) -> Result<(FullShowState, Vec<BackendEvent>), StateRequestError> {
         let Some(state_rx) = &self.state_rx else {
             return Err(StateRequestError::NotLocal);
         };
@@ -274,29 +277,34 @@ fn handle_state_sync(
 /// and none that this already holds: the locks the model is changed under are
 /// taken first, so a change that is under way is finished, and its event is
 /// out (the model's events are sent before its locks are let go); the
-/// playback state is read by [`read_playback_state`].
+/// playback state is read by [`read_playback_state`], which also gives the
+/// events the state does not have.
 #[cfg(feature = "backend")]
 pub(crate) async fn read_full_state(
     model_handle: &ShowModelHandle,
     state_rx: &watch::Receiver<ShowState>,
     events: &mut broadcast::Receiver<BackendEvent>,
-) -> FullShowState {
+) -> (FullShowState, Vec<BackendEvent>) {
     // The order of the locks everywhere in the manager: the project status,
     // then the model; the playback state last.
     let project_status = model_handle.get_project_state().await;
     let show_model = model_handle.read().await;
 
-    let show_state = read_playback_state(state_rx, events);
+    let (show_state, uncovered) = read_playback_state(state_rx, events);
 
-    FullShowState {
-        project_status: project_status.clone(),
-        show_model: show_model.clone(),
-        show_state,
-    }
+    (
+        FullShowState {
+            project_status: project_status.clone(),
+            show_model: show_model.clone(),
+            show_state,
+        },
+        uncovered,
+    )
 }
 
 /// The playback state, with what `events` has gathered up to it dropped, as
-/// the state has all of it.
+/// the state has all of it; but for the events it does not have, which are
+/// returned in their order.
 ///
 /// The controller changes the state and sends its event while holding the
 /// state's write lock ([`controller::publish`]), so holding the read lock
@@ -305,10 +313,17 @@ pub(crate) async fn read_full_state(
 pub(crate) fn read_playback_state(
     state_rx: &watch::Receiver<ShowState>,
     events: &mut broadcast::Receiver<BackendEvent>,
-) -> ShowState {
+) -> (ShowState, Vec<BackendEvent>) {
     let state = state_rx.borrow();
-    while let Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) = events.try_recv() {}
-    state.clone()
+    let mut uncovered = Vec::new();
+    loop {
+        match events.try_recv() {
+            Ok(event) if !event.is_covered_by_state() => uncovered.push(event),
+            Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(_) => break,
+        }
+    }
+    (state.clone(), uncovered)
 }
 
 #[cfg(all(test, feature = "backend"))]
@@ -368,7 +383,7 @@ mod tests {
 
             let mut reads = 0;
             while !done.load(Ordering::Acquire) {
-                let state = read_playback_state(&state_rx, &mut events);
+                let (state, _) = read_playback_state(&state_rx, &mut events);
                 let read = state.active_cues.get(&cue_id).map_or(0.0, |cue| cue.position);
                 if let Ok(BackendEvent::CueStatus(CueStatusEventParam::Paused {
                     position, ..
@@ -380,5 +395,27 @@ mod tests {
             }
             assert!(reads > 0);
         });
+    }
+
+    #[test]
+    fn a_read_state_gives_the_events_it_does_not_have() {
+        let cue_id = Uuid::new_v4();
+        let (_state_tx, state_rx) = watch::channel(ShowState::new());
+        let (event_tx, mut events) = broadcast::channel::<BackendEvent>(8);
+        let result = BackendEvent::AssetResult {
+            path: "a.wav".into(),
+            result: Err("failed".into()),
+        };
+        event_tx
+            .send(BackendEvent::CueStatus(CueStatusEventParam::Resumed {
+                cue_id,
+            }))
+            .unwrap();
+        event_tx.send(result.clone()).unwrap();
+
+        let (_, uncovered) = read_playback_state(&state_rx, &mut events);
+
+        assert_eq!(uncovered, vec![result]);
+        assert!(events.try_recv().is_err());
     }
 }
