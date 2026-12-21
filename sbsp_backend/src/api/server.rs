@@ -262,6 +262,8 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     let mut latency = 0.0;
     // When the last frame of any kind came from the client.
     let mut last_received;
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
+
     let challenge = generate_salt();
     let auth_info = AuthInfo {
         challenge: challenge.clone(),
@@ -279,35 +281,64 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     let mut role;
 
     'auth: loop {
-        if let Some(Ok(msg)) = socket.recv().await {
-            last_received = Instant::now();
-            if let Message::Text(text) = msg {
-                if let Ok(command) = serde_json::from_str::<WsCommand>(&text)
-                    && let WsCommand::Authenticate { response } = command
-                {
-                    let rate_exceeded = {
-                        let mut limits = state.rate_limit.lock().await;
-                        let now = Instant::now();
-                        limits.retain(|_, info| {
-                            now.duration_since(info.window_start) <= WINDOW_DURATION
-                        });
+        tokio::select! {
+            Some(Ok(msg)) = socket.recv() => {
+                last_received = Instant::now();
+                if let Message::Text(text) = msg {
+                    if let Ok(command) = serde_json::from_str::<WsCommand>(&text)
+                        && let WsCommand::Authenticate { response } = command
+                    {
+                        let rate_exceeded = {
+                            let mut limits = state.rate_limit.lock().await;
+                            let now = Instant::now();
+                            limits.retain(|_, info| {
+                                now.duration_since(info.window_start) <= WINDOW_DURATION
+                            });
 
-                        let info = limits.entry(ip.clone()).or_insert(AttemptInfo {
-                            count: 0,
-                            window_start: now,
-                        });
+                            let info = limits.entry(ip.clone()).or_insert(AttemptInfo {
+                                count: 0,
+                                window_start: now,
+                            });
 
-                        if info.count + 1 > MAX_ATTEMPTS {
-                            true
-                        } else {
-                            info.count += 1;
-                            false
+                            if info.count + 1 > MAX_ATTEMPTS {
+                                true
+                            } else {
+                                info.count += 1;
+                                false
+                            }
+                        };
+                        if rate_exceeded {
+                            if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(
+                                WsError::AuthenticationRateLimitExceeded,
+                            )) && let Err(e) = socket.send(Message::Text(payload.into())).await
+                            {
+                                log::error!("Error on responding error. e={}", e);
+                                return;
+                            }
+                            if let Err(e) = socket.send(Message::Close(None)).await {
+                                log::error!("Error on closing socket. e={}", e);
+                                return;
+                            }
+                            return;
                         }
-                    };
-                    if rate_exceeded {
-                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(
-                            WsError::AuthenticationRateLimitExceeded,
-                        )) && let Err(e) = socket.send(Message::Text(payload.into())).await
+                        for (secret, perm) in &state.secret_map {
+                            match (secret, &response) {
+                                (Some(secret), Some(auth_str)) => {
+                                    if check_authentication_string(secret, &challenge, auth_str) {
+                                        role = *perm;
+                                        break 'auth;
+                                    }
+                                }
+                                (None, None) => {
+                                    role = *perm;
+                                    break 'auth;
+                                }
+                                _ => {}
+                            }
+                        }
+                        if let Ok(payload) =
+                            serde_json::to_string(&WsFeedback::Error(WsError::AuthenticationFailed))
+                            && let Err(e) = socket.send(Message::Text(payload.into())).await
                         {
                             log::error!("Error on responding error. e={}", e);
                             return;
@@ -316,43 +347,28 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                             log::error!("Error on closing socket. e={}", e);
                             return;
                         }
+                        log::warn!("Failed to authenticate, connection closed.");
                         return;
+                    } else {
+                        continue;
                     }
-                    for (secret, perm) in &state.secret_map {
-                        match (secret, &response) {
-                            (Some(secret), Some(auth_str)) => {
-                                if check_authentication_string(secret, &challenge, auth_str) {
-                                    role = *perm;
-                                    break 'auth;
-                                }
-                            }
-                            (None, None) => {
-                                role = *perm;
-                                break 'auth;
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Ok(payload) =
-                        serde_json::to_string(&WsFeedback::Error(WsError::AuthenticationFailed))
-                        && let Err(e) = socket.send(Message::Text(payload.into())).await
-                    {
-                        log::error!("Error on responding error. e={}", e);
-                        return;
-                    }
-                    if let Err(e) = socket.send(Message::Close(None)).await {
-                        log::error!("Error on closing socket. e={}", e);
-                        return;
-                    }
-                    log::warn!("Failed to authenticate, connection closed.");
+                } else if let Message::Close(_) = msg {
+                    log::info!("WebSocket client sent close message.");
                     return;
-                } else {
-                    continue;
                 }
-            } else if let Message::Close(_) = msg {
-                log::info!("WebSocket client sent close message.");
+            }
+            _ = shutdown_rx.recv() => {
+                if let Err(e) = socket.send(Message::Close(None)).await {
+                    log::warn!("Failed to send Close message to client: {}", e);
+                }
                 return;
             }
+            else => {
+                if let Err(e) = socket.send(Message::Close(None)).await {
+                    log::warn!("Failed to send Close message to client: {}", e);
+                }
+                return;
+            },
         }
     }
 
@@ -387,8 +403,6 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     ping_timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
     log::info!("New WebSocket client connected.");
-
-    let mut shutdown_rx = state.shutdown_tx.subscribe();
 
     // The output level goes out on its own timer, not through the event
     // broadcast: it must not be able to crowd real events out of the
