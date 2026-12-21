@@ -384,7 +384,10 @@ mod tests {
             let mut reads = 0;
             while !done.load(Ordering::Acquire) {
                 let (state, _) = read_playback_state(&state_rx, &mut events);
-                let read = state.active_cues.get(&cue_id).map_or(0.0, |cue| cue.position);
+                let read = state
+                    .active_cues
+                    .get(&cue_id)
+                    .map_or(0.0, |cue| cue.position);
                 if let Ok(BackendEvent::CueStatus(CueStatusEventParam::Paused {
                     position, ..
                 })) = events.try_recv()

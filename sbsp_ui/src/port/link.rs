@@ -171,7 +171,9 @@ impl Link {
                                     match handle.get_full_state(&mut rx).await {
                                         Ok((state, uncovered)) => {
                                             std::iter::once(ClientEvent::Snapshot(Box::new(state)))
-                                                .chain(uncovered.into_iter().map(ClientEvent::Event))
+                                                .chain(
+                                                    uncovered.into_iter().map(ClientEvent::Event),
+                                                )
                                                 .collect()
                                         }
                                         Err(e) => {

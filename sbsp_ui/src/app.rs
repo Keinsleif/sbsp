@@ -4324,7 +4324,9 @@ impl State {
     /// another is what an earlier one left on its way.
     #[cfg(backend)]
     fn is_current_connection(&self, id: u64) -> bool {
-        self.backend.as_ref().is_some_and(|backend| backend.id() == id)
+        self.backend
+            .as_ref()
+            .is_some_and(|backend| backend.id() == id)
     }
 
     /// Whether a lost connection is being made again (the screen then stays
