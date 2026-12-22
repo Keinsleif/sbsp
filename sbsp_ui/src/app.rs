@@ -2137,17 +2137,17 @@ impl State {
     #[cfg(backend)]
     fn apply_snapshot(&mut self, state: FullShowState, is_resync: bool) {
         // A resync may have lost the event that replaced the project, and
-        // what is known of the files is of the other one then.
+        // what the view holds is of the other one then.
         let project_changed = self
             .project_status
             .replace(state.project_status.clone())
             .as_ref()
             != Some(&state.project_status);
-        if project_changed {
-            self.assets.clear();
-        }
         self.live
             .apply_snapshot(state, time::stamp(Instant::now()), is_resync);
+        if project_changed {
+            self.model_replaced(true);
+        }
         self.assets.forget_requests();
         self.assets_stale = true;
 

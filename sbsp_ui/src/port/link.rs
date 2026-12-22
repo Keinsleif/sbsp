@@ -161,21 +161,15 @@ impl Link {
 
                     match source {
                         EventSource::Host(mut rx) => loop {
-                            let events = match rx.recv().await {
-                                Ok(event) => vec![ClientEvent::Event(event)],
+                            let event = match rx.recv().await {
+                                Ok(event) => ClientEvent::Event(event),
                                 Err(broadcast::error::RecvError::Closed) => break,
                                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
                                     log::warn!(
                                         "Backend event subscriber lagged, skipped {skipped} events"
                                     );
                                     match handle.get_full_state(&mut rx).await {
-                                        Ok((state, uncovered)) => {
-                                            std::iter::once(ClientEvent::Snapshot(Box::new(state)))
-                                                .chain(
-                                                    uncovered.into_iter().map(ClientEvent::Event),
-                                                )
-                                                .collect()
-                                        }
+                                        Ok(state) => ClientEvent::Snapshot(Box::new(state)),
                                         Err(e) => {
                                             log::warn!("Could not read the show after lag: {e}");
                                             break;
@@ -183,14 +177,7 @@ impl Link {
                                     }
                                 }
                             };
-                            let mut closed = false;
-                            for event in events {
-                                if output.send((id, event)).await.is_err() {
-                                    closed = true;
-                                    break;
-                                }
-                            }
-                            if closed {
+                            if output.send((id, event)).await.is_err() {
                                 break;
                             }
                         },
