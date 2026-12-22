@@ -282,7 +282,13 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
 
     'auth: loop {
         tokio::select! {
-            Some(Ok(msg)) = socket.recv() => {
+            msg = socket.recv() => {
+                let Some(Ok(msg)) = msg else {
+                    if let Err(e) = socket.send(Message::Close(None)).await {
+                        log::warn!("Failed to send Close message to client: {}", e);
+                    }
+                    return;
+                };
                 last_received = Instant::now();
                 if let Message::Text(text) = msg {
                     if let Ok(command) = serde_json::from_str::<WsCommand>(&text)
@@ -363,12 +369,6 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                 }
                 return;
             }
-            else => {
-                if let Err(e) = socket.send(Message::Close(None)).await {
-                    log::warn!("Failed to send Close message to client: {}", e);
-                }
-                return;
-            },
         }
     }
 
@@ -467,7 +467,13 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                     break;
                 }
             }
-            Some(Ok(msg)) = socket.recv() => {
+            msg = socket.recv() => {
+                let Some(Ok(msg)) = msg else {
+                    if let Err(e) = socket.send(Message::Close(None)).await {
+                        log::warn!("Failed to send Close message to client: {}", e);
+                    }
+                    break;
+                };
                 last_received = Instant::now();
                 match msg {
                     Message::Text(text) => {
@@ -672,12 +678,6 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                 }
                 break;
             }
-            else => {
-                if let Err(e) = socket.send(Message::Close(None)).await {
-                    log::warn!("Failed to send Close message to client: {}", e);
-                }
-                break;
-            },
         }
     }
 }
