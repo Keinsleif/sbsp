@@ -2143,11 +2143,11 @@ impl State {
             .replace(state.project_status.clone())
             .as_ref()
             != Some(&state.project_status);
+        if project_changed {
+            self.assets.clear();
+        }
         self.live
             .apply_snapshot(state, time::stamp(Instant::now()), is_resync);
-        if project_changed {
-            self.model_replaced(true);
-        }
         self.assets.forget_requests();
         self.assets_stale = true;
 
