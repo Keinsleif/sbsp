@@ -2131,9 +2131,9 @@ impl State {
         ])
     }
 
-    /// Replaces the model and the playback state with the host's, keeping
-    /// the selection, the cursor and the open groups where the cues are
-    /// still there.
+    /// Replaces the model and the playback state with the host's. The
+    /// selection is cleared, and the cursor and the open groups are kept
+    /// where the cues are still there.
     #[cfg(backend)]
     fn apply_snapshot(&mut self, state: FullShowState, is_resync: bool) {
         // A resync may have lost the event that replaced the project, and
@@ -2153,26 +2153,16 @@ impl State {
 
         let lock = self.preferences.general.lock_cursor_to_selection;
         let cues = &self.live.model().cue_list.cues;
-        let gone: Vec<Uuid> = self
-            .ui
-            .selected_rows
-            .iter()
-            .filter(|id| !cues.contains_key(id))
-            .copied()
-            .collect();
-        self.ui.remove_from_selected(&gone, lock);
+        let cursor = match self.ui.playback_cursor {
+            Some(cursor) if !cues.contains_key(&cursor) && project_changed => {
+                self.live.model().cue_list.root_ids.first().copied()
+            }
+            Some(cursor) if !cues.contains_key(&cursor) => None,
+            cursor => cursor,
+        };
+        self.ui.reset_selected();
         self.ui.expanded_rows.retain(|id| cues.contains_key(id));
-        if self
-            .ui
-            .playback_cursor
-            .is_some_and(|cursor| !cues.contains_key(&cursor))
-        {
-            self.ui.set_playback_cursor(
-                self.live.model().cue_list.root_ids.first().copied(),
-                lock,
-                cues,
-            );
-        }
+        self.ui.set_playback_cursor(cursor, lock, cues);
     }
 
     /// Back to the connect screen with nothing of the host's left.
