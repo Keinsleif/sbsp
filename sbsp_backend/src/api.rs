@@ -129,6 +129,29 @@ pub struct ApiServerOptions {
     pub trust_ip_headers: bool,
 }
 
+/// The version of the API. A host and a client work together when the major
+/// and minor parts of their versions are the same: a change of the patch part
+/// keeps the API, a change of the minor or major part breaks it.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn major_minor(version: &str) -> Option<(u64, u64)> {
+    let mut parts = version.split(['.', '-', '+']);
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+fn versions_match(own: &str, other: Option<&str>) -> bool {
+    matches!(
+        (other.and_then(major_minor), major_minor(own)),
+        (Some(other), Some(own)) if other == own
+    )
+}
+
+/// Whether a peer that reported `other` as its version (`None` when it
+/// reported none) works with this one.
+pub fn is_compatible(other: Option<&str>) -> bool {
+    versions_match(VERSION, other)
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthInfo {
@@ -141,6 +164,9 @@ pub struct AuthInfo {
 pub enum WsFeedback {
     Hello {
         auth: AuthInfo,
+        /// The host's [`VERSION`]; a host before versions were reported
+        /// sends none.
+        version: Option<String>,
     },
     Authenticated {
         perm: Role,
@@ -162,6 +188,9 @@ pub enum WsFeedback {
 pub enum WsCommand {
     Authenticate {
         response: Option<String>,
+        /// The client's [`VERSION`]; a client before versions were reported
+        /// sends none.
+        version: Option<String>,
     },
     Control(ControllerCommand),
     Model(Box<ModelCommand>),
@@ -174,6 +203,22 @@ pub enum WsCommand {
     SubscribeLevel {
         enabled: bool,
     },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum WsError {
+    #[error("Authentication failed")]
+    AuthenticationFailed,
+
+    #[error("Authentication rate limit exceeded")]
+    AuthenticationRateLimitExceeded,
+
+    #[error("Permission denied")]
+    PermissionDenied,
+
+    #[error("Incompatible version (host: {host})")]
+    IncompatibleVersion { host: String },
 }
 
 #[cfg(test)]
@@ -201,6 +246,19 @@ mod tests {
     }
 
     #[test]
+    fn versions_work_together_when_major_and_minor_match() {
+        assert!(versions_match("2.1.0", Some("2.1.0")));
+        assert!(versions_match("2.1.0", Some("2.1.7")));
+        assert!(versions_match("2.1.0", Some("2.1.0-alpha.3")));
+        assert!(!versions_match("2.1.0", Some("2.2.0")));
+        assert!(!versions_match("2.1.0", Some("3.1.0")));
+        assert!(!versions_match("2.1.0", Some("2")));
+        assert!(!versions_match("2.1.0", Some("two.one")));
+        assert!(!versions_match("2.1.0", None));
+        assert!(is_compatible(Some(VERSION)));
+    }
+
+    #[test]
     fn a_role_needs_the_read_permission() {
         assert_eq!("read".parse::<Role>(), Ok(Role::READ_ONLY));
         assert_eq!("r,c,e".parse::<Role>(), Ok(Role::FULL));
@@ -211,17 +269,4 @@ mod tests {
         assert!(Role::try_from(0).is_err());
         assert_eq!(Role::try_from(u8::from(Role::FULL)), Ok(Role::FULL));
     }
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum WsError {
-    #[error("Authentication failed")]
-    AuthenticationFailed,
-
-    #[error("Authentication rate limit exceeded")]
-    AuthenticationRateLimitExceeded,
-
-    #[error("Permission denied")]
-    PermissionDenied,
 }

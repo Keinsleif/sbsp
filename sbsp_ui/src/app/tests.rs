@@ -1717,7 +1717,7 @@ fn reconnecting_backs_off_to_a_cap() {
 
 #[cfg(client)]
 #[test]
-fn only_a_wrong_password_ends_reconnecting() {
+fn only_a_wrong_password_or_version_ends_reconnecting() {
     use crate::remote::backend::RemotePortConnectError;
     use sbsp_backend::api::{WsError, client::ConnectError};
 
@@ -1729,6 +1729,14 @@ fn only_a_wrong_password_ends_reconnecting() {
     let refused1 =
         RemotePortConnectError::Connect(ConnectError::AuthRejected(WsError::PermissionDenied));
     let refused2 = RemotePortConnectError::Connect(ConnectError::DisconnectedDuringAuth);
+    let incompatible =
+        RemotePortConnectError::Connect(ConnectError::IncompatibleVersion { host: None });
+    let incompatible_client =
+        RemotePortConnectError::Connect(ConnectError::AuthRejected(WsError::IncompatibleVersion {
+            host: String::new(),
+        }));
+    assert_eq!(Retry::from(&incompatible), Retry::GiveUp);
+    assert_eq!(Retry::from(&incompatible_client), Retry::GiveUp);
     assert_eq!(Retry::from(&failed), Retry::GiveUp);
     assert_eq!(Retry::from(&limited), Retry::RateLimited);
     assert_eq!(Retry::from(&refused1), Retry::Later);

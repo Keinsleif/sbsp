@@ -30,8 +30,9 @@ use super::{WsCommand, WsFeedback};
 use crate::{
     BackendHandle, FullShowState,
     api::{
-        ApiServerOptions, AuthInfo, FileList, Role, WsError,
+        ApiServerOptions, AuthInfo, FileList, Role, VERSION, WsError,
         auth::{check_authentication_string, generate_salt, generate_secret},
+        is_compatible,
     },
     asset_processor::AssetProcessorCommand,
     controller::state::ShowState,
@@ -272,6 +273,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
 
     if let Ok(payload) = serde_json::to_string(&WsFeedback::Hello {
         auth: auth_info.clone(),
+        version: Some(VERSION.to_string()),
     }) && socket.send(Message::Text(payload.into())).await.is_err()
     {
         log::info!("WebSocket client disconnected (send error).");
@@ -292,7 +294,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                 last_received = Instant::now();
                 if let Message::Text(text) = msg {
                     if let Ok(command) = serde_json::from_str::<WsCommand>(&text)
-                        && let WsCommand::Authenticate { response } = command
+                        && let WsCommand::Authenticate { response, version } = command
                     {
                         let rate_exceeded = {
                             let mut limits = state.rate_limit.lock().await;
@@ -325,6 +327,28 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                 log::error!("Error on closing socket. e={}", e);
                                 return;
                             }
+                            return;
+                        }
+                        if !is_compatible(version.as_deref()) {
+                            // A client that reports no version predates the
+                            // variant, and ends its attempts on this one.
+                            let error = if version.is_some() {
+                                WsError::IncompatibleVersion {
+                                    host: VERSION.to_string(),
+                                }
+                            } else {
+                                WsError::AuthenticationFailed
+                            };
+                            if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(error))
+                                && let Err(e) = socket.send(Message::Text(payload.into())).await
+                            {
+                                log::error!("Error on responding error. e={}", e);
+                                return;
+                            }
+                            if let Err(e) = socket.send(Message::Close(None)).await {
+                                log::error!("Error on closing socket. e={}", e);
+                            }
+                            log::warn!("Client of an incompatible version, connection closed.");
                             return;
                         }
                         for (secret, perm) in &state.secret_map {
@@ -574,7 +598,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                         break;
                                     }
                                 },
-                                WsCommand::Authenticate { response } => {
+                                WsCommand::Authenticate { response, .. } => {
                                     let rate_exceeded = {
                                         let mut limits = state.rate_limit.lock().await;
                                         let now = Instant::now();

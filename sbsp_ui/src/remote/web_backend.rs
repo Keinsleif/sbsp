@@ -26,7 +26,7 @@ use iced::futures::{
 use sbsp_backend::{
     FullShowState,
     api::{
-        FileList, Role, WsCommand, WsError, WsFeedback,
+        FileList, Role, VERSION, WsCommand, WsError, WsFeedback,
         client::ServiceEntry,
         session::{Handshake, HandshakeError, HandshakeStep, Received, Session},
     },
@@ -70,6 +70,13 @@ pub enum ConnectError {
     #[error("Host rejected request: {0}")]
     AuthRejected(#[from] WsError),
 
+    #[error(
+        "Incompatible host version ({}), this client is {}",
+        .host.as_deref().unwrap_or("unknown"),
+        VERSION
+    )]
+    IncompatibleVersion { host: Option<String> },
+
     #[error("Connection closed unexpectedly during authentication")]
     DisconnectedDuringAuth,
 
@@ -90,6 +97,7 @@ impl From<HandshakeError> for ConnectError {
     fn from(error: HandshakeError) -> Self {
         match error {
             HandshakeError::Rejected(error) => Self::AuthRejected(error),
+            HandshakeError::IncompatibleVersion { host } => Self::IncompatibleVersion { host },
             HandshakeError::Unexpected(reason) => Self::Protocol(reason.to_string()),
         }
     }
@@ -107,7 +115,9 @@ impl From<&RemotePortConnectError> for Retry {
 
         let RemotePortConnectError::Connect(con_err) = value;
         match con_err {
-            ConnectError::AuthRejected(WsError::AuthenticationFailed) => Retry::GiveUp,
+            ConnectError::AuthRejected(WsError::AuthenticationFailed)
+            | ConnectError::AuthRejected(WsError::IncompatibleVersion { .. })
+            | ConnectError::IncompatibleVersion { .. } => Retry::GiveUp,
             ConnectError::AuthRejected(WsError::AuthenticationRateLimitExceeded) => {
                 Retry::RateLimited
             }
