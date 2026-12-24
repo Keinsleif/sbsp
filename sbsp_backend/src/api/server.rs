@@ -299,8 +299,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                         if !is_compatible(version.as_deref()) {
                             if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(
                                 WsError::IncompatibleVersion {
-                                    host: Some(VERSION.to_string()),
-                                    client: version,
+                                    host: VERSION.to_string(),
                                 },
                             )) && let Err(e) = socket.send(Message::Text(payload.into())).await
                             {
@@ -347,11 +346,17 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                             return;
                         }
                         if !is_compatible(version.as_deref()) {
-                            if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(
+                            // A client that reports no version predates the
+                            // variant, and ends its attempts on this one.
+                            let error = if version.is_some() {
                                 WsError::IncompatibleVersion {
                                     host: VERSION.to_string(),
-                                },
-                            )) && let Err(e) = socket.send(Message::Text(payload.into())).await
+                                }
+                            } else {
+                                WsError::AuthenticationFailed
+                            };
+                            if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(error))
+                                && let Err(e) = socket.send(Message::Text(payload.into())).await
                             {
                                 log::error!("Error on responding error. e={}", e);
                                 return;
