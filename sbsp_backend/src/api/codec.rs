@@ -3,7 +3,10 @@
 
 //! Encoding and decoding of the API's messages.
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, IntoDeserializer, value},
+};
 
 /// How the messages of a connection are encoded once it is authenticated.
 /// The handshake is always JSON.
@@ -28,6 +31,21 @@ impl WireFormat {
             Self::MessagePack => Payload::Binary(rmp_serde::to_vec_named(message)?),
         })
     }
+}
+
+/// Reads a list of formats, leaving out the names it does not know.
+pub(super) fn known_formats<'de, D>(deserializer: D) -> Result<Vec<WireFormat>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let names = Vec::<String>::deserialize(deserializer)?;
+    Ok(names
+        .iter()
+        .filter_map(|name| {
+            let name: value::StrDeserializer<value::Error> = name.as_str().into_deserializer();
+            WireFormat::deserialize(name).ok()
+        })
+        .collect())
 }
 
 /// An encoded message, by the kind of frame that carries it.

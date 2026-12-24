@@ -10,7 +10,8 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use super::{ClientEvent, FileListHandle, ServiceEntry};
 use crate::api::{
-    WsCommand, WsError, WsFeedback,
+    WireFormat, WsCommand, WsError, WsFeedback,
+    codec::{self, CodecError, Payload},
     session::{Handshake, HandshakeError, HandshakeStep, Received, Session},
 };
 use crate::{
@@ -69,7 +70,7 @@ pub enum ConnectError {
     Protocol {
         reason: String,
         #[source]
-        source: Option<serde_json::Error>,
+        source: Option<CodecError>,
     },
 }
 
@@ -91,7 +92,7 @@ impl ConnectError {
         }
     }
 
-    fn parse(err: serde_json::Error) -> Self {
+    fn parse(err: CodecError) -> Self {
         Self::Protocol {
             reason: "Failed to parse handshake message".to_string(),
             source: Some(err),
@@ -137,14 +138,31 @@ where
     }
 }
 
+fn to_message(payload: Payload) -> Message {
+    match payload {
+        Payload::Text(text) => Message::Text(text.into()),
+        Payload::Binary(bytes) => Message::Binary(bytes.into()),
+    }
+}
+
+/// The message in a text (JSON) or binary (MessagePack) frame; `None` for a
+/// frame that carries none.
+fn decode_feedback(message: &Message) -> Option<Result<WsFeedback, CodecError>> {
+    match message {
+        Message::Text(text) => Some(codec::decode_text(text)),
+        Message::Binary(bytes) => Some(codec::decode_binary(bytes)),
+        _ => None,
+    }
+}
+
 /// Encodes a command and sends it as [`send_frame`] does. A command that
 /// cannot be encoded is dropped, and the connection goes on.
-async fn send_command<S>(websocket: &mut S, command: &WsCommand) -> bool
+async fn send_command<S>(websocket: &mut S, format: WireFormat, command: &WsCommand) -> bool
 where
     S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
 {
-    match serde_json::to_string(command) {
-        Ok(payload) => send_frame(websocket, Message::Text(payload.into())).await,
+    match format.encode(command) {
+        Ok(payload) => send_frame(websocket, to_message(payload)).await,
         Err(e) => {
             log::error!("Failed to encode a command: {e}");
             true
@@ -155,6 +173,7 @@ where
 pub async fn create_remote_backend(
     address: String,
     password: Option<String>,
+    preferred: WireFormat,
 ) -> Result<ConnectionHandles, ConnectError> {
     let (event_tx, event_rx) = broadcast::channel::<ClientEvent>(256);
     let (model_tx, mut model_rx) = mpsc::channel::<ModelCommand>(32);
@@ -187,8 +206,8 @@ pub async fn create_remote_backend(
         address: address.clone(),
     })??;
 
-    let mut handshake = Handshake::new(password);
-    let role = tokio::time::timeout(AUTH_TIMEOUT, async {
+    let mut handshake = Handshake::new(password, preferred);
+    let (role, format) = tokio::time::timeout(AUTH_TIMEOUT, async {
         loop {
             let message = websocket
                 .try_next()
@@ -197,15 +216,16 @@ pub async fn create_remote_backend(
             match &message {
                 Message::Text(text) => {
                     let feedback =
-                        serde_json::from_str::<WsFeedback>(text).map_err(ConnectError::parse)?;
+                        codec::decode_text::<WsFeedback>(text).map_err(ConnectError::parse)?;
                     match handshake.on_feedback(feedback)? {
                         HandshakeStep::Wait => {}
                         HandshakeStep::Send(command) => {
-                            let payload =
-                                serde_json::to_string(&command).map_err(ConnectError::parse)?;
-                            websocket.send(Message::Text(payload.into())).await?;
+                            let payload = WireFormat::Json
+                                .encode(&command)
+                                .map_err(ConnectError::parse)?;
+                            websocket.send(to_message(payload)).await?;
                         }
-                        HandshakeStep::Done(role) => return Ok(role),
+                        HandshakeStep::Done { role, format } => return Ok((role, format)),
                     }
                 }
                 Message::Close { .. } => return Err(ConnectError::DisconnectedDuringAuth),
@@ -218,6 +238,7 @@ pub async fn create_remote_backend(
     .map_err(|_| ConnectError::AuthTimeout {
         address: address.clone(),
     })??;
+    log::info!("Authenticated with {address}; messages are in {format:?}.");
 
     let clock_origin = std::time::Instant::now();
     let now = move || Timestamp::from_duration(clock_origin.elapsed());
@@ -231,19 +252,18 @@ pub async fn create_remote_backend(
                 .await?
                 .ok_or(ConnectError::DisconnectedBeforeState)?;
             session.received(now());
-            match message {
-                Message::Text(text) => {
-                    let feedback =
-                        serde_json::from_str::<WsFeedback>(&text).map_err(ConnectError::parse)?;
-                    if let WsFeedback::Error(error) = feedback {
-                        return Err(ConnectError::Refused(error));
-                    }
-                    if let Some(Received::FullState(state)) = session.on_feedback(feedback, now()) {
-                        return Ok(*state);
-                    }
-                }
-                Message::Close { .. } => return Err(ConnectError::DisconnectedBeforeState),
-                _ => {}
+            if let Message::Close { .. } = message {
+                return Err(ConnectError::DisconnectedBeforeState);
+            }
+            let Some(feedback) = decode_feedback(&message) else {
+                continue;
+            };
+            let feedback = feedback.map_err(ConnectError::parse)?;
+            if let WsFeedback::Error(error) = feedback {
+                return Err(ConnectError::Refused(error));
+            }
+            if let Some(Received::FullState(state)) = session.on_feedback(feedback, now()) {
+                return Ok(*state);
             }
         }
     })
@@ -252,7 +272,7 @@ pub async fn create_remote_backend(
         address: address.clone(),
     })??;
     for command in Session::initial_commands() {
-        if !send_command(&mut websocket, &command).await {
+        if !send_command(&mut websocket, format, &command).await {
             return Err(ConnectError::DisconnectedBeforeState);
         }
     }
@@ -292,8 +312,8 @@ pub async fn create_remote_backend(
                         }
                     };
                     match message {
-                        Message::Text(text) => {
-                            let Ok(ws_message) = serde_json::from_str::<WsFeedback>(&text) else {
+                        message @ (Message::Text(_) | Message::Binary(_)) => {
+                            let Some(Ok(ws_message)) = decode_feedback(&message) else {
                                 log::error!("Invalid command received.");
                                 continue;
                             };
@@ -340,29 +360,29 @@ pub async fn create_remote_backend(
                 }
                 Some(model_command) = model_rx.recv() => {
                     let api_command = WsCommand::Model(Box::new(model_command));
-                    if !send_command(&mut websocket, &api_command).await {
+                    if !send_command(&mut websocket, format, &api_command).await {
                         break;
                     }
                 }
                 Some(controller_command) = controller_rx.recv() => {
                     let api_command = WsCommand::Control(controller_command);
-                    if !send_command(&mut websocket, &api_command).await {
+                    if !send_command(&mut websocket, format, &api_command).await {
                         break;
                     }
                 }
                 Some(asset_processor_command) = asset_rx.recv() => {
                     let api_command = WsCommand::AssetProcessor(asset_processor_command);
-                    if !send_command(&mut websocket, &api_command).await {
+                    if !send_command(&mut websocket, format, &api_command).await {
                         break;
                     }
                 }
                 Some(_) = asset_list_command_rx.recv() => {
-                    if !send_command(&mut websocket, &WsCommand::RequestAssetList).await {
+                    if !send_command(&mut websocket, format, &WsCommand::RequestAssetList).await {
                         break;
                     }
                 }
                 Some(_) = request_state_sync_rx.recv() => {
-                    if !send_command(&mut websocket, &WsCommand::RequestSyncState).await {
+                    if !send_command(&mut websocket, format, &WsCommand::RequestSyncState).await {
                         break;
                     }
                 }
@@ -371,14 +391,14 @@ pub async fn create_remote_backend(
                     // is as new as a second would get.
                     if resync_since.is_none() {
                         resync_since = Some(std::time::Instant::now());
-                        if !send_command(&mut websocket, &WsCommand::RequestFullShowState).await {
+                        if !send_command(&mut websocket, format, &WsCommand::RequestFullShowState).await {
                             break;
                         }
                     }
                 }
                 Some(enabled) = level_stream_rx.recv() => {
                     log::info!("Asking the host to {} its output level.", if enabled { "send" } else { "stop sending" });
-                    if !send_command(&mut websocket, &WsCommand::SubscribeLevel { enabled }).await {
+                    if !send_command(&mut websocket, format, &WsCommand::SubscribeLevel { enabled }).await {
                         break;
                     }
                 }

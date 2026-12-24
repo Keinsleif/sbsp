@@ -23,7 +23,7 @@ use sbsp_backend::{
 };
 use tokio::sync::mpsc;
 
-use super::Retry;
+use super::{PREFERRED_FORMAT, Retry};
 use crate::port::{EventSource, Link};
 
 /// Numbers the connections, so each has its own event subscription.
@@ -78,7 +78,7 @@ impl RemotePort {
         password: Option<String>,
     ) -> Result<(Self, FullShowState), RemotePortConnectError> {
         let (handle, event_rx, file_list, disconnect_tx, role, full_state) =
-            create_remote_backend(address.clone(), password)
+            create_remote_backend(address.clone(), password, PREFERRED_FORMAT)
                 .await
                 .map_err(RemotePortConnectError::Connect)?;
         let id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
