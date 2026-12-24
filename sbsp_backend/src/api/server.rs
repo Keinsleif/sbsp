@@ -346,6 +346,22 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                             }
                             return;
                         }
+                        if !is_compatible(version.as_deref()) {
+                            if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(
+                                WsError::IncompatibleVersion {
+                                    host: VERSION.to_string(),
+                                },
+                            )) && let Err(e) = socket.send(Message::Text(payload.into())).await
+                            {
+                                log::error!("Error on responding error. e={}", e);
+                                return;
+                            }
+                            if let Err(e) = socket.send(Message::Close(None)).await {
+                                log::error!("Error on closing socket. e={}", e);
+                            }
+                            log::warn!("Client of an incompatible version, connection closed.");
+                            return;
+                        }
                         for (secret, perm) in &state.secret_map {
                             match (secret, &response) {
                                 (Some(secret), Some(auth_str)) => {

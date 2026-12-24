@@ -217,15 +217,8 @@ pub enum WsError {
     #[error("Permission denied")]
     PermissionDenied,
 
-    #[error(
-        "Incompatible version (host: {}, client: {})",
-        .host.as_deref().unwrap_or("unknown"),
-        .client.as_deref().unwrap_or("unknown")
-    )]
-    IncompatibleVersion {
-        host: Option<String>,
-        client: Option<String>,
-    },
+    #[error("Incompatible version (host: {host})")]
+    IncompatibleVersion { host: String },
 }
 
 #[cfg(test)]

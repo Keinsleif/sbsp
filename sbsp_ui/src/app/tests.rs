@@ -1733,8 +1733,7 @@ fn only_a_wrong_password_or_version_ends_reconnecting() {
         RemotePortConnectError::Connect(ConnectError::IncompatibleVersion { host: None });
     let incompatible_client =
         RemotePortConnectError::Connect(ConnectError::AuthRejected(WsError::IncompatibleVersion {
-            host: None,
-            client: None,
+            host: String::new(),
         }));
     assert_eq!(Retry::from(&incompatible), Retry::GiveUp);
     assert_eq!(Retry::from(&incompatible_client), Retry::GiveUp);

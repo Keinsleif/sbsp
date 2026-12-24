@@ -320,8 +320,7 @@ mod tests {
             (WsError::PermissionDenied, 3),
             (
                 WsError::IncompatibleVersion {
-                    host: None,
-                    client: None,
+                    host: String::new(),
                 },
                 4,
             ),
