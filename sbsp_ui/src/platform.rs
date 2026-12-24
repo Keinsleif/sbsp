@@ -17,6 +17,15 @@ pub mod time;
 #[cfg(installer)]
 pub mod update;
 
+/// Waits for `duration` without blocking the thread.
+#[cfg(client)]
+pub async fn sleep(duration: std::time::Duration) {
+    #[cfg(target_arch = "wasm32")]
+    gloo_timers::future::sleep(duration).await;
+    #[cfg(not(target_arch = "wasm32"))]
+    tokio::time::sleep(duration).await;
+}
+
 pub fn is_mac() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {

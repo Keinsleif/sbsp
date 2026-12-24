@@ -14,10 +14,11 @@ use std::sync::{
 
 use iced::futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use sbsp_backend::{
-    api::WsCommand, controller::ControllerCommand, event::BackendEvent, manager::ModelCommand,
+    api::WsCommand, asset_processor::AssetProcessorCommand, controller::ControllerCommand,
+    event::BackendEvent, manager::ModelCommand,
 };
 
-use super::wire;
+use sbsp_backend::api::client::ClientEvent;
 
 /// The host's output level as it last arrived (the bits of two `f32`s).
 #[derive(Default)]
@@ -75,8 +76,8 @@ impl Link {
     /// Queues the commands, in order. Fails when the connection is gone.
     pub(crate) fn push(&self, commands: Vec<WsCommand>) -> anyhow::Result<()> {
         for command in commands {
-            let text = wire::encode(&command)
-                .ok_or_else(|| anyhow::anyhow!("Failed to encode a command."))?;
+            let text = serde_json::to_string(&command)
+                .map_err(|_| anyhow::anyhow!("Failed to encode a command."))?;
             self.commands
                 .unbounded_send(text)
                 .map_err(|_| anyhow::anyhow!("The connection is closed."))?;
@@ -88,7 +89,7 @@ impl Link {
         &self,
         controls: Vec<ControllerCommand>,
     ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send + 'static {
-        let result = self.push(wire::controls(controls));
+        let result = self.push(controls.into_iter().map(WsCommand::Control).collect());
         async move { result }
     }
 
@@ -96,7 +97,7 @@ impl Link {
         &self,
         edit: ModelCommand,
     ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send + 'static {
-        let result = self.push(wire::edit(edit));
+        let result = self.push(vec![WsCommand::Model(Box::new(edit))]);
         async move { result }
     }
 
@@ -104,7 +105,9 @@ impl Link {
         &self,
         path: std::path::PathBuf,
     ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send + 'static {
-        let result = self.push(vec![wire::request_asset(path)]);
+        let result = self.push(vec![WsCommand::AssetProcessor(
+            AssetProcessorCommand::RequestFileAssetData { path },
+        )]);
         async move { result }
     }
 
@@ -135,19 +138,22 @@ impl Link {
         false
     }
 
-    /// Every event the host sends, as they arrive.
-    pub fn events(&self) -> iced::Subscription<BackendEvent> {
+    /// Every event the host sends, as they arrive, with the number of the
+    /// connection it is from.
+    pub fn events(&self) -> iced::Subscription<(u64, ClientEvent)> {
         subscribe(self.events.clone(), self.id, "sbsp-web-events")
+            .map(|(id, event)| (id, ClientEvent::Event(event)))
     }
 }
 
-/// A subscription over a queue that is handed over once. It is keyed on the
-/// connection's number, so a new connection is listened to anew.
+/// A subscription over a queue that is handed over once, whose items come
+/// with the connection's number. It is keyed on it, so a new connection is
+/// listened to anew.
 pub fn subscribe<T: Send + 'static>(
     queue: Handoff<T>,
     id: u64,
     name: &'static str,
-) -> iced::Subscription<T> {
+) -> iced::Subscription<(u64, T)> {
     struct Source<T>(Handoff<T>, u64, &'static str);
 
     impl<T> std::hash::Hash for Source<T> {
@@ -157,8 +163,9 @@ pub fn subscribe<T: Send + 'static>(
         }
     }
 
-    iced::Subscription::run_with(Source(queue, id, name), |Source(queue, _, _)| {
+    iced::Subscription::run_with(Source(queue, id, name), |Source(queue, id, _)| {
         let slot = queue.clone();
+        let id = *id;
         let receiver = queue.lock().ok().and_then(|mut slot| slot.take());
         iced::stream::channel(64, async move |mut output| {
             use iced::futures::{SinkExt, StreamExt};
@@ -178,7 +185,7 @@ pub fn subscribe<T: Send + 'static>(
             };
             let mut guard = Restore(slot, Some(receiver));
             while let Some(item) = guard.1.as_mut().unwrap().next().await {
-                if output.send(item).await.is_err() {
+                if output.send((id, item)).await.is_err() {
                     break;
                 }
             }

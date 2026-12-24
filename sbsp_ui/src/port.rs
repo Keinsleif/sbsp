@@ -16,9 +16,12 @@ mod link;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 #[path = "port/web_link.rs"]
 pub(crate) mod link;
-#[cfg(feature = "web")]
-pub mod wire;
 
+#[cfg(backend)]
+use std::sync::Arc;
+
+#[cfg(any(feature = "host", feature = "remote"))]
+pub use link::EventSource;
 #[cfg(backend)]
 pub use link::Link;
 
@@ -29,9 +32,9 @@ pub use link::Link;
 #[derive(Clone)]
 pub enum Port {
     #[cfg(feature = "host")]
-    Host(crate::host::backend::HostPort),
+    Host(Arc<crate::host::backend::HostPort>),
     #[cfg(client)]
-    Remote(crate::remote::backend::RemotePort),
+    Remote(Arc<crate::remote::backend::RemotePort>),
 }
 
 #[cfg(backend)]

@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::executor::ExecutorEvent;
 use crate::{
     asset_processor::{AssetData, AssetMetadata},
-    controller::state::StateParam,
+    controller::state::{ActiveCue, StateParam},
     manager::project::ProjectType,
     model::{ShowModel, cue::CueList, settings::ShowSettings},
 };
@@ -231,12 +231,31 @@ impl From<ExecutorEvent> for Option<BackendEvent> {
 #[serde(rename_all = "camelCase")]
 pub struct SyncData {
     pub latency: f64,
-    pub cues: Vec<CueState>,
+    /// Every active cue as the host's state has it.
+    pub cues: Vec<ActiveCue>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct CueState {
-    pub id: Uuid,
-    pub position: f64,
+// `serde_json` comes with the `backend` feature.
+#[cfg(all(test, feature = "backend"))]
+mod tests {
+    use super::*;
+    use crate::controller::state::PlaybackStatus;
+
+    #[test]
+    fn a_sync_carries_the_active_cues_whole() {
+        let sync = SyncData {
+            latency: 0.04,
+            cues: vec![ActiveCue {
+                cue_id: Uuid::new_v4(),
+                position: 12.3,
+                duration: 180.0,
+                status: PlaybackStatus::Paused,
+                params: StateParam::None,
+            }],
+        };
+
+        let json = serde_json::to_string(&sync).unwrap();
+        assert!(json.contains("\"cueId\""));
+        assert_eq!(serde_json::from_str::<SyncData>(&json).unwrap(), sync);
+    }
 }

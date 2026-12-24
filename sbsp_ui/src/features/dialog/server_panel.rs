@@ -11,7 +11,7 @@ use iced::widget::{
     Space, button, checkbox, column, container, qr_code, row, scrollable, text, text_input,
 };
 use iced::{Alignment, Element, Length, Theme};
-use sbsp_backend::api::{ApiServerOptions, PermissionInfo, Permissions};
+use sbsp_backend::api::{ApiServerOptions, PermissionInfo, Role};
 use sbsp_backend::model::cue::Uuid;
 
 use crate::fl;
@@ -28,7 +28,8 @@ pub enum Message {
     Discoverable(bool),
     Name(String),
     Password(usize, String),
-    Permission(usize, Permissions, bool),
+    Control(usize, bool),
+    Edit(usize, bool),
     Generate(usize),
     Delete(usize),
     Add,
@@ -46,7 +47,7 @@ pub enum Message {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub password: String,
-    pub permission: Permissions,
+    pub role: Role,
 }
 
 /// What the connect information shows.
@@ -85,7 +86,7 @@ impl Panel {
                 .iter()
                 .map(|info| Row {
                     password: info.password.clone(),
-                    permission: info.permission,
+                    role: info.role,
                 })
                 .collect(),
             password_visible: false,
@@ -104,7 +105,7 @@ impl Panel {
                 .iter()
                 .map(|row| PermissionInfo {
                     password: row.password.clone(),
-                    permission: row.permission,
+                    role: row.role,
                 })
                 .collect(),
             trust_ip_headers: false,
@@ -134,9 +135,14 @@ impl Panel {
                     row.password.clone_from(password);
                 }
             }
-            Message::Permission(i, flag, on) if editable => {
+            Message::Control(i, on) if editable => {
                 if let Some(row) = self.rows.get_mut(*i) {
-                    row.permission.set(*flag, *on);
+                    row.role = row.role.with_control(*on);
+                }
+            }
+            Message::Edit(i, on) if editable => {
+                if let Some(row) = self.rows.get_mut(*i) {
+                    row.role = row.role.with_edit(*on);
                 }
             }
             Message::Generate(i) if editable => {
@@ -149,7 +155,7 @@ impl Panel {
             }
             Message::Add if editable => self.rows.push(Row {
                 password: generate_password(),
-                permission: Permissions::READ,
+                role: Role::READ_ONLY,
             }),
             Message::ToggleVisible => self.password_visible = !self.password_visible,
             Message::CloseInfo => self.info = None,
@@ -253,13 +259,14 @@ fn row_view<'a>(panel: &Panel, index: usize, row: &Row) -> Element<'a, Message> 
         password = password.on_input(move |value| Message::Password(index, value));
     }
 
-    let flag = |label: String, flag: Permissions| {
-        let mut input = checkbox(row.permission.contains(flag)).label(label);
-        if editable {
-            input = input.on_toggle(move |on| Message::Permission(index, flag, on));
-        }
-        input
-    };
+    let read = checkbox(true).label(fl!("dialog-server-permissions-read"));
+    let mut control =
+        checkbox(row.role.can_control()).label(fl!("dialog-server-permissions-control"));
+    let mut edit = checkbox(row.role.can_edit()).label(fl!("dialog-server-permissions-edit"));
+    if editable {
+        control = control.on_toggle(move |on| Message::Control(index, on));
+        edit = edit.on_toggle(move |on| Message::Edit(index, on));
+    }
 
     let generate = button(text(fl!("dialog-server-generate")))
         .on_press_maybe(editable.then_some(Message::Generate(index)));
@@ -270,21 +277,10 @@ fn row_view<'a>(panel: &Panel, index: usize, row: &Row) -> Element<'a, Message> 
         .style(button::danger)
         .on_press_maybe(editable.then_some(Message::Delete(index)));
 
-    row![
-        password,
-        flag(fl!("dialog-server-permissions-read"), Permissions::READ),
-        flag(
-            fl!("dialog-server-permissions-control"),
-            Permissions::CONTROL
-        ),
-        flag(fl!("dialog-server-permissions-edit"), Permissions::EDIT),
-        generate,
-        info,
-        delete,
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center)
-    .into()
+    row![password, read, control, edit, generate, info, delete,]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 fn copy_field<'a>(label: String, value: &str, placeholder: String) -> Element<'a, Message> {
@@ -461,7 +457,7 @@ mod tests {
             discoverry: Some("Stage".to_owned()),
             auth_map: vec![PermissionInfo {
                 password: "secret".to_owned(),
-                permission: Permissions::READ | Permissions::CONTROL,
+                role: Role::new(true, false),
             }],
             trust_ip_headers: false,
         }
@@ -474,10 +470,7 @@ mod tests {
         assert_eq!(back.port, 5800);
         assert_eq!(back.discoverry.as_deref(), Some("Stage"));
         assert_eq!(back.auth_map[0].password, "secret");
-        assert_eq!(
-            back.auth_map[0].permission,
-            Permissions::READ | Permissions::CONTROL
-        );
+        assert_eq!(back.auth_map[0].role, Role::new(true, false));
     }
 
     #[test]
@@ -519,16 +512,15 @@ mod tests {
         let mut panel = Panel::new(&options(), false);
         panel.update(&Message::Add);
         assert_eq!(panel.rows().len(), 2);
-        assert_eq!(panel.rows()[1].permission, Permissions::READ);
+        assert_eq!(panel.rows()[1].role, Role::READ_ONLY);
         assert_eq!(panel.rows()[1].password.len(), PASSWORD_LENGTH);
 
-        panel.update(&Message::Permission(1, Permissions::EDIT, true));
-        assert_eq!(
-            panel.rows()[1].permission,
-            Permissions::READ | Permissions::EDIT
-        );
-        panel.update(&Message::Permission(1, Permissions::READ, false));
-        assert_eq!(panel.rows()[1].permission, Permissions::EDIT);
+        panel.update(&Message::Edit(1, true));
+        assert_eq!(panel.rows()[1].role, Role::new(false, true));
+        panel.update(&Message::Control(1, true));
+        assert_eq!(panel.rows()[1].role, Role::FULL);
+        panel.update(&Message::Edit(1, false));
+        assert_eq!(panel.rows()[1].role, Role::new(true, false));
 
         panel.update(&Message::Password(0, "new".to_owned()));
         assert_eq!(panel.rows()[0].password, "new");

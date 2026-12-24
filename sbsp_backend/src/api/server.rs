@@ -30,19 +30,27 @@ use super::{WsCommand, WsFeedback};
 use crate::{
     BackendHandle, FullShowState,
     api::{
-        ApiServerOptions, AuthInfo, FileList, Permissions, WsError,
+        ApiServerOptions, AuthInfo, FileList, Role, WsError,
         auth::{check_authentication_string, generate_salt, generate_secret},
     },
     asset_processor::AssetProcessorCommand,
     controller::state::ShowState,
-    event::{BackendEvent, CueState, SyncData},
+    event::{BackendEvent, SyncData},
     manager::{
         ModelCommand,
         project::{ProjectStatus, ProjectType},
     },
+    read_full_state,
 };
 
 const SMOOTH_FACTOR: f64 = 0.2;
+
+/// How long a client may stay silent (no frame at all, a Pong included)
+/// before its connection is closed. The pings are 10 seconds apart, so this
+/// is three of them. A client whose network went away without a word
+/// would otherwise stay until a send fails.
+const PEER_TIMEOUT: Duration = Duration::from_secs(30);
+
 const MAX_ATTEMPTS: u32 = 5;
 const WINDOW_DURATION: Duration = Duration::from_secs(60);
 
@@ -59,7 +67,7 @@ struct ApiState {
     state_rx: watch::Receiver<ShowState>,
     event_rx_factory: broadcast::Sender<BackendEvent>,
     shutdown_tx: broadcast::Sender<()>,
-    secret_map: Vec<(Option<String>, Permissions)>,
+    secret_map: Vec<(Option<String>, Role)>,
     salt: String,
     rate_limit: Arc<Mutex<HashMap<String, AttemptInfo>>>,
     trust_ip_headers: bool,
@@ -96,9 +104,9 @@ where
             .map(|pi| {
                 if !pi.password.is_empty() {
                     let secret = generate_secret(&pi.password, &salt);
-                    (Some(secret), pi.permission)
+                    (Some(secret), pi.role)
                 } else {
-                    (None, pi.permission)
+                    (None, pi.role)
                 }
             })
             .collect()
@@ -237,9 +245,25 @@ fn extract_client_ip(headers: &HeaderMap) -> Option<String> {
     None
 }
 
+async fn full_show_state(
+    state: &ApiState,
+    event_rx: &mut broadcast::Receiver<BackendEvent>,
+) -> FullShowState {
+    read_full_state(
+        &state.backend_handle.model_handle,
+        &state.state_rx,
+        event_rx,
+    )
+    .await
+}
+
 async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     let base_time = Instant::now();
     let mut latency = 0.0;
+    // When the last frame of any kind came from the client.
+    let mut last_received;
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
+
     let challenge = generate_salt();
     let auth_info = AuthInfo {
         challenge: challenge.clone(),
@@ -254,37 +278,73 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
         return;
     }
 
-    let mut permission;
+    let mut role;
 
     'auth: loop {
-        if let Some(Ok(msg)) = socket.recv().await {
-            if let Message::Text(text) = msg {
-                if let Ok(command) = serde_json::from_str::<WsCommand>(&text)
-                    && let WsCommand::Authenticate { response } = command
-                {
-                    let rate_exceeded = {
-                        let mut limits = state.rate_limit.lock().await;
-                        let now = Instant::now();
-                        limits.retain(|_, info| {
-                            now.duration_since(info.window_start) <= WINDOW_DURATION
-                        });
+        tokio::select! {
+            msg = socket.recv() => {
+                let Some(Ok(msg)) = msg else {
+                    if let Err(e) = socket.send(Message::Close(None)).await {
+                        log::warn!("Failed to send Close message to client: {}", e);
+                    }
+                    return;
+                };
+                last_received = Instant::now();
+                if let Message::Text(text) = msg {
+                    if let Ok(command) = serde_json::from_str::<WsCommand>(&text)
+                        && let WsCommand::Authenticate { response } = command
+                    {
+                        let rate_exceeded = {
+                            let mut limits = state.rate_limit.lock().await;
+                            let now = Instant::now();
+                            limits.retain(|_, info| {
+                                now.duration_since(info.window_start) <= WINDOW_DURATION
+                            });
 
-                        let info = limits.entry(ip.clone()).or_insert(AttemptInfo {
-                            count: 0,
-                            window_start: now,
-                        });
+                            let info = limits.entry(ip.clone()).or_insert(AttemptInfo {
+                                count: 0,
+                                window_start: now,
+                            });
 
-                        if info.count + 1 > MAX_ATTEMPTS {
-                            true
-                        } else {
-                            info.count += 1;
-                            false
+                            if info.count + 1 > MAX_ATTEMPTS {
+                                true
+                            } else {
+                                info.count += 1;
+                                false
+                            }
+                        };
+                        if rate_exceeded {
+                            if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(
+                                WsError::AuthenticationRateLimitExceeded,
+                            )) && let Err(e) = socket.send(Message::Text(payload.into())).await
+                            {
+                                log::error!("Error on responding error. e={}", e);
+                                return;
+                            }
+                            if let Err(e) = socket.send(Message::Close(None)).await {
+                                log::error!("Error on closing socket. e={}", e);
+                                return;
+                            }
+                            return;
                         }
-                    };
-                    if rate_exceeded {
-                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(
-                            WsError::AuthenticationRateLimitExceeded,
-                        )) && let Err(e) = socket.send(Message::Text(payload.into())).await
+                        for (secret, perm) in &state.secret_map {
+                            match (secret, &response) {
+                                (Some(secret), Some(auth_str)) => {
+                                    if check_authentication_string(secret, &challenge, auth_str) {
+                                        role = *perm;
+                                        break 'auth;
+                                    }
+                                }
+                                (None, None) => {
+                                    role = *perm;
+                                    break 'auth;
+                                }
+                                _ => {}
+                            }
+                        }
+                        if let Ok(payload) =
+                            serde_json::to_string(&WsFeedback::Error(WsError::AuthenticationFailed))
+                            && let Err(e) = socket.send(Message::Text(payload.into())).await
                         {
                             log::error!("Error on responding error. e={}", e);
                             return;
@@ -293,41 +353,20 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                             log::error!("Error on closing socket. e={}", e);
                             return;
                         }
+                        log::warn!("Failed to authenticate, connection closed.");
                         return;
+                    } else {
+                        continue;
                     }
-                    for (secret, perm) in &state.secret_map {
-                        match (secret, &response) {
-                            (Some(secret), Some(auth_str)) => {
-                                if check_authentication_string(secret, &challenge, auth_str) {
-                                    permission = *perm;
-                                    break 'auth;
-                                }
-                            }
-                            (None, None) => {
-                                permission = *perm;
-                                break 'auth;
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Ok(payload) =
-                        serde_json::to_string(&WsFeedback::Error(WsError::AuthenticationFailed))
-                        && let Err(e) = socket.send(Message::Text(payload.into())).await
-                    {
-                        log::error!("Error on responding error. e={}", e);
-                        return;
-                    }
-                    if let Err(e) = socket.send(Message::Close(None)).await {
-                        log::error!("Error on closing socket. e={}", e);
-                        return;
-                    }
-                    log::warn!("Failed to authenticate, connection closed.");
+                } else if let Message::Close(_) = msg {
+                    log::info!("WebSocket client sent close message.");
                     return;
-                } else {
-                    continue;
                 }
-            } else if let Message::Close(_) = msg {
-                log::info!("WebSocket client sent close message.");
+            }
+            _ = shutdown_rx.recv() => {
+                if let Err(e) = socket.send(Message::Close(None)).await {
+                    log::warn!("Failed to send Close message to client: {}", e);
+                }
                 return;
             }
         }
@@ -337,7 +376,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
         entry.count = entry.count.saturating_sub(1);
     }
 
-    if let Ok(payload) = serde_json::to_string(&WsFeedback::Authenticated { perm: permission })
+    if let Ok(payload) = serde_json::to_string(&WsFeedback::Authenticated { perm: role })
         && socket.send(Message::Text(payload.into())).await.is_err()
     {
         log::info!("WebSocket client disconnected (send error).");
@@ -347,12 +386,22 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     let state_rx = state.state_rx.clone();
     let mut event_rx = state.event_rx_factory.subscribe();
 
+    // The client's starting point, sent without being asked, as the first
+    // thing after authenticating. The subscription above comes first, so
+    // what is sent is either in this state or in the events that follow it.
+    let full_state = full_show_state(&state, &mut event_rx).await;
+    let snapshot = WsFeedback::FullShowState(Box::new(full_state));
+    if let Ok(payload) = serde_json::to_string(&snapshot)
+        && socket.send(Message::Text(payload.into())).await.is_err()
+    {
+        log::info!("WebSocket client disconnected (send error).");
+        return;
+    }
+
     let mut ping_timer = interval(Duration::from_secs(10));
     ping_timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
     log::info!("New WebSocket client connected.");
-
-    let mut shutdown_rx = state.shutdown_tx.subscribe();
 
     // The output level goes out on its own timer, not through the event
     // broadcast: it must not be able to crowd real events out of the
@@ -369,19 +418,21 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
             result = event_rx.recv() => {
                 match result {
                     Ok(event) => {
-                        if permission.contains(Permissions::READ) {
-                            let ws_message = WsFeedback::Event(Box::new(event));
+                        let ws_message = WsFeedback::Event(Box::new(event));
 
-                            if let Ok(payload) = serde_json::to_string(&ws_message)
-                                && socket.send(Message::Text(payload.into())).await.is_err() {
-                                log::info!("WebSocket client disconnected (send error).");
-                                break;
-                            }
+                        if let Ok(payload) = serde_json::to_string(&ws_message)
+                            && socket.send(Message::Text(payload.into())).await.is_err() {
+                            log::info!("WebSocket client disconnected (send error).");
+                            break;
                         }
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
-                    Err(_) => {
-                        log::warn!("Event serving receiver Lagged.");
+                    Err(e) => {
+                        // Events were dropped, and the client works from
+                        // events: closing the connection makes it connect
+                        // again, which starts from the full state.
+                        log::warn!("Event serving receiver lagged ({e}); closing the connection.");
+                        break;
                     },
                 }
             }
@@ -405,19 +456,30 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                 }
             }
             _ = ping_timer.tick() => {
+                if last_received.elapsed() > PEER_TIMEOUT {
+                    log::info!("WebSocket client timed out.");
+                    break;
+                }
                 let time_bytes = base_time.elapsed().as_secs_f64().to_le_bytes();
                 if socket.send(Message::Ping(time_bytes.to_vec().into())).await.is_err() {
                     log::info!("WebSocket client disconnected (send error).");
                     break;
                 }
             }
-            Some(Ok(msg)) = socket.recv() => {
+            msg = socket.recv() => {
+                let Some(Ok(msg)) = msg else {
+                    if let Err(e) = socket.send(Message::Close(None)).await {
+                        log::warn!("Failed to send Close message to client: {}", e);
+                    }
+                    break;
+                };
+                last_received = Instant::now();
                 match msg {
                     Message::Text(text) => {
                         if let Ok(command_request) = serde_json::from_str::<WsCommand>(&text) {
                             match command_request {
                                 WsCommand::Control(controller_command) => {
-                                    if permission.contains(Permissions::CONTROL) {
+                                    if role.can_control() {
                                         if state.backend_handle.controller_handle.send_command(controller_command).await.is_err() {
                                             log::error!("Failed to send Go command to CueController.");
                                             break;
@@ -446,7 +508,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                             log::warn!("File related operation not permitted.");
                                         },
                                         _ => {
-                                            if permission.contains(Permissions::EDIT) {
+                                            if role.can_edit() {
                                                 if state.backend_handle.model_handle.send_command(*model_command).await.is_err() {
                                                     log::error!("Failed to send Model command to ShowModelManager.");
                                                     break;
@@ -465,112 +527,51 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                 WsCommand::AssetProcessor(asset_processor_command) => {
                                     match asset_processor_command {
                                         AssetProcessorCommand::RequestFileAssetData { path } => {
-                                            if permission.contains(Permissions::READ) {
-                                                if state.backend_handle.asset_processor_handle.request_file_asset_data(path.clone()).await.is_err() {
-                                                    log::error!("Failed to request process asset.");
-                                                    break;
-                                                }
-                                            } else {
-                                                if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(WsError::PermissionDenied))
-                                                && let Err(e) = socket.send(Message::Text(payload.into())).await {
-                                                    log::error!("Error on responding error. e={}", e);
-                                                    return;
-                                                }
-                                                log::warn!("Permission denied.");
+                                            if state.backend_handle.asset_processor_handle.request_file_asset_data(path.clone()).await.is_err() {
+                                                log::error!("Failed to request process asset.");
+                                                break;
                                             }
                                         },
                                     }
                                 },
                                 WsCommand::RequestAssetList => {
-                                    if permission.contains(Permissions::READ) {
-                                        log::info!("Asset List reqested.");
-                                        if let ProjectStatus::Saved{ project_type, path } = state.backend_handle.model_handle.get_project_state().await.clone()
-                                        && project_type == ProjectType::ProjectFolder
-                                        && let Some(parent) = path.parent()
-                                        && let Ok(file_list) = get_dirs(parent.to_path_buf()).await {
-                                            let ws_message = WsFeedback::AssetList(file_list);
-                                            if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
-                                                log::info!("WebSocket client disconnected (send error).");
-                                                break;
-                                            }
+                                    log::info!("Asset List reqested.");
+                                    if let ProjectStatus::Saved{ project_type, path } = state.backend_handle.model_handle.get_project_state().await.clone()
+                                    && project_type == ProjectType::ProjectFolder
+                                    && let Some(parent) = path.parent()
+                                    && let Ok(file_list) = get_dirs(parent.to_path_buf()).await {
+                                        let ws_message = WsFeedback::AssetList(file_list);
+                                        if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
+                                            log::info!("WebSocket client disconnected (send error).");
+                                            break;
                                         }
-                                    } else {
-                                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(WsError::PermissionDenied))
-                                        && let Err(e) = socket.send(Message::Text(payload.into())).await {
-                                            log::error!("Error on responding error. e={}", e);
-                                            return;
-                                        }
-                                        log::warn!("Permission denied.");
                                     }
                                 }
                                 WsCommand::RequestFullShowState => {
-                                    if permission.contains(Permissions::READ) {
-                                        let project_status = state.backend_handle.model_handle.get_project_state().await.clone();
-                                        let show_model = state.backend_handle.model_handle.read().await.clone();
-                                        let show_state = state.state_rx.borrow().clone();
-
-                                        let full_state = FullShowState {
-                                            project_status,
-                                            show_model,
-                                            show_state,
-                                        };
-
-                                        let ws_message = WsFeedback::FullShowState(Box::new(full_state));
-                                        if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
-                                            log::info!("WebSocket client disconnected (send error).");
-                                            break;
-                                        }
-                                    } else {
-                                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(WsError::PermissionDenied))
-                                        && let Err(e) = socket.send(Message::Text(payload.into())).await {
-                                            log::error!("Error on responding error. e={}", e);
-                                            return;
-                                        }
-                                        log::warn!("Permission denied.");
+                                    let ws_message = WsFeedback::FullShowState(Box::new(full_show_state(&state, &mut event_rx).await));
+                                    if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
+                                        log::info!("WebSocket client disconnected (send error).");
+                                        break;
                                     }
                                 }
                                 WsCommand::SubscribeLevel { enabled } => {
-                                    if permission.contains(Permissions::READ) {
-                                        level_enabled = enabled;
-                                        level_sent = false;
-                                        log::info!("Output level stream {} for a client.", if enabled { "on" } else { "off" });
-                                        if enabled && state.backend_handle.level_meter.is_none() {
-                                            log::warn!("The output level was requested, but this backend has no level meter.");
-                                        }
-                                        // The first frame after subscribing
-                                        // is sent whatever the level is.
-                                        level_silent = false;
-                                    } else {
-                                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(WsError::PermissionDenied))
-                                        && let Err(e) = socket.send(Message::Text(payload.into())).await {
-                                            log::error!("Error on responding error. e={}", e);
-                                            return;
-                                        }
-                                        log::warn!("Permission denied.");
+                                    level_enabled = enabled;
+                                    level_sent = false;
+                                    log::info!("Output level stream {} for a client.", if enabled { "on" } else { "off" });
+                                    if enabled && state.backend_handle.level_meter.is_none() {
+                                        log::warn!("The output level was requested, but this backend has no level meter.");
                                     }
+                                    // The first frame after subscribing
+                                    // is sent whatever the level is.
+                                    level_silent = false;
                                 }
                                 WsCommand::RequestSyncState => {
-                                    if permission.contains(Permissions::READ) {
-                                        let mut cues = Vec::new();
-                                        {
-                                            let state = state_rx.borrow();
-                                            for (id, active_cue) in &state.active_cues {
-                                                cues.push(CueState { id: *id, position: active_cue.position })
-                                            }
-                                        }
+                                    let cues = state_rx.borrow().active_cues.values().cloned().collect();
 
-                                        let ws_message = WsFeedback::Event(Box::new(BackendEvent::SyncState(SyncData { latency, cues})));
-                                        if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
-                                            log::info!("WebSocket client disconnected (send error).");
-                                            break;
-                                        }
-                                    } else {
-                                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(WsError::PermissionDenied))
-                                        && let Err(e) = socket.send(Message::Text(payload.into())).await {
-                                            log::error!("Error on responding error. e={}", e);
-                                            return;
-                                        }
-                                        log::warn!("Permission denied.");
+                                    let ws_message = WsFeedback::Event(Box::new(BackendEvent::SyncState(SyncData { latency, cues})));
+                                    if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
+                                        log::info!("WebSocket client disconnected (send error).");
+                                        break;
                                     }
                                 },
                                 WsCommand::Authenticate { response } => {
@@ -605,13 +606,13 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                         match (secret, &response) {
                                             (Some(secret), Some(auth_str)) => {
                                                 if check_authentication_string(secret, &challenge, auth_str) {
-                                                    permission = *perm;
+                                                    role = *perm;
                                                     reauth = true;
                                                     break;
                                                 }
                                             }
                                             (None, None) => {
-                                                permission = *perm;
+                                                role = *perm;
                                                 reauth = true;
                                                 break;
                                             }
@@ -619,13 +620,10 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                         }
                                     }
                                     if reauth {
-                                        if !permission.contains(Permissions::READ) {
-                                            level_enabled = false;
-                                        }
                                         if let Some(entry) = state.rate_limit.lock().await.get_mut(&ip) {
                                             entry.count = entry.count.saturating_sub(1);
                                         }
-                                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Authenticated { perm: permission })
+                                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Authenticated { perm: role })
                                         && socket.send(Message::Text(payload.into())).await.is_err()
                                         {
                                             log::info!("WebSocket client disconnected (send error).");
@@ -670,12 +668,6 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                 }
                 break;
             }
-            else => {
-                if let Err(e) = socket.send(Message::Close(None)).await {
-                    log::warn!("Failed to send Close message to client: {}", e);
-                }
-                break;
-            },
         }
     }
 }
@@ -778,6 +770,7 @@ fn get_dirs_recursive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn mdns_hostname() {
         // without .local.

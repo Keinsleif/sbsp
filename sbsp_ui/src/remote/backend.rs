@@ -8,32 +8,52 @@
 //! has, whose calls go over the connection instead of to an in-process
 //! backend. So most of what the UI does (playback commands, model edits,
 //! events) is on the shared [`Link`]; this adds what only a connection has:
-//! the permissions the host granted, the address, and the way to end it.
+//! the role the host granted, the address, and the way to end it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sbsp_backend::{
     FullShowState,
     api::{
-        FileList, Permissions,
+        FileList, Role,
         client::{
-            FULL_STATE_TIMEOUT, FileListHandle, ServiceEntry, create_remote_backend,
-            start_discovery,
+            ConnectError, FileListHandle, ServiceEntry, create_remote_backend, start_discovery,
         },
     },
 };
 use tokio::sync::mpsc;
 
-use crate::port::Link;
+use super::Retry;
+use crate::port::{EventSource, Link};
 
 /// Numbers the connections, so each has its own event subscription.
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Clone)]
+#[derive(Debug, thiserror::Error)]
+pub enum RemotePortConnectError {
+    #[error("Error while connecting to server: {0}")]
+    Connect(ConnectError),
+}
+
+impl From<&RemotePortConnectError> for Retry {
+    fn from(value: &RemotePortConnectError) -> Self {
+        use sbsp_backend::api::{WsError, client::ConnectError};
+
+        let RemotePortConnectError::Connect(con_err) = value;
+        match con_err {
+            ConnectError::AuthRejected(WsError::AuthenticationFailed) => Retry::GiveUp,
+            ConnectError::AuthRejected(WsError::AuthenticationRateLimitExceeded) => {
+                Retry::RateLimited
+            }
+            _ => Retry::Later,
+        }
+    }
+}
+
 pub struct RemotePort {
     link: Link,
     address: String,
-    permission: Permissions,
+    role: Role,
     file_list: FileListHandle,
     disconnect_tx: mpsc::Sender<()>,
 }
@@ -49,29 +69,22 @@ impl std::ops::Deref for RemotePort {
 impl RemotePort {
     /// Connects to `address` (`host:port`), authenticates with `password`
     /// (none when the host has no password for the permissions it grants)
-    /// and fetches the host's full state: everything the UI needs for its
-    /// first frame, in one call for `Task::perform`.
+    /// and takes the full state the host sends: everything the UI needs for
+    /// its first frame, in one call for `Task::perform`.
     pub async fn connect(
         address: String,
         password: Option<String>,
-    ) -> anyhow::Result<(Self, FullShowState)> {
-        let (handle, event_tx, file_list, disconnect_tx, permission) =
-            create_remote_backend(address.clone(), password).await?;
-        let full_state = match handle.get_full_state_within(FULL_STATE_TIMEOUT).await {
-            Ok(state) => state,
-            Err(error) => {
-                // The connection's task keeps the socket open; close it
-                // before giving up.
-                let _ = disconnect_tx.send(()).await;
-                return Err(error);
-            }
-        };
+    ) -> Result<(Self, FullShowState), RemotePortConnectError> {
+        let (handle, event_rx, file_list, disconnect_tx, role, full_state) =
+            create_remote_backend(address.clone(), password)
+                .await
+                .map_err(RemotePortConnectError::Connect)?;
         let id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
 
         let port = Self {
-            link: Link::new(handle, event_tx, id),
+            link: Link::new(handle, EventSource::Remote(event_rx), id),
             address,
-            permission,
+            role,
             file_list,
             disconnect_tx,
         };
@@ -79,8 +92,8 @@ impl RemotePort {
     }
 
     /// What the host lets this connection do.
-    pub fn permission(&self) -> Permissions {
-        self.permission
+    pub fn role(&self) -> Role {
+        self.role
     }
 
     pub fn address(&self) -> &str {

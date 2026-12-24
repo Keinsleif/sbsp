@@ -21,7 +21,7 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
 
-use sbsp_backend::api::Permissions;
+use sbsp_backend::api::Role;
 use sbsp_backend::model::cue::{Cue, Uuid};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -153,7 +153,8 @@ impl ColumnWidths {
 }
 
 pub struct UiState {
-    pub permission: Permissions,
+    /// What the host allows; `None` while a remote is not connected.
+    pub role: Option<Role>,
     pub mode: Mode,
     pub side_bar_tab: SideBarTab,
     pub is_right_sidebar_open: bool,
@@ -172,18 +173,11 @@ pub struct UiState {
 }
 
 impl UiState {
-    /// `is_host` selects the initial permission: a host starts with every
-    /// permission (it *is* the backend); a remote starts with none, until the
-    /// host grants some over the connection.
+    /// A host starts with every permission (it *is* the backend); a remote
+    /// has none until the host grants a role over the connection.
     pub fn new(is_host: bool) -> Self {
-        let permission = if is_host {
-            Permissions::READ | Permissions::CONTROL | Permissions::EDIT
-        } else {
-            Permissions::empty()
-        };
-
         Self {
-            permission,
+            role: is_host.then_some(Role::FULL),
             mode: Mode::Edit,
             side_bar_tab: SideBarTab::ActiveCues,
             is_right_sidebar_open: true,
@@ -200,57 +194,55 @@ impl UiState {
         }
     }
 
-    /// The permission `self.mode` requires to stay valid.
-    pub fn mode_as_perm(&self) -> Permissions {
-        match self.mode {
-            Mode::Edit => Permissions::EDIT,
-            Mode::Run => Permissions::CONTROL,
-            Mode::View => Permissions::READ,
+    pub fn can_control(&self) -> bool {
+        self.role.is_some_and(Role::can_control)
+    }
+
+    pub fn can_edit(&self) -> bool {
+        self.role.is_some_and(Role::can_edit)
+    }
+
+    fn allows(&self, mode: Mode) -> bool {
+        match mode {
+            Mode::View => self.role.is_some(),
+            Mode::Run => self.can_control(),
+            Mode::Edit => self.can_edit(),
         }
     }
 
-    /// The modes the held permissions allow, in the order the mode picker
-    /// lists them (view, run, edit).
+    /// The modes the role allows, in the order the mode picker lists them
+    /// (view, run, edit).
     pub fn available_modes(&self) -> Vec<Mode> {
-        [
-            (Mode::View, Permissions::READ),
-            (Mode::Run, Permissions::CONTROL),
-            (Mode::Edit, Permissions::EDIT),
-        ]
-        .into_iter()
-        .filter(|(_, required)| self.permission.contains(*required))
-        .map(|(mode, _)| mode)
-        .collect()
+        [Mode::View, Mode::Run, Mode::Edit]
+            .into_iter()
+            .filter(|mode| self.allows(*mode))
+            .collect()
     }
 
-    /// Switches mode if the permissions allow it; otherwise leaves `mode`
-    /// as it is (the picker only offers allowed modes, so this is the
-    /// guard for anything else that tries).
+    /// Switches mode if the role allows it; otherwise leaves `mode` as it
+    /// is.
     pub fn set_mode(&mut self, mode: Mode) {
-        if self.available_modes().contains(&mode) {
+        if self.allows(mode) {
             self.mode = mode;
         }
     }
 
-    pub fn set_permission(&mut self, permission: Permissions) {
-        self.permission = permission;
+    pub fn set_role(&mut self, role: Option<Role>) {
+        self.role = role;
         self.validate_mode();
     }
 
-    /// Drops `self.mode` to the highest permission still held, if the current
-    /// mode's permission was just revoked. If no permission is held at all,
-    /// `mode` is left as it is.
+    /// Drops `self.mode` to the highest mode the role allows, if it is no
+    /// longer allowed. Without a role, `mode` is left as it is.
     fn validate_mode(&mut self) {
-        if self.permission.intersects(self.mode_as_perm()) {
+        if self.allows(self.mode) {
             return;
         }
-
-        if self.permission.contains(Permissions::EDIT) {
-            self.mode = Mode::Edit;
-        } else if self.permission.contains(Permissions::CONTROL) {
-            self.mode = Mode::Run;
-        } else if self.permission.contains(Permissions::READ) {
-            self.mode = Mode::View;
+        if let Some(mode) = [Mode::Edit, Mode::Run, Mode::View]
+            .into_iter()
+            .find(|mode| self.allows(*mode))
+        {
+            self.mode = mode;
         }
     }
 
@@ -486,17 +478,20 @@ mod tests {
             vec![Mode::View, Mode::Run, Mode::Edit]
         );
 
-        ui.set_permission(Permissions::READ | Permissions::CONTROL);
+        ui.set_role(Some(Role::new(true, false)));
         assert_eq!(ui.available_modes(), vec![Mode::View, Mode::Run]);
 
-        ui.set_permission(Permissions::empty());
+        ui.set_role(Some(Role::new(false, true)));
+        assert_eq!(ui.available_modes(), vec![Mode::View, Mode::Edit]);
+
+        ui.set_role(None);
         assert!(ui.available_modes().is_empty());
     }
 
     #[test]
-    fn set_mode_refuses_a_mode_the_permissions_do_not_allow() {
+    fn set_mode_refuses_a_mode_the_role_does_not_allow() {
         let mut ui = UiState::new(true);
-        ui.set_permission(Permissions::READ | Permissions::CONTROL);
+        ui.set_role(Some(Role::new(true, false)));
         // Edit was revoked above, which dropped the mode to run.
         assert_eq!(ui.mode, Mode::Run);
 
@@ -509,8 +504,8 @@ mod tests {
 
     #[test]
     fn host_starts_with_every_permission_remote_with_none() {
-        assert_eq!(UiState::new(true).permission, Permissions::all());
-        assert_eq!(UiState::new(false).permission, Permissions::empty());
+        assert_eq!(UiState::new(true).role, Some(Role::FULL));
+        assert_eq!(UiState::new(false).role, None);
     }
 
     #[test]
@@ -518,20 +513,18 @@ mod tests {
         let mut state = UiState::new(true);
         assert_eq!(state.mode, Mode::Edit);
 
-        state.set_permission(Permissions::READ | Permissions::CONTROL);
+        state.set_role(Some(Role::new(true, false)));
         assert_eq!(state.mode, Mode::Run);
 
-        state.set_permission(Permissions::READ);
+        state.set_role(Some(Role::READ_ONLY));
         assert_eq!(state.mode, Mode::View);
     }
 
     #[test]
-    fn losing_all_permission_leaves_mode_unchanged() {
+    fn losing_the_role_leaves_mode_unchanged() {
         let mut state = UiState::new(true);
         state.mode = Mode::View;
-        state.set_permission(Permissions::empty());
-        // With no permission left, no mode matches: mode is not written, rather than
-        // reset to some default.
+        state.set_role(None);
         assert_eq!(state.mode, Mode::View);
     }
 

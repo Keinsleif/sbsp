@@ -11,6 +11,16 @@ pub mod backend {
     pub use super::web_backend::*;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retry {
+    /// Try again after the usual delay.
+    Later,
+    /// The host asked for time: try again after a long delay.
+    RateLimited,
+    /// Trying again would fail the same way (the password is wrong).
+    GiveUp,
+}
+
 #[cfg(feature = "remote")]
 pub fn run() -> iced::Result {
     crate::app::run("remote")

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "backend")]
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 
 #[cfg(feature = "backend")]
 use crate::{
@@ -30,18 +30,30 @@ pub mod event;
 #[cfg(feature = "backend")]
 mod executor;
 pub mod helper;
+pub mod live;
 pub mod manager;
 pub mod model;
 
 #[cfg(feature = "protocol")]
 pub mod api;
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct FullShowState {
     pub project_status: ProjectStatus,
     pub show_model: ShowModel,
     pub show_state: ShowState,
+}
+
+impl FullShowState {
+    /// A show with nothing in it.
+    pub fn empty() -> Self {
+        Self {
+            project_status: ProjectStatus::Unsaved,
+            show_model: ShowModel::default(),
+            show_state: ShowState::default(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -58,6 +70,12 @@ pub struct BackendAudioSettings {
     pub buffer_size: Option<u32>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum StateRequestError {
+    #[error("This handle's snapshot comes through the event stream, not as a return value")]
+    NotLocal,
+}
+
 #[cfg(feature = "backend")]
 #[derive(Clone)]
 pub struct BackendHandle {
@@ -66,7 +84,13 @@ pub struct BackendHandle {
     pub controller_handle: CueControllerHandle,
     pub level_meter: Option<SharedLevel>,
     request_state_sync_tx: mpsc::Sender<()>,
-    request_full_state_tx: mpsc::Sender<oneshot::Sender<FullShowState>>,
+    /// The playback state, for the host's own handle to read its state
+    /// with. A remote's handle has none.
+    state_rx: Option<watch::Receiver<ShowState>>,
+    /// A remote's way to ask the host for its state, which then comes back
+    /// among the events (`ClientEvent::Snapshot`). The host's own handle
+    /// has none.
+    request_resync_tx: Option<mpsc::Sender<()>>,
     /// A remote's way to ask the host for its output level (which then
     /// arrives in `level_meter`). The host's own handle has none.
     level_stream_tx: Option<mpsc::Sender<bool>>,
@@ -91,45 +115,60 @@ impl BackendHandle {
         }
     }
 
-    /// Like [`Self::get_full_state`], but gives up when the answer has not
-    /// come within `limit`, for a peer that stays connected and says nothing.
-    pub async fn get_full_state_within(
+    /// The host's state as it is now, for the host's own UI (a remote's
+    /// comes through the events, see [`Self::request_resync`]).
+    ///
+    /// `events` is the subscription the state is to be followed by: what it
+    /// holds by the time the state is read is dropped, as the state has it.
+    pub async fn get_full_state(
         &self,
-        limit: std::time::Duration,
-    ) -> anyhow::Result<FullShowState> {
-        tokio::time::timeout(limit, self.get_full_state())
-            .await
-            .map_err(|_| anyhow::anyhow!("the host did not send its state within {limit:?}"))?
+        events: &mut broadcast::Receiver<BackendEvent>,
+    ) -> Result<FullShowState, StateRequestError> {
+        let Some(state_rx) = &self.state_rx else {
+            return Err(StateRequestError::NotLocal);
+        };
+        Ok(read_full_state(&self.model_handle, state_rx, events).await)
     }
 
-    pub async fn get_full_state(&self) -> anyhow::Result<FullShowState> {
-        let (request_responder_tx, request_responder_rx) = oneshot::channel();
-        if let Err(e) = self.request_full_state_tx.send(request_responder_tx).await {
-            log::error!("Error when sending request state sync e={};", e);
+    /// Asks the host for its state again, after events were dropped on the
+    /// way here. It does not wait for the answer: that comes among the
+    /// events as `ClientEvent::Snapshot`, in the order the host sent it
+    /// (one request at a time). Does nothing on the host's own handle.
+    pub async fn request_resync(&self) {
+        if let Some(tx) = &self.request_resync_tx
+            && tx.send(()).await.is_err()
+        {
+            log::debug!("Resync request dropped: the connection is closed.");
         }
-        Ok(request_responder_rx.await?)
     }
 }
+
+/// How many events the broadcast to the clients keeps for one that is slow
+/// to take them; a client that falls further behind is disconnected (and
+/// connects again, to a fresh state).
+#[cfg(feature = "backend")]
+const EVENT_CHANNEL_CAPACITY: usize = 256;
+
+#[cfg(feature = "backend")]
+type BackendHandles = (
+    BackendHandle,
+    watch::Receiver<ShowState>,
+    broadcast::Sender<BackendEvent>,
+    broadcast::Receiver<BackendEvent>,
+);
 
 #[cfg(feature = "backend")]
 pub fn start_backend(
     settings_rx: watch::Receiver<BackendSettings>,
     enable_metering: bool,
-) -> Result<
-    (
-        BackendHandle,
-        watch::Receiver<ShowState>,
-        broadcast::Sender<BackendEvent>,
-    ),
-    anyhow::Error,
-> {
+) -> Result<BackendHandles, anyhow::Error> {
     let (executor_command_tx, executor_command_rx) = mpsc::channel::<ExecutorCommand>(32);
     let (audio_tx, audio_rx) = mpsc::channel::<AudioCommand>(32);
     let (wait_tx, wait_rx) = mpsc::channel::<WaitCommand>(32);
     let (executor_event_tx, executor_event_rx) = mpsc::channel::<ExecutorEvent>(32);
     let (engine_event_tx, engine_event_rx) = mpsc::channel::<EngineEvent>(32);
     let (state_tx, state_rx) = watch::channel::<ShowState>(ShowState::new());
-    let (event_tx, _) = broadcast::channel::<BackendEvent>(32);
+    let (event_tx, event_rx) = broadcast::channel::<BackendEvent>(EVENT_CHANNEL_CAPACITY);
 
     let (model_manager, model_handle) =
         ShowModelManager::new(event_tx.clone(), settings_rx.clone());
@@ -181,8 +220,6 @@ pub fn start_backend(
 
     let request_state_sync_tx = handle_state_sync(state_rx.clone(), event_tx.clone());
 
-    let request_full_state_tx = handle_full_state(model_handle.clone(), state_rx.clone());
-
     Ok((
         BackendHandle {
             model_handle,
@@ -190,11 +227,13 @@ pub fn start_backend(
             controller_handle,
             level_meter,
             request_state_sync_tx,
-            request_full_state_tx,
+            state_rx: Some(state_rx.clone()),
+            request_resync_tx: None,
             level_stream_tx: None,
         },
         state_rx,
         event_tx,
+        event_rx,
     ))
 }
 
@@ -210,19 +249,11 @@ fn handle_state_sync(
             if receiver.recv().await.is_some() {
                 use crate::event::SyncData;
 
-                let cues = {
-                    use crate::event::CueState;
-
-                    let state = state_rx.borrow();
-                    state
-                        .active_cues
-                        .iter()
-                        .map(|(id, ac)| CueState {
-                            id: *id,
-                            position: ac.position,
-                        })
-                        .collect()
-                };
+                // The state is held while the event is sent, so that
+                // `read_playback_state` does not take the event for later
+                // than the state it reads.
+                let state = state_rx.borrow();
+                let cues = state.active_cues.values().cloned().collect();
                 if let Err(e) =
                     event_tx.send(BackendEvent::SyncState(SyncData { latency: 0.0, cues }))
                 {
@@ -237,28 +268,157 @@ fn handle_state_sync(
     sender
 }
 
+/// The show as it is now, for a subscriber that follows it by events.
+///
+/// What the subscriber is sent after this is the events that come after it,
+/// and none that this already holds: the locks the model is changed under are
+/// taken first, so a change that is under way is finished, and its event is
+/// out (the model's events are sent before its locks are let go); the
+/// playback state is read by [`read_playback_state`].
+///
+/// What an event has that the state does not (the cursor moving on, an error
+/// shown, the failure of an operation) is not kept when the event is dropped:
+/// it is lost as it is when events are skipped, and the subscriber is told
+/// that it has been brought up to date again.
 #[cfg(feature = "backend")]
-fn handle_full_state(
-    model_handle: ShowModelHandle,
-    state_rx: watch::Receiver<ShowState>,
-) -> mpsc::Sender<oneshot::Sender<FullShowState>> {
-    let (request_full_state_tx, mut request_full_state_rx) =
-        mpsc::channel::<oneshot::Sender<FullShowState>>(8);
+pub(crate) async fn read_full_state(
+    model_handle: &ShowModelHandle,
+    state_rx: &watch::Receiver<ShowState>,
+    events: &mut broadcast::Receiver<BackendEvent>,
+) -> FullShowState {
+    // The order of the locks everywhere in the manager: the project status,
+    // then the model; the playback state last.
+    let project_status = model_handle.get_project_state().await;
+    let show_model = model_handle.read().await;
 
-    tokio::spawn(async move {
-        while let Some(responder) = request_full_state_rx.recv().await {
-            if responder
-                .send(FullShowState {
-                    project_status: model_handle.get_project_state().await.clone(),
-                    show_model: model_handle.read().await.clone(),
-                    show_state: state_rx.borrow().clone(),
-                })
-                .is_err()
-            {
-                log::error!("error on responding full show state.");
-                break;
+    let show_state = read_playback_state(state_rx, events);
+
+    FullShowState {
+        project_status: project_status.clone(),
+        show_model: show_model.clone(),
+        show_state,
+    }
+}
+
+/// The playback state, with what `events` has gathered up to it dropped, as
+/// the state has it.
+///
+/// The controller changes the state and sends its event while holding the
+/// state's write lock ([`controller::publish`]), so holding the read lock
+/// here leaves no event that the state has and `events` has not yet.
+#[cfg(feature = "backend")]
+pub(crate) fn read_playback_state(
+    state_rx: &watch::Receiver<ShowState>,
+    events: &mut broadcast::Receiver<BackendEvent>,
+) -> ShowState {
+    let state = state_rx.borrow();
+    while let Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) = events.try_recv() {}
+    state.clone()
+}
+
+#[cfg(all(test, feature = "backend"))]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::{
+        controller::{
+            publish,
+            state::{ActiveCue, PlaybackStatus, StateParam},
+        },
+        event::CueStatusEventParam,
+    };
+
+    fn state_at(cue_id: Uuid, position: f64) -> ShowState {
+        let mut state = ShowState::new();
+        state.active_cues.insert(
+            cue_id,
+            ActiveCue {
+                cue_id,
+                position,
+                duration: 1.0e9,
+                status: PlaybackStatus::Paused,
+                params: StateParam::None,
+            },
+        );
+        state
+    }
+
+    #[test]
+    fn a_read_state_is_not_followed_by_the_events_it_has() {
+        const COUNT: u32 = 20_000;
+        let cue_id = Uuid::new_v4();
+        let (state_tx, state_rx) = watch::channel(ShowState::new());
+        let (event_tx, mut events) = broadcast::channel::<BackendEvent>(COUNT as usize);
+        let done = AtomicBool::new(false);
+        let first_read = AtomicBool::new(false);
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // The writer cannot be done before the first read.
+                while !first_read.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                for position in 1..=COUNT {
+                    let position = f64::from(position);
+                    publish(
+                        &state_tx,
+                        &event_tx,
+                        Some(state_at(cue_id, position)),
+                        Some(BackendEvent::CueStatus(CueStatusEventParam::Paused {
+                            cue_id,
+                            position,
+                        })),
+                    );
+                }
+                done.store(true, Ordering::Release);
+            });
+
+            loop {
+                let state = read_playback_state(&state_rx, &mut events);
+                let read = state
+                    .active_cues
+                    .get(&cue_id)
+                    .map_or(0.0, |cue| cue.position);
+                if let Ok(BackendEvent::CueStatus(CueStatusEventParam::Paused {
+                    position, ..
+                })) = events.try_recv()
+                {
+                    assert!(position > read, "event {position} follows state {read}");
+                }
+                first_read.store(true, Ordering::Release);
+                if done.load(Ordering::Acquire) {
+                    break;
+                }
             }
-        }
-    });
-    request_full_state_tx
+        });
+
+        let state = read_playback_state(&state_rx, &mut events);
+        assert_eq!(state.active_cues[&cue_id].position, f64::from(COUNT));
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_read_state_drops_the_events_it_has() {
+        let cue_id = Uuid::new_v4();
+        let (_state_tx, state_rx) = watch::channel(ShowState::new());
+        let (event_tx, mut events) = broadcast::channel::<BackendEvent>(8);
+        event_tx
+            .send(BackendEvent::CueStatus(CueStatusEventParam::Resumed {
+                cue_id,
+            }))
+            .unwrap();
+        event_tx
+            .send(BackendEvent::AssetResult {
+                path: "a.wav".into(),
+                result: Err("failed".into()),
+            })
+            .unwrap();
+
+        read_playback_state(&state_rx, &mut events);
+
+        assert!(events.try_recv().is_err());
+    }
 }

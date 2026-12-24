@@ -13,7 +13,6 @@ path = "src/main.rs"
 required-features = ["backend", "server", "cli"]
 
 [features]
-default = ["backend"]
 backend = [
     "dep:tokio",
     "dep:serde_json",
@@ -30,7 +29,7 @@ backend = [
     "dep:rmp-serde",
     "dep:windows-sys",
 ]
-protocol = ["dep:bitflags", "dep:sha2", "dep:base64"]
+protocol = ["dep:sha2", "dep:base64"]
 server = [
     "backend",
     "protocol",
@@ -58,6 +57,7 @@ cli = ["dep:env_logger", "dep:clap", "dep:termtree"]
 serde = { workspace = true, features = ["derive"] }
 uuid = { workspace = true, features = ["serde", "v4"] }
 indexmap = { version = "2", features = ["serde"] }
+thiserror = { workspace = true }
 
 log = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "macros", "sync", "fs", "signal"], optional = true }
@@ -79,7 +79,6 @@ termtree = { version = "1.0.0", optional = true }
 
 rand = { version = "0.10", optional = true }
 base64 = { workspace = true, optional = true }
-bitflags = { version = "2.11", optional = true }
 mdns-sd = { version = "0.22", optional = true, default-features = false, features = ["async"]}
 gethostname = { version = "1.1", optional = true }
 
