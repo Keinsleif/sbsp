@@ -2105,8 +2105,8 @@ impl State {
     }
 
     /// The connection is made again: the host's state replaces what is
-    /// shown, and what the user was at (selection, cursor, which groups are
-    /// open) stays where the cues are still there.
+    /// shown, and the cursor and the open groups stay where the cues are
+    /// still there. The selection is cleared (see [`Self::apply_snapshot`]).
     #[cfg(client)]
     fn remote_reconnected(&mut self, port: Arc<RemotePort>, state: FullShowState) -> Task<Message> {
         log::info!(
@@ -2133,7 +2133,9 @@ impl State {
 
     /// Replaces the model and the playback state with the host's. The
     /// selection is cleared, and the cursor and the open groups are kept
-    /// where the cues are still there.
+    /// where the cues are still there. With the cursor locked to the
+    /// selection, the cursor's cue is selected and shown, so the groups it
+    /// is in are opened.
     #[cfg(backend)]
     fn apply_snapshot(&mut self, state: FullShowState, is_resync: bool) {
         // A resync may have lost the event that replaced the project, and
