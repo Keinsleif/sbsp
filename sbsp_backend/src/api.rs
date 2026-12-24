@@ -4,11 +4,13 @@
 pub mod auth;
 #[cfg(any(feature = "protocol", feature = "client"))]
 pub mod client;
+pub mod codec;
 mod file_list;
 #[cfg(feature = "server")]
 pub mod server;
 pub mod session;
 
+pub use codec::WireFormat;
 pub use file_list::FileList;
 
 use serde::{Deserialize, Serialize};

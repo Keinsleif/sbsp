@@ -29,7 +29,7 @@ backend = [
     "dep:rmp-serde",
     "dep:windows-sys",
 ]
-protocol = ["dep:sha2", "dep:base64"]
+protocol = ["dep:sha2", "dep:base64", "dep:serde_json", "dep:rmp-serde"]
 server = [
     "backend",
     "protocol",
