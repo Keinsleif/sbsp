@@ -41,7 +41,9 @@ impl From<&RemotePortConnectError> for Retry {
 
         let RemotePortConnectError::Connect(con_err) = value;
         match con_err {
-            ConnectError::AuthRejected(WsError::AuthenticationFailed) => Retry::GiveUp,
+            ConnectError::AuthRejected(WsError::AuthenticationFailed)
+            | ConnectError::AuthRejected(WsError::IncompatibleVersion { .. })
+            | ConnectError::IncompatibleVersion { .. } => Retry::GiveUp,
             ConnectError::AuthRejected(WsError::AuthenticationRateLimitExceeded) => {
                 Retry::RateLimited
             }

@@ -15,8 +15,9 @@ use std::time::Duration;
 use crate::{
     FullShowState,
     api::{
-        FileList, Role, WsCommand, WsError, WsFeedback,
+        FileList, Role, VERSION, WsCommand, WsError, WsFeedback,
         auth::{generate_authentication_string, generate_secret},
+        is_compatible,
     },
     event::{BackendError, BackendEvent},
     live::Timestamp,
@@ -31,6 +32,10 @@ pub enum HandshakeError {
     /// The host refused the authentication.
     #[error("Authentication rejected: {0}")]
     Rejected(WsError),
+
+    /// The host's version does not work with this client's.
+    #[error("Incompatible host version: {}", .host.as_deref().unwrap_or("unknown"))]
+    IncompatibleVersion { host: Option<String> },
 
     /// The host sent something that does not belong to the handshake.
     #[error("Protocol error: {0}")]
@@ -71,13 +76,19 @@ impl Handshake {
     pub fn on_feedback(&mut self, feedback: WsFeedback) -> Result<HandshakeStep, HandshakeError> {
         match (self.stage, feedback) {
             (_, WsFeedback::Error(error)) => Err(HandshakeError::Rejected(error)),
-            (HandshakeStage::AwaitHello, WsFeedback::Hello { auth }) => {
+            (HandshakeStage::AwaitHello, WsFeedback::Hello { auth, version }) => {
+                if !is_compatible(version.as_deref()) {
+                    return Err(HandshakeError::IncompatibleVersion { host: version });
+                }
                 let response = self.password.as_ref().map(|password| {
                     let secret = generate_secret(password, &auth.salt);
                     generate_authentication_string(&secret, &auth.challenge)
                 });
                 self.stage = HandshakeStage::AwaitResult;
-                Ok(HandshakeStep::Send(WsCommand::Authenticate { response }))
+                Ok(HandshakeStep::Send(WsCommand::Authenticate {
+                    response,
+                    version: Some(VERSION.to_string()),
+                }))
             }
             (HandshakeStage::AwaitHello, _) => Ok(HandshakeStep::Wait),
             (HandshakeStage::AwaitResult, WsFeedback::Authenticated { perm }) => {
@@ -155,6 +166,7 @@ pub fn error_event(error: WsError) -> BackendEvent {
         WsError::AuthenticationFailed => (1, "Authentication Failed"),
         WsError::AuthenticationRateLimitExceeded => (2, "Authentication rate limit exceeded"),
         WsError::PermissionDenied => (3, "Permission denied."),
+        WsError::IncompatibleVersion { .. } => (4, "Incompatible version"),
     };
     BackendEvent::OperationFailed {
         error: BackendError::Custom {
@@ -174,11 +186,16 @@ mod tests {
     }
 
     fn hello() -> WsFeedback {
+        hello_of(Some(VERSION))
+    }
+
+    fn hello_of(version: Option<&str>) -> WsFeedback {
         WsFeedback::Hello {
             auth: AuthInfo {
                 challenge: "challenge".to_string(),
                 salt: "salt".to_string(),
             },
+            version: version.map(str::to_string),
         }
     }
 
@@ -186,12 +203,13 @@ mod tests {
     fn the_handshake_answers_the_challenge_with_the_password() {
         let mut handshake = Handshake::new(Some("pass".to_string()));
         let step = handshake.on_feedback(hello()).ok().unwrap();
-        let HandshakeStep::Send(WsCommand::Authenticate { response }) = step else {
+        let HandshakeStep::Send(WsCommand::Authenticate { response, version }) = step else {
             panic!("expected Authenticate");
         };
         let secret = generate_secret(&"pass".to_string(), &"salt".to_string());
         let expected = generate_authentication_string(&secret, &"challenge".to_string());
         assert_eq!(response, Some(expected));
+        assert_eq!(version.as_deref(), Some(VERSION));
 
         let step = handshake
             .on_feedback(WsFeedback::Authenticated {
@@ -211,8 +229,20 @@ mod tests {
         let step = handshake.on_feedback(hello()).ok().unwrap();
         assert!(matches!(
             step,
-            HandshakeStep::Send(WsCommand::Authenticate { response: None })
+            HandshakeStep::Send(WsCommand::Authenticate { response: None, .. })
         ));
+    }
+
+    #[test]
+    fn the_handshake_stops_at_a_host_of_another_version() {
+        for version in [None, Some("0.0.1"), Some("999.0.0")] {
+            let mut handshake = Handshake::new(None);
+            let error = handshake.on_feedback(hello_of(version)).err().unwrap();
+            assert!(matches!(
+                error,
+                HandshakeError::IncompatibleVersion { host } if host.as_deref() == version
+            ));
+        }
     }
 
     #[test]
@@ -288,6 +318,13 @@ mod tests {
             (WsError::AuthenticationFailed, 1),
             (WsError::AuthenticationRateLimitExceeded, 2),
             (WsError::PermissionDenied, 3),
+            (
+                WsError::IncompatibleVersion {
+                    host: None,
+                    client: None,
+                },
+                4,
+            ),
         ];
         let mut session = Session::new(at(0));
         for (error, expected_id) in cases {

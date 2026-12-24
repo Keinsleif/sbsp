@@ -46,6 +46,13 @@ pub enum ConnectError {
     #[error("Authentication rejected: {0}")]
     AuthRejected(#[from] WsError),
 
+    #[error(
+        "Incompatible host version ({}), this client is {}",
+        .host.as_deref().unwrap_or("unknown"),
+        crate::api::VERSION
+    )]
+    IncompatibleVersion { host: Option<String> },
+
     #[error("Connection closed unexpectedly during authentication")]
     DisconnectedDuringAuth,
 
@@ -70,6 +77,7 @@ impl From<HandshakeError> for ConnectError {
     fn from(error: HandshakeError) -> Self {
         match error {
             HandshakeError::Rejected(error) => Self::AuthRejected(error),
+            HandshakeError::IncompatibleVersion { host } => Self::IncompatibleVersion { host },
             HandshakeError::Unexpected(reason) => Self::protocol(reason),
         }
     }
