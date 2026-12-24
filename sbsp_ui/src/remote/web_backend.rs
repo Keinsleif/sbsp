@@ -227,7 +227,7 @@ impl RemotePort {
         .await
         .map_err(RemotePortConnectError::Connect)?;
 
-        let (commands_tx, commands_rx) = mpsc::unbounded::<String>();
+        let (commands_tx, commands_rx) = mpsc::unbounded::<WsCommand>();
         let (events_tx, events_rx) = mpsc::unbounded::<BackendEvent>();
         let (files_tx, files_rx) = mpsc::unbounded::<Vec<FileList>>();
         let (disconnect_tx, disconnect_rx) = mpsc::unbounded::<()>();
@@ -235,9 +235,7 @@ impl RemotePort {
         let level = Arc::new(Levels::default());
 
         for command in Session::initial_commands() {
-            if let Ok(text) = serde_json::to_string(&command) {
-                let _ = commands_tx.unbounded_send(text);
-            }
+            let _ = commands_tx.unbounded_send(command);
         }
 
         wasm_bindgen_futures::spawn_local(pump(
@@ -325,7 +323,7 @@ async fn with_timeout<T, E>(
 
 enum Wake {
     Frame(Option<Result<Message, WebSocketError>>),
-    Command(Option<String>),
+    Command(Option<WsCommand>),
     Disconnect,
     /// The silence timer ran out.
     Silent,
@@ -345,7 +343,7 @@ async fn pump(
     mut write: iced::futures::stream::SplitSink<WebSocket, Message>,
     mut read: iced::futures::stream::SplitStream<WebSocket>,
     mut session: Session,
-    mut commands: mpsc::UnboundedReceiver<String>,
+    mut commands: mpsc::UnboundedReceiver<WsCommand>,
     mut disconnect: mpsc::UnboundedReceiver<()>,
     events: mpsc::UnboundedSender<BackendEvent>,
     files: mpsc::UnboundedSender<Vec<FileList>>,
@@ -389,7 +387,14 @@ async fn pump(
                 log::info!("WebSocket closed by the host.");
                 break;
             }
-            Wake::Command(Some(text)) => {
+            Wake::Command(Some(command)) => {
+                let text = match serde_json::to_string(&command) {
+                    Ok(text) => text,
+                    Err(e) => {
+                        log::error!("Failed to encode a command: {e}");
+                        continue;
+                    }
+                };
                 // A send cut short leaves the socket half-written, so a
                 // failure ends the connection.
                 if let Err(e) = with_timeout(
