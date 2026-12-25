@@ -423,14 +423,14 @@ async fn play_command() {
                 duration: 5.0,
                 easing: Easing::InPow(2.0),
             }),
-            volume: Decibels::from(-10.0),
+            volume: Decibels::new(-10.0).unwrap(),
             pan: 0.5,
             repeat: false,
             sound_type: SoundType::Streaming,
             envelope: vec![EnvelopeSegment {
                 start: 0.2,
                 end: 5.0,
-                volume: Decibels::from(-2.0),
+                volume: Decibels::new(-2.0).unwrap(),
             }],
         }),
     };
@@ -446,7 +446,7 @@ async fn play_command() {
     if let Some(AudioCommand::Play { id, data }) = audio_rx.recv().await {
         assert_eq!(id, cue_id);
         assert_eq!(data.filepath, temp_target.path().to_path_buf());
-        assert_eq!(data.volume, Decibels::from(-10.0));
+        assert_eq!(data.volume, Decibels::new(-10.0).unwrap());
         assert_eq!(data.pan, 0.5);
         assert_eq!(data.start_time, Some(5.0));
         assert_eq!(
@@ -471,7 +471,7 @@ async fn play_command() {
             vec![EnvelopeSegment {
                 start: 0.2,
                 end: 5.0,
-                volume: Decibels::from(-2.0)
+                volume: Decibels::new(-2.0).unwrap()
             }]
         );
     } else {
@@ -2070,7 +2070,7 @@ async fn fade_cue_sends_fade_volume_to_active_audio_target() {
             fade_id,
             None,
             target_id,
-            Decibels::from(-6.0),
+            Decibels::new(-6.0).unwrap(),
             fade_param,
             false,
         ),
@@ -2117,7 +2117,7 @@ async fn fade_cue_sends_fade_volume_to_active_audio_target() {
     assert!(matches!(
         audio_rx.recv().await.unwrap(),
         AudioCommand::FadeVolume { id, volume, fade_param: fp, stop_on_complete: false }
-            if id == target_id && volume == Decibels::from(-6.0) && fp == fade_param
+            if id == target_id && volume == Decibels::new(-6.0).unwrap() && fp == fade_param
     ));
 
     assert!(matches!(
@@ -2175,7 +2175,7 @@ async fn fade_cue_targeting_group_fades_all_descendant_audio_children() {
             fade_id,
             None,
             group_id,
-            Decibels::from(-12.0),
+            Decibels::new(-12.0).unwrap(),
             fade_param,
             false,
         ),
@@ -2222,7 +2222,7 @@ async fn fade_cue_targeting_group_fades_all_descendant_audio_children() {
     let mut faded = std::collections::HashSet::new();
     for _ in 0..2 {
         if let AudioCommand::FadeVolume { id, volume, .. } = audio_rx.recv().await.unwrap() {
-            assert_eq!(volume, Decibels::from(-12.0));
+            assert_eq!(volume, Decibels::new(-12.0).unwrap());
             faded.insert(id);
         } else {
             panic!("expected AudioCommand::FadeVolume");

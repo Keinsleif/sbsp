@@ -16,14 +16,14 @@ use sbsp_backend::model::cue::audio::{Decibels, EnvelopeSegment};
 pub const MIN_GAP: f64 = 0.005;
 
 /// The lowest volume the editor draws and sets.
-pub const MIN_DB: f64 = -60.0;
+pub const MIN_DB: f32 = Decibels::MUTE.as_db_f32();
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Segment {
     pub start: f64,
     pub end: f64,
     /// dB.
-    pub volume: f64,
+    pub volume: f32,
 }
 
 impl From<&EnvelopeSegment> for Segment {
@@ -31,7 +31,7 @@ impl From<&EnvelopeSegment> for Segment {
         Self {
             start: segment.start,
             end: segment.end,
-            volume: f64::from(f32::from(segment.volume)),
+            volume: segment.volume.as_db_f32(),
         }
     }
 }
@@ -41,7 +41,7 @@ impl From<Segment> for EnvelopeSegment {
         Self {
             start: segment.start,
             end: segment.end,
-            volume: Decibels::from(segment.volume as f32),
+            volume: segment.volume,
         }
     }
 }
@@ -62,18 +62,18 @@ pub fn normalize(segments: &[EnvelopeSegment]) -> Vec<Segment> {
 /// How far down a volume is drawn: 0 dB at the top, `MIN_DB` at the bottom,
 /// evenly in between (in dB, so each step of the pointer is the same step of
 /// loudness).
-pub fn volume_to_y(volume: f64, height: f64) -> f64 {
+pub fn volume_to_y(volume: f32, height: f32) -> f32 {
     (volume.clamp(MIN_DB, 0.0) / MIN_DB * height).clamp(0.0, height)
 }
 
-pub fn y_to_volume(y: f64, height: f64) -> f64 {
+pub fn y_to_volume(y: f32, height: f32) -> f32 {
     if height <= 0.0 {
         return 0.0;
     }
     (y / height * MIN_DB).clamp(MIN_DB, 0.0)
 }
 
-pub fn set_volume(segments: &[Segment], index: usize, volume: f64) -> Vec<Segment> {
+pub fn set_volume(segments: &[Segment], index: usize, volume: f32) -> Vec<Segment> {
     let mut result = segments.to_vec();
     if let Some(segment) = result.get_mut(index) {
         segment.volume = volume.clamp(MIN_DB, 0.0);
@@ -212,7 +212,7 @@ pub fn remove(segments: &[Segment], index: usize) -> Vec<Segment> {
 mod tests {
     use super::*;
 
-    fn seg(start: f64, end: f64, volume: f64) -> Segment {
+    fn seg(start: f64, end: f64, volume: f32) -> Segment {
         Segment { start, end, volume }
     }
 
@@ -222,12 +222,12 @@ mod tests {
             EnvelopeSegment {
                 start: 0.6,
                 end: 0.9,
-                volume: Decibels::from(-6.0),
+                volume: Decibels::new(-6.0).unwrap(),
             },
             EnvelopeSegment {
                 start: 0.1,
                 end: 0.4,
-                volume: Decibels::from(0.0),
+                volume: Decibels::IDENTITY,
             },
         ];
         let result = normalize(&raw);
@@ -348,7 +348,7 @@ mod tests {
     #[test]
     fn envelopes_are_the_same_despite_f32_rounding() {
         let a = [seg(0.0, 1.0, -3.123_456_789)];
-        let b = [seg(0.0, 1.0, f64::from(-3.123_456_7_f32))];
+        let b = [seg(0.0, 1.0, -3.123_456_7_f32)];
         assert_ne!(a, b);
         assert!(same(&a, &b));
         assert!(!same(&a, &[seg(0.0, 1.0, -4.0)]));

@@ -260,15 +260,15 @@ pub fn volume_for_peak(peak: f64) -> f64 {
     -peak
 }
 
-pub fn pan(cue: &Cue) -> Option<f64> {
+pub fn pan(cue: &Cue) -> Option<f32> {
     match &cue.params {
-        CueParam::Audio(audio) => Some(f64::from(audio.pan)),
+        CueParam::Audio(audio) => Some(audio.pan),
         _ => None,
     }
 }
 
-pub fn set_pan(cue: &Cue, pan: f64) -> Option<Cue> {
-    with_audio(cue, |audio| audio.pan = pan.clamp(-1.0, 1.0) as f32)
+pub fn set_pan(cue: &Cue, pan: f32) -> Option<Cue> {
+    with_audio(cue, |audio| audio.pan = pan.clamp(-1.0, 1.0))
 }
 
 /// The pan field: -1 (left) to 1 (right).
@@ -806,19 +806,19 @@ mod tests {
     #[test]
     fn level_is_the_volume_of_audio_and_fade_cues() {
         let cue = audio();
-        assert_eq!(level(&cue), Some(Decibels(0.0)));
-        let quieter = set_level(&cue, Decibels(-6.0)).unwrap();
-        assert_eq!(level(&quieter), Some(Decibels(-6.0)));
-        assert!(set_level(&quieter, Decibels(-6.0)).is_none());
+        assert_eq!(level(&cue), Some(Decibels::new(0.0).unwrap()));
+        let quieter = set_level(&cue, Decibels::new(-6.0).unwrap()).unwrap();
+        assert_eq!(level(&quieter), Some(Decibels::new(-6.0).unwrap()));
+        assert!(set_level(&quieter, Decibels::new(-6.0).unwrap()).is_none());
 
         let fade = fade_cue();
-        assert_eq!(level(&fade), Some(Decibels(0.0)));
+        assert_eq!(level(&fade), Some(Decibels::new(0.0).unwrap()));
         assert_eq!(
-            level(&set_level(&fade, Decibels(-3.0)).unwrap()),
-            Some(Decibels(-3.0))
+            level(&set_level(&fade, Decibels::new(-3.0).unwrap()).unwrap()),
+            Some(Decibels::new(-3.0).unwrap())
         );
         assert_eq!(level(&wait(1.0)), None);
-        assert!(set_level(&wait(1.0), Decibels(-3.0)).is_none());
+        assert!(set_level(&wait(1.0), Decibels::new(-3.0).unwrap()).is_none());
     }
 
     #[test]
@@ -999,10 +999,10 @@ mod tests {
         ));
         assert!(set_fade_target(&cue, Uuid::from_u128(5)).is_none());
 
-        let quieter = set_fade_volume(&cue, Decibels(-12.0)).unwrap();
-        assert_eq!(fade_volume(&quieter), Some(Decibels(-12.0)));
-        assert!(set_fade_volume(&quieter, Decibels(-12.0)).is_none());
-        assert!(set_fade_volume(&wait(1.0), Decibels(-12.0)).is_none());
+        let quieter = set_fade_volume(&cue, Decibels::new(-12.0).unwrap()).unwrap();
+        assert_eq!(fade_volume(&quieter), Some(Decibels::new(-12.0).unwrap()));
+        assert!(set_fade_volume(&quieter, Decibels::new(-12.0).unwrap()).is_none());
+        assert!(set_fade_volume(&wait(1.0), Decibels::new(-12.0).unwrap()).is_none());
     }
 
     #[test]

@@ -329,7 +329,7 @@ pub(super) fn levels<'a>(
             surface: &editor.waveform,
             path: audio.target.clone(),
             waveform: ctx.waveform,
-            gain: editor.scale_waveform.then_some(volume_value.into()),
+            gain: editor.scale_waveform.then_some(volume_value.as_db_f32()),
             segments,
             range,
             envelope_visible: editor.envelope_visible,

@@ -166,7 +166,7 @@ pub enum Message {
     FadeStopOnComplete(bool),
     /// The volume fader of an audio or fade cue.
     Volume(FaderMessage<Decibels>),
-    Pan(FaderMessage<f64>),
+    Pan(FaderMessage<f32>),
     Repeat(bool),
     /// Set the volume from the file's loudness / peak.
     VolumeToLufs,
@@ -222,7 +222,7 @@ pub struct Editor {
     drag_volume: Option<(Uuid, Decibels)>,
     volume_release: DoubleRelease,
     /// The same for the panning fader.
-    drag_pan: Option<(Uuid, f64)>,
+    drag_pan: Option<(Uuid, f32)>,
     pan_release: DoubleRelease,
     /// What the analysis of the selected audio cue's file says (the app
     /// keeps it current): an end time at the duration is no end time.
@@ -609,7 +609,7 @@ impl Editor {
         (id == cue.id && index < cue_edit::envelope(cue).len()).then_some(index)
     }
 
-    fn pan_for(&self, cue: &Cue) -> f64 {
+    fn pan_for(&self, cue: &Cue) -> f32 {
         match self.drag_pan {
             Some((id, value)) if id == cue.id => value,
             _ => cue_edit::pan(cue).unwrap_or(0.0),
@@ -636,7 +636,7 @@ impl Editor {
         // (or another cue is shown).
         if let Some((id, value)) = self.drag_volume {
             let stored = cue.filter(|cue| cue.id == id).and_then(cue_edit::level);
-            if stored.is_none_or(|stored| (stored - value).0.abs() < 1e-3) {
+            if stored.is_none_or(|stored| (stored - value).as_db_f32().abs() < 1e-3) {
                 self.drag_volume = None;
             }
         }
@@ -1206,7 +1206,7 @@ mod tests {
         let mut cue = cue();
         cue.params = CueParam::Fade(FadeCueParam {
             target: Uuid::from_u128(2),
-            volume: Decibels::from(-6.0),
+            volume: Decibels::new(-6.0).unwrap(),
             fade_param: FadeParam {
                 duration: 3.0,
                 easing: Easing::InOutPow(2.0),
@@ -1253,12 +1253,12 @@ mod tests {
         let now = Instant::now();
 
         let _ = editor.update(
-            Message::Volume(FaderMessage::Moved(Decibels(-12.0))),
+            Message::Volume(FaderMessage::Moved(Decibels::new(-12.0).unwrap())),
             Some(&cue),
             None,
             now,
         );
-        assert_eq!(editor.volume_for(&cue), Decibels(-12.0));
+        assert_eq!(editor.volume_for(&cue), Decibels::new(-12.0).unwrap());
 
         match editor.update(
             Message::Volume(FaderMessage::Released),
@@ -1267,14 +1267,14 @@ mod tests {
             now,
         ) {
             Update::Edit(edited) => {
-                assert_eq!(cue_edit::fade_volume(&edited), Some(Decibels(-12.0)))
+                assert_eq!(cue_edit::fade_volume(&edited), Some(Decibels::new(-12.0).unwrap()))
             }
             _ => panic!("expected an edit"),
         }
 
         // The backend's answer arrives: the drag value is dropped.
         let mut stored = cue.clone();
-        stored.params = cue_edit::set_fade_volume(&cue, Decibels(-12.0))
+        stored.params = cue_edit::set_fade_volume(&cue, Decibels::new(-12.0).unwrap())
             .unwrap()
             .params;
         editor.sync(Some(&stored), &Drafts::default());
@@ -1290,7 +1290,7 @@ mod tests {
             fade_in_param: None,
             end_time: None,
             fade_out_param: None,
-            volume: Decibels::from(0.0),
+            volume: Decibels::IDENTITY,
             pan: 0.0,
             repeat: false,
             sound_type: SoundType::default(),
@@ -1332,7 +1332,7 @@ mod tests {
         );
         assert_eq!(
             cue_edit::level(&editor.apply(&commit(VOLUME, "-6"), &cue).unwrap()),
-            Some(Decibels(-6.0))
+            Some(Decibels::new(-6.0).unwrap())
         );
     }
 
@@ -1383,7 +1383,7 @@ mod tests {
         ));
     }
 
-    fn seg(start: f64, end: f64, volume: f64) -> Segment {
+    fn seg(start: f64, end: f64, volume: f32) -> Segment {
         Segment { start, end, volume }
     }
 
@@ -1442,7 +1442,7 @@ mod tests {
     }
 
     /// Drags the envelope of `cue` to `volume`, without ending the drag.
-    fn drag_to(editor: &mut Editor, cue: &Cue, volume: f64) -> Vec<Segment> {
+    fn drag_to(editor: &mut Editor, cue: &Cue, volume: f32) -> Vec<Segment> {
         let segments = vec![seg(0.0, 1.0, volume)];
         let _ = editor.update(
             Message::Wave(waveform_editor::Message::Changed {

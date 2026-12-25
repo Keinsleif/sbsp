@@ -163,7 +163,7 @@ mod tests {
             Some(group_id),
             CueParam::Fade(FadeCueParam {
                 target: Uuid::new_v4(),
-                volume: Decibels(-6.0),
+                volume: Decibels::new(-6.0).unwrap(),
                 fade_param: FadeParam::default(),
                 stop_target_on_complete: true,
             }),
@@ -187,7 +187,7 @@ mod tests {
             status: PlaybackStatus::Playing,
             params: StateParam::Audio(AudioStateParam {
                 repeating: true,
-                volume: Decibels(-3.0),
+                volume: Decibels::new(-3.0).unwrap(),
             }),
         }
     }

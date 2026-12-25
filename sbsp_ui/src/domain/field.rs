@@ -208,7 +208,7 @@ pub fn commit_time(text: &str, current: Option<f64>, spec: &TimeSpec) -> Commit<
 // Volume
 
 /// Where "silence" starts: at or below this the field shows `-∞`.
-pub const VOLUME_FLOOR_DB: Decibels = Decibels(-60.0);
+pub const VOLUME_FLOOR_DB: Decibels = Decibels::MUTE;
 
 pub fn format_volume(decibels: Decibels) -> String {
     if decibels <= VOLUME_FLOOR_DB {
@@ -226,10 +226,15 @@ pub fn commit_volume(text: &str, current: Decibels) -> Commit<Decibels> {
         return Commit::Unchanged;
     }
     let value = if text.is_empty() {
-        Decibels(0.0)
+        Decibels::IDENTITY
     } else {
         match text.parse::<f32>() {
-            Ok(value) if value.is_finite() => Decibels(value),
+            Ok(value) => {
+                match Decibels::new(value) {
+                    Some(db) => db,
+                    None => return Commit::Unchanged,
+                }
+            },
             _ => return Commit::Unchanged,
         }
     };
@@ -392,24 +397,24 @@ mod tests {
 
     #[test]
     fn the_volume_floor_shows_as_minus_infinity() {
-        assert_eq!(format_volume(Decibels(-60.0)), "-∞");
-        assert_eq!(format_volume(Decibels(-75.0)), "-∞");
-        assert_eq!(format_volume(Decibels(-12.346)), "-12.35");
-        assert_eq!(format_volume(Decibels(0.0)), "0.00");
+        assert_eq!(format_volume(Decibels::new(-60.0).unwrap()), "-∞");
+        assert_eq!(format_volume(Decibels::new(-75.0).unwrap()), "-∞");
+        assert_eq!(format_volume(Decibels::new(-12.346).unwrap()), "-12.35");
+        assert_eq!(format_volume(Decibels::new(0.0).unwrap()), "0.00");
     }
 
     #[test]
     fn a_volume_commits_numbers_and_reverts_text() {
         assert_eq!(
-            commit_volume("-6", Decibels(0.0)),
-            Commit::Value(Decibels(-6.0))
+            commit_volume("-6", Decibels::IDENTITY),
+            Commit::Value(Decibels::new(-6.0).unwrap())
         );
-        assert_eq!(commit_volume("0.00", Decibels(0.0)), Commit::Unchanged);
-        assert_eq!(commit_volume("-∞", Decibels(-60.0)), Commit::Unchanged);
-        assert_eq!(commit_volume("loud", Decibels(0.0)), Commit::Unchanged);
+        assert_eq!(commit_volume("0.00", Decibels::IDENTITY), Commit::Unchanged);
+        assert_eq!(commit_volume("-∞", Decibels::MUTE), Commit::Unchanged);
+        assert_eq!(commit_volume("loud", Decibels::IDENTITY), Commit::Unchanged);
         assert_eq!(
-            commit_volume("", Decibels(-6.0)),
-            Commit::Value(Decibels(0.0))
+            commit_volume("", Decibels::new(-6.0).unwrap()),
+            Commit::Value(Decibels::IDENTITY)
         );
     }
 }

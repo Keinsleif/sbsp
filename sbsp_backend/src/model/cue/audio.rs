@@ -6,8 +6,8 @@ use std::{fmt::Display, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, PartialOrd)]
-pub struct Decibels(pub f32);
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct Decibels(f32);
 
 impl Default for Decibels {
     fn default() -> Self {
@@ -18,6 +18,14 @@ impl Default for Decibels {
 impl Decibels {
     pub const MUTE: Self = Self(-60.0);
     pub const IDENTITY: Self = Self(0.0);
+
+    pub const fn new(value: f32) -> Option<Self> {
+        if value.is_finite() {
+            Some(Self(value))
+        } else {
+            None
+        }
+    }
 
     #[inline]
     pub fn is_silent(self) -> bool {
@@ -35,6 +43,11 @@ impl Decibels {
     }
 
     #[inline]
+    pub const fn as_db_f32(&self) -> f32 {
+        self.0
+    }
+
+    #[inline]
     pub fn as_amplitude(&self) -> f32 {
         if self.is_silent() {
             0.0
@@ -42,17 +55,32 @@ impl Decibels {
             10.0f32.powf(self.0 / 20.0)
         }
     }
-}
 
-impl From<f32> for Decibels {
-    fn from(value: f32) -> Self {
-        Self(value)
+    pub const fn clamp(mut self, min: Self, max: Self) -> Self {
+        if self.0 < min.0 {
+            self.0 = min.0;
+        }
+        if self.0 > max.0 {
+            self.0 = max.0;
+        }
+        self
     }
 }
 
-impl From<Decibels> for f32 {
-    fn from(value: Decibels) -> Self {
-        value.0
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidDecibels;
+
+impl TryFrom<f32> for Decibels {
+    type Error = InvalidDecibels;
+    fn try_from(value: f32) -> Result<Self, Self::Error> {
+        Self::new(value).ok_or(InvalidDecibels)
+    }
+}
+
+impl<'de> Deserialize<'de> for Decibels {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = f32::deserialize(deserializer)?;
+        Self::new(value).ok_or(serde::de::Error::custom("invalid decibels"))
     }
 }
 

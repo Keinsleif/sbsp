@@ -97,7 +97,7 @@ mod tests {
                 EnvelopeSegment {
                     start: 0.3,
                     end: 0.5,
-                    volume: Decibels::from(-10.0),
+                    volume: Decibels::new(-10.0).unwrap(),
                 },
                 EnvelopeSegment {
                     start: 0.8,
@@ -113,9 +113,9 @@ mod tests {
         // on first segment
         assert_eq!(envelope.update(30.0 * 0.05), Decibels::IDENTITY);
         // between first and second segment
-        assert_eq!(envelope.update(30.0 * 0.2), Decibels::from(-5.0));
+        assert_eq!(envelope.update(30.0 * 0.2), Decibels::new(-5.0).unwrap());
         // end of second segment
-        assert_eq!(envelope.update(30.0 * 0.5), Decibels::from(-10.0));
+        assert_eq!(envelope.update(30.0 * 0.5), Decibels::new(-10.0).unwrap());
         // end point
         assert_eq!(envelope.update(30.0), Decibels::IDENTITY);
     }
@@ -132,7 +132,7 @@ mod tests {
                 EnvelopeSegment {
                     start: 0.3,
                     end: 0.5,
-                    volume: Decibels::from(-10.0),
+                    volume: Decibels::new(-10.0).unwrap(),
                 },
                 EnvelopeSegment {
                     start: 0.8,
@@ -144,12 +144,12 @@ mod tests {
         );
 
         // end of second segment
-        assert_eq!(envelope.update(30.0 * 0.5), Decibels::from(-10.0));
+        assert_eq!(envelope.update(30.0 * 0.5), Decibels::new(-10.0).unwrap());
 
         // seek
         envelope.seek(30.0 * 0.05);
 
         // between first and second segment
-        assert_eq!(envelope.update(30.0 * 0.2), Decibels::from(-5.0));
+        assert_eq!(envelope.update(30.0 * 0.2), Decibels::new(-5.0).unwrap());
     }
 }

@@ -157,7 +157,7 @@ fn hit(
     if envelope_visible {
         let last = segments.len().saturating_sub(1);
         for (i, segment) in segments.iter().enumerate().rev() {
-            let y = envelope::volume_to_y(segment.volume, f64::from(size.height)) as f32;
+            let y = envelope::volume_to_y(segment.volume, size.height);
             let start = px(range, size.width, segment.start);
             let end = px(range, size.width, segment.end);
             let near = |x: f32, radius: f32| {
@@ -206,7 +206,7 @@ fn dragged(
     let width = f64::from(size.width);
     match kind {
         Kind::Volume => {
-            let volume = envelope::y_to_volume(f64::from(point.y), f64::from(size.height));
+            let volume = envelope::y_to_volume(point.y, size.height);
             Some((envelope::set_volume(segments, index, volume), range))
         }
         Kind::Start => {
@@ -302,8 +302,7 @@ impl Editor<'_> {
         let primary = palette.primary.base.color;
         let orange = Color::from_rgb8(249, 115, 22);
         let editable = self.editable();
-        let height = f64::from(size.height);
-        let y = |segment: &Segment| envelope::volume_to_y(segment.volume, height) as f32;
+        let y = |segment: &Segment| envelope::volume_to_y(segment.volume, size.height);
         let x = |value: f64| px(*range, size.width, value);
 
         // The area under the envelope.
@@ -647,7 +646,7 @@ mod tests {
         end: 1.0,
     };
 
-    fn seg(start: f64, end: f64, volume: f64) -> Segment {
+    fn seg(start: f64, end: f64, volume: f32) -> Segment {
         Segment { start, end, volume }
     }
 
