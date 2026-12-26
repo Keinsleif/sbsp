@@ -216,8 +216,13 @@ impl Default for TimeSpec {
     }
 }
 
-pub fn format_time(value: Option<Duration>, spec: &TimeSpec) -> String {
-    format_seconds(value.map(|value| value.mul_f64(spec.multiply)))
+pub fn format_time(mut value: Option<Duration>, spec: &TimeSpec) -> String {
+    if spec.multiply != 1.0 {
+        value = value.and_then(|value| {
+            Duration::try_from_secs_f64(value.as_secs_f64() * spec.multiply).ok()
+        });
+    }
+    format_seconds(value)
 }
 
 pub fn commit_time(text: &str, current: Option<Duration>, spec: &TimeSpec) -> Option<Duration> {
@@ -226,11 +231,18 @@ pub fn commit_time(text: &str, current: Option<Duration>, spec: &TimeSpec) -> Op
         return None;
     }
 
-    let value = if text.is_empty() {
+    let mut value = if text.is_empty() {
         spec.default
     } else {
-        parse_seconds(text).div_f64(spec.multiply)
+        parse_seconds(text)
     };
+    if spec.multiply != 1.0 {
+        if let Ok(time) = Duration::try_from_secs_f64(value.as_secs_f64() / spec.multiply) {
+            value = time;
+        } else {
+            return None;
+        }
+    }
     let value = match (spec.min, spec.max) {
         (_, Some(max)) if value > max => max,
         (Some(min), _) if value < min => min,
