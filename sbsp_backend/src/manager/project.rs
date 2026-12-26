@@ -3,7 +3,7 @@
 
 #[cfg(feature = "backend")]
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -118,7 +118,7 @@ pub struct ProjectCue {
     #[serde(default)]
     pub color: CueColor,
     #[serde(default)]
-    pub pre_wait: f64,
+    pub pre_wait: Duration,
     #[serde(default)]
     pub chain: CueChain,
     #[serde(default)]

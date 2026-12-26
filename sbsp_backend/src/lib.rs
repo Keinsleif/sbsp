@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
+#[cfg(feature = "backend")]
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "backend")]
 use tokio::sync::{broadcast, mpsc, watch};
@@ -254,9 +257,10 @@ fn handle_state_sync(
                 // than the state it reads.
                 let state = state_rx.borrow();
                 let cues = state.active_cues.values().cloned().collect();
-                if let Err(e) =
-                    event_tx.send(BackendEvent::SyncState(SyncData { latency: 0.0, cues }))
-                {
+                if let Err(e) = event_tx.send(BackendEvent::SyncState(SyncData {
+                    latency: Duration::ZERO,
+                    cues,
+                })) {
                     log::trace!("No UI clients are listening to playback events. e={}", e);
                 }
             } else {
@@ -331,14 +335,14 @@ mod tests {
         event::CueStatusEventParam,
     };
 
-    fn state_at(cue_id: Uuid, position: f64) -> ShowState {
+    fn state_at(cue_id: Uuid, position: Duration) -> ShowState {
         let mut state = ShowState::new();
         state.active_cues.insert(
             cue_id,
             ActiveCue {
                 cue_id,
                 position,
-                duration: 1.0e9,
+                duration: Duration::from_secs(1000000000),
                 status: PlaybackStatus::Paused,
                 params: StateParam::None,
             },
@@ -348,7 +352,7 @@ mod tests {
 
     #[test]
     fn a_read_state_is_not_followed_by_the_events_it_has() {
-        const COUNT: u32 = 20_000;
+        const COUNT: u64 = 20_000;
         let cue_id = Uuid::new_v4();
         let (state_tx, state_rx) = watch::channel(ShowState::new());
         let (event_tx, mut events) = broadcast::channel::<BackendEvent>(COUNT as usize);
@@ -362,7 +366,7 @@ mod tests {
                     std::thread::yield_now();
                 }
                 for position in 1..=COUNT {
-                    let position = f64::from(position);
+                    let position = Duration::from_secs(position);
                     publish(
                         &state_tx,
                         &event_tx,
@@ -381,12 +385,17 @@ mod tests {
                 let read = state
                     .active_cues
                     .get(&cue_id)
-                    .map_or(0.0, |cue| cue.position);
+                    .map_or(Duration::ZERO, |cue| cue.position);
                 if let Ok(BackendEvent::CueStatus(CueStatusEventParam::Paused {
                     position, ..
                 })) = events.try_recv()
                 {
-                    assert!(position > read, "event {position} follows state {read}");
+                    assert!(
+                        position > read,
+                        "event {} follows state {}",
+                        position.as_secs_f64(),
+                        read.as_secs_f64()
+                    );
                 }
                 first_read.store(true, Ordering::Release);
                 if done.load(Ordering::Acquire) {
@@ -396,7 +405,10 @@ mod tests {
         });
 
         let state = read_playback_state(&state_rx, &mut events);
-        assert_eq!(state.active_cues[&cue_id].position, f64::from(COUNT));
+        assert_eq!(
+            state.active_cues[&cue_id].position,
+            Duration::from_secs(COUNT)
+        );
         assert!(events.try_recv().is_err());
     }
 

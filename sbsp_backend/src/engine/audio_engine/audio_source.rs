@@ -30,7 +30,7 @@ use crate::model::cue::audio::{Decibels, Easing, EnvelopeSegment, FadeParam};
 const MAX_CHANNELS: u16 = 128;
 
 const DEFAULT_FADE_PARAM: FadeParam = FadeParam {
-    duration: 0.001,
+    duration: Duration::from_millis(10),
     easing: Easing::Linear,
 };
 
@@ -41,7 +41,7 @@ enum AudioSourceControlCommand {
     SoftStop,
     HardStop,
     Seek {
-        position: f64,
+        position: Duration,
         result: oneshot::Sender<Result<(), anyhow::Error>>,
     },
     SetLevel {
@@ -57,7 +57,7 @@ enum AudioSourceControlCommand {
 pub struct AudioSourceHandle {
     shared: Arc<AudioSourceShared>,
     control: Producer<AudioSourceControlCommand>,
-    pub duration: f64,
+    pub duration: Duration,
     volume: Decibels,
 }
 
@@ -66,7 +66,7 @@ impl AudioSourceHandle {
         self.shared.load_state()
     }
 
-    pub fn position(&self) -> f64 {
+    pub fn position(&self) -> Duration {
         self.shared.load_position()
     }
 
@@ -118,9 +118,9 @@ impl AudioSourceHandle {
         }
     }
 
-    pub async fn seek_to(&mut self, position: f64) -> Result<f64, anyhow::Error> {
+    pub async fn seek_to(&mut self, position: Duration) -> Result<Duration, anyhow::Error> {
         let (result_tx, result_rx) = oneshot::channel();
-        let position = position.clamp(0.0, self.duration);
+        let position = position.clamp(Duration::ZERO, self.duration);
         if self
             .control
             .push(AudioSourceControlCommand::Seek {
@@ -138,9 +138,17 @@ impl AudioSourceHandle {
         }
     }
 
-    pub async fn seek_by(&mut self, amount: f64) -> Result<f64, anyhow::Error> {
+    pub async fn seek_by(
+        &mut self,
+        amount: Duration,
+        is_forward: bool,
+    ) -> Result<Duration, anyhow::Error> {
         let (result_tx, result_rx) = oneshot::channel();
-        let position = (self.position() + amount).clamp(0.0, self.duration);
+        let position = if is_forward {
+            self.position().saturating_add(amount).min(self.duration)
+        } else {
+            self.position().saturating_sub(amount)
+        };
         if self
             .control
             .push(AudioSourceControlCommand::Seek {
@@ -250,8 +258,8 @@ impl ChannelMapping {
 
 pub struct AudioSourceSettings {
     pub repeat: bool,
-    pub start_time: Option<f64>,
-    pub end_time: Option<f64>,
+    pub start_time: Option<Duration>,
+    pub end_time: Option<Duration>,
     pub fadeout_param: Option<FadeParam>,
     pub fadein_param: Option<FadeParam>,
     pub volume: Decibels,
@@ -321,9 +329,9 @@ where
     settings: AudioSourceSettings,
     fadeout_param: FadeParam,
     current_channel: u16,
-    offset_position: f64,
+    offset_position: Duration,
     frames_counted: usize,
-    playing_frames_counted: usize,
+    playing_frames_counted: u64,
     update_interval: usize,
     current_span_channels: ChannelCount,
     current_span_sample_rate: SampleRate,
@@ -360,22 +368,14 @@ where
 
         let input = match (settings.start_time, settings.end_time) {
             (None, None) => InnerSource::Original(input),
-            (None, Some(end)) => {
-                InnerSource::Taken(input.take_duration(Duration::from_secs_f64(end)))
+            (None, Some(end)) => InnerSource::Taken(input.take_duration(end)),
+            (Some(start), None) => InnerSource::Skipped(SkipDuration::new(input, start)),
+            (Some(start), Some(end)) => {
+                InnerSource::Ranged(SkipDuration::new(input.take_duration(end), start))
             }
-            (Some(start), None) => {
-                InnerSource::Skipped(SkipDuration::new(input, Duration::from_secs_f64(start)))
-            }
-            (Some(start), Some(end)) => InnerSource::Ranged(SkipDuration::new(
-                input.take_duration(Duration::from_secs_f64(end)),
-                Duration::from_secs_f64(start),
-            )),
         };
 
-        let duration = input
-            .total_duration()
-            .map(|duration| duration.as_secs_f64())
-            .unwrap_or(0.0);
+        let duration = input.total_duration().unwrap_or(Duration::ZERO);
 
         (
             Self {
@@ -388,7 +388,7 @@ where
                 output_buffer,
                 current_span_channels: channels,
                 current_span_sample_rate: sample_rate,
-                offset_position: 0.0,
+                offset_position: Duration::ZERO,
                 frames_counted: update_interval,
                 playing_frames_counted: 0,
                 update_interval,
@@ -431,8 +431,10 @@ where
                 if state.is_advancing() {
                     self.shared.store_position(
                         self.offset_position
-                            + self.playing_frames_counted as f64
-                                / self.current_span_sample_rate.get() as f64,
+                            + frames_to_duration(
+                                self.playing_frames_counted,
+                                self.current_span_sample_rate,
+                            ),
                     );
                 }
 
@@ -489,10 +491,7 @@ where
                             _ => {}
                         },
                         AudioSourceControlCommand::Seek { position, result } => {
-                            let _ = result.send(match Duration::try_from_secs_f64(position) {
-                                Ok(duration) => self.try_seek(duration).map_err(|err| err.into()),
-                                Err(err) => Err(anyhow::anyhow!("Invalid position. {}", err)),
-                            });
+                            let _ = result.send(self.try_seek(position).map_err(|err| err.into()));
                         }
                         AudioSourceControlCommand::SetLevel { level } => {
                             self.level.set_volume(level, DEFAULT_FADE_PARAM);
@@ -557,8 +556,10 @@ where
                     .stack(self.fade.level)
                     .stack(self.envelope.update(
                         self.offset_position
-                            + self.playing_frames_counted as f64
-                                / self.current_span_sample_rate.get() as f64,
+                            + frames_to_duration(
+                                self.playing_frames_counted,
+                                self.current_span_sample_rate,
+                            ),
                     )))
                 .as_amplitude();
 
@@ -646,9 +647,9 @@ where
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
         let result = self.input.try_seek(pos);
         if result.is_ok() {
-            self.offset_position = pos.as_secs_f64();
-            self.shared.store_position(self.offset_position);
-            self.envelope.seek(pos.as_secs_f64());
+            self.offset_position = pos;
+            self.shared.store_position(pos);
+            self.envelope.seek(pos);
             self.playing_frames_counted = 0;
             self.frames_counted = 0;
             self.current_channel = 0;
@@ -666,4 +667,9 @@ where
             self.shared.store_state(AudioPlaybackState::Stopped);
         }
     }
+}
+
+fn frames_to_duration(frames: u64, sample_rate: NonZero<u32>) -> Duration {
+    let rate = u64::from(sample_rate.get());
+    Duration::from_secs(frames / rate) + Duration::from_nanos(frames % rate * 1_000_000_000 / rate)
 }

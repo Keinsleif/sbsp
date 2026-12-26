@@ -9,7 +9,11 @@
 //! without a real clock; the caller turns its own clock's reading into a
 //! `Timestamp`.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+};
+
+use std::time::Duration;
 
 use super::time::Timestamp;
 use crate::{
@@ -20,7 +24,7 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub struct SyncedCue {
-    pub position: f64,
+    pub position: Duration,
     pub status: PlaybackStatus,
     pub last_synced_at: Timestamp,
 }
@@ -32,27 +36,28 @@ pub struct SyncedCue {
 /// took a new base), it counts for nothing.
 #[derive(Debug, Clone)]
 pub struct Correction {
-    pub offset: f64,
+    pub offset: Duration,
+    pub is_ahead: bool,
     pub synced_at: Timestamp,
 }
 
 /// A sync whose position is closer than this to the one shown leaves the
 /// position alone: the host's position is cut to a tenth of a second, and
 /// the latency moves, so a closer difference is noise.
-const DEADBAND: f64 = 0.15;
+const DEADBAND: Duration = Duration::from_millis(150);
 /// A difference this big (or bigger) is taken at once.
-const SNAP: f64 = 1.0;
+const SNAP: Duration = Duration::from_secs(1);
 /// The seconds a difference between `DEADBAND` and `SNAP` takes to fade
 /// out. `SNAP / SLEW` is how much slower than real time the position may
 /// run in the meantime, so it never goes back.
-const SLEW: f64 = 2.0;
+const SLEW: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub struct PlaybackState {
     pub active_cues: HashMap<Uuid, ActiveCue>,
     pub synced_data: HashMap<Uuid, SyncedCue>,
     pub corrections: HashMap<Uuid, Correction>,
-    pub latency: f64,
+    pub latency: Duration,
 }
 
 /// What a sync does to the position of a cue that was already running.
@@ -63,22 +68,33 @@ enum Resync {
     /// Take the host's position at once.
     Snap,
     /// Take the host's position, and fade `offset` out.
-    Slew { offset: f64 },
+    Slew { offset: Duration, is_ahead: bool },
 }
 
 /// `target` is where the host says the cue is (its position and half the
-/// latency), `predicted` where the UI shows it. For a repeating cue the
+/// latency), `current` is where the remote holds. For a repeating cue the
 /// difference is the shortest way around the `duration`.
-fn plan_resync(predicted: f64, target: f64, duration: f64, repeating: bool) -> Resync {
-    let mut diff = target - predicted;
-    if repeating && duration > 0.0 {
-        diff = (diff + duration / 2.0).rem_euclid(duration) - duration / 2.0;
+fn plan_resync(current: Duration, target: Duration, duration: Duration, repeating: bool) -> Resync {
+    let mut is_ahead = current > target;
+    let mut diff = current.abs_diff(target);
+
+    if repeating && !duration.is_zero() {
+        let period = duration.as_nanos();
+        let mut nanos = diff.as_nanos() % period;
+        if nanos > period / 2 {
+            nanos = period - nanos;
+            is_ahead = !is_ahead;
+        }
+        diff = Duration::from_nanos_u128(nanos);
     }
 
-    if diff.abs() < DEADBAND {
+    if diff < DEADBAND {
         Resync::Keep
-    } else if diff.abs() < SNAP {
-        Resync::Slew { offset: -diff }
+    } else if diff < SNAP {
+        Resync::Slew {
+            offset: diff,
+            is_ahead,
+        }
     } else {
         Resync::Snap
     }
@@ -104,8 +120,8 @@ impl PlaybackState {
         self.corrections.retain(|id, _| ids.contains(id));
 
         for cue in &data.cues {
-            let target = if is_in_flight(cue.status) && cue.duration > 0.0 {
-                cue.position + data.latency / 2.0
+            let target = if is_in_flight(cue.status) && !cue.duration.is_zero() {
+                cue.position + data.latency / 2
             } else {
                 cue.position
             };
@@ -116,7 +132,7 @@ impl PlaybackState {
                 (Some(synced), Some(active))
                     if synced.status == cue.status
                         && is_in_flight(cue.status)
-                        && cue.duration > 0.0 =>
+                        && !cue.duration.is_zero() =>
                 {
                     let predicted =
                         resolve_position(synced, active, self.corrections.get(&cue.cue_id), now);
@@ -139,11 +155,12 @@ impl PlaybackState {
                 Resync::Snap => {
                     self.corrections.remove(&cue.cue_id);
                 }
-                Resync::Slew { offset } => {
+                Resync::Slew { offset, is_ahead } => {
                     self.corrections.insert(
                         cue.cue_id,
                         Correction {
                             offset,
+                            is_ahead,
                             synced_at: now,
                         },
                     );
@@ -164,7 +181,7 @@ impl PlaybackState {
 
     // reset latency for new Connection
     pub fn reset_latency(&mut self) {
-        self.latency = 0.0;
+        self.latency = Duration::ZERO;
     }
 
     /// A full replace from a freshly (re)connected `ShowState` snapshot.
@@ -227,7 +244,11 @@ impl PlaybackState {
             }
             E::PreWaitStarted { cue_id, duration } => {
                 self.corrections.remove(cue_id);
-                let adjusted = if *duration > 0.0 { latency / 2.0 } else { 0.0 };
+                let adjusted = if !duration.is_zero() {
+                    latency / 2
+                } else {
+                    Duration::ZERO
+                };
                 self.synced_data.insert(
                     *cue_id,
                     SyncedCue {
@@ -267,11 +288,11 @@ impl PlaybackState {
                 let has_duration = self
                     .active_cues
                     .get(cue_id)
-                    .is_some_and(|a| a.duration > 0.0);
+                    .is_some_and(|a| !a.duration.is_zero());
                 if let Some(target) = self.synced_data.get_mut(cue_id) {
                     target.status = PlaybackStatus::PreWaiting;
                     if has_duration {
-                        target.position += latency / 2.0;
+                        target.position += latency / 2;
                     }
                     target.last_synced_at = now;
                 }
@@ -285,8 +306,8 @@ impl PlaybackState {
                 params,
             } => {
                 self.corrections.remove(cue_id);
-                let adjusted = if *duration > 0.0 {
-                    *position + latency / 2.0
+                let adjusted = if !duration.is_zero() {
+                    *position + latency / 2
                 } else {
                     *position
                 };
@@ -329,11 +350,11 @@ impl PlaybackState {
                 let has_duration = self
                     .active_cues
                     .get(cue_id)
-                    .is_some_and(|a| a.duration > 0.0);
+                    .is_some_and(|a| !a.duration.is_zero());
                 if let Some(target) = self.synced_data.get_mut(cue_id) {
                     target.status = PlaybackStatus::Playing;
                     if has_duration {
-                        target.position += latency / 2.0;
+                        target.position += latency / 2;
                     }
                     target.last_synced_at = now;
                 }
@@ -348,11 +369,11 @@ impl PlaybackState {
                 let has_duration = self
                     .active_cues
                     .get(cue_id)
-                    .is_some_and(|a| a.duration > 0.0);
+                    .is_some_and(|a| !a.duration.is_zero());
                 let mut adjusted = *position;
                 if let Some(target) = self.synced_data.get_mut(cue_id) {
                     if is_in_flight(target.status) && has_duration {
-                        adjusted += latency / 2.0;
+                        adjusted += latency / 2;
                     }
                     target.position = adjusted;
                     target.last_synced_at = now;
@@ -389,25 +410,14 @@ impl PlaybackState {
         };
 
         if is_repeating(&active.params) != is_repeating(&params)
-            && active.duration > 0.0
+            && !active.duration.is_zero()
             && let Some(synced) = self.synced_data.get_mut(cue_id)
             && is_in_flight(synced.status)
         {
-            let elapsed = now
-                .saturating_duration_since(synced.last_synced_at)
-                .as_secs_f64();
-            let remaining = self.corrections.get(cue_id).map_or(0.0, |c| {
-                remaining_correction(c, synced.last_synced_at, elapsed)
-            });
-            let raw = synced.position + elapsed + remaining;
-            let shown = if is_repeating(&active.params) {
-                raw.rem_euclid(active.duration)
-            } else {
-                raw.clamp(0.0, active.duration)
-            };
-            // Not necessarily within the duration: it is a base for `elapsed`
-            // and what is left of the correction.
-            synced.position = shown - elapsed - remaining;
+            synced.position =
+                resolve_position(synced, active, self.corrections.get(cue_id), now);
+            synced.last_synced_at = now;
+            self.corrections.remove(cue_id);
         }
 
         active.params = params;
@@ -421,14 +431,14 @@ impl PlaybackState {
         &mut self,
         update_active_cues: bool,
         now: Timestamp,
-    ) -> HashMap<Uuid, f64> {
+    ) -> HashMap<Uuid, Duration> {
         let mut positions = HashMap::with_capacity(self.synced_data.len());
 
         for (&cue_id, synced) in &self.synced_data {
             let active = self.active_cues.entry(cue_id).or_insert_with(|| ActiveCue {
                 cue_id,
                 position: synced.position,
-                duration: 0.0,
+                duration: Duration::ZERO,
                 status: synced.status,
                 params: StateParam::None,
             });
@@ -452,7 +462,7 @@ impl PlaybackState {
     /// A single cue's interpolated position, without touching stored state.
     /// `None` if `id` isn't synced; also `None` if it's synced but has no
     /// matching `active_cues` entry, which should not normally happen.
-    pub fn get_position(&self, id: Uuid, now: Timestamp) -> Option<f64> {
+    pub fn get_position(&self, id: Uuid, now: Timestamp) -> Option<Duration> {
         let synced = self.synced_data.get(&id)?;
         let active = self.active_cues.get(&id)?;
 
@@ -485,11 +495,20 @@ fn is_in_flight(status: PlaybackStatus) -> bool {
 /// the last synced position as-is.
 /// What of the correction is still to be added to the position, `elapsed`
 /// seconds after its base was taken.
-fn remaining_correction(correction: &Correction, base_at: Timestamp, elapsed: f64) -> f64 {
+fn remaining_correction(
+    correction: &Correction,
+    base_at: Timestamp,
+    elapsed: Duration,
+) -> (Duration, bool) {
     if correction.synced_at == base_at {
-        correction.offset * (1.0 - elapsed / SLEW).clamp(0.0, 1.0)
+        (
+            correction
+                .offset
+                .mul_f64((1.0 - elapsed.div_duration_f64(SLEW)).clamp(0.0, 1.0)),
+            correction.is_ahead,
+        )
     } else {
-        0.0
+        (Duration::ZERO, false)
     }
 }
 
@@ -498,20 +517,24 @@ fn resolve_position(
     active: &ActiveCue,
     correction: Option<&Correction>,
     now: Timestamp,
-) -> f64 {
-    if is_in_flight(synced.status) && active.duration > 0.0 {
-        let elapsed = now
-            .saturating_duration_since(synced.last_synced_at)
-            .as_secs_f64();
-        let remaining = correction.map_or(0.0, |c| {
+) -> Duration {
+    if is_in_flight(synced.status) && !active.duration.is_zero() {
+        let elapsed = now.saturating_duration_since(synced.last_synced_at);
+        let (remaining, is_forward) = correction.map_or((Duration::ZERO, false), |c| {
             remaining_correction(c, synced.last_synced_at, elapsed)
         });
-        let raw = synced.position + elapsed + remaining;
-
-        if matches!(active.params, StateParam::Audio(p) if p.repeating) {
-            raw.rem_euclid(active.duration)
+        let raw = if is_forward {
+            synced.position + elapsed + remaining
         } else {
-            raw.clamp(0.0, active.duration)
+            (synced.position + elapsed).saturating_sub(remaining)
+        };
+
+        if matches!(active.params, StateParam::Audio(p) if p.repeating)
+            && !active.duration.is_zero()
+        {
+            Duration::from_nanos_u128(raw.as_nanos().rem_euclid(active.duration.as_nanos()))
+        } else {
+            raw.min(active.duration)
         }
     } else {
         synced.position
@@ -524,9 +547,13 @@ mod tests {
     use crate::controller::state::AudioStateParam;
     use std::time::Duration;
 
-    fn synced(position: f64, status: PlaybackStatus, last_synced_at: Timestamp) -> SyncedCue {
+    const fn ms(s: u64) -> Duration {
+        Duration::from_millis(s)
+    }
+
+    fn synced(position: u64, status: PlaybackStatus, last_synced_at: Timestamp) -> SyncedCue {
         SyncedCue {
-            position,
+            position: Duration::from_millis(position),
             status,
             last_synced_at,
         }
@@ -534,15 +561,15 @@ mod tests {
 
     fn active(
         cue_id: Uuid,
-        position: f64,
-        duration: f64,
+        position: u64,
+        duration: u64,
         status: PlaybackStatus,
         params: StateParam,
     ) -> ActiveCue {
         ActiveCue {
             cue_id,
-            position,
-            duration,
+            position: Duration::from_millis(position),
+            duration: Duration::from_millis(duration),
             status,
             params,
         }
@@ -555,14 +582,14 @@ mod tests {
         let mut state = PlaybackState::new();
         state
             .synced_data
-            .insert(id, synced(5.0, PlaybackStatus::Paused, t0));
+            .insert(id, synced(5000, PlaybackStatus::Paused, t0));
         state.active_cues.insert(
             id,
-            active(id, 5.0, 10.0, PlaybackStatus::Paused, StateParam::None),
+            active(id, 5000, 10000, PlaybackStatus::Paused, StateParam::None),
         );
 
         let later = t0 + Duration::from_secs(3);
-        assert_eq!(state.get_position(id, later), Some(5.0));
+        assert_eq!(state.get_position(id, later), Some(ms(5000)));
     }
 
     #[test]
@@ -572,14 +599,14 @@ mod tests {
         let mut state = PlaybackState::new();
         state
             .synced_data
-            .insert(id, synced(2.0, PlaybackStatus::Playing, t0));
+            .insert(id, synced(2000, PlaybackStatus::Playing, t0));
         state.active_cues.insert(
             id,
-            active(id, 2.0, 10.0, PlaybackStatus::Playing, StateParam::None),
+            active(id, 2000, 10000, PlaybackStatus::Playing, StateParam::None),
         );
 
         let later = t0 + Duration::from_secs(1);
-        assert_eq!(state.get_position(id, later), Some(3.0));
+        assert_eq!(state.get_position(id, later), Some(ms(3000)));
     }
 
     #[test]
@@ -589,14 +616,14 @@ mod tests {
         let mut state = PlaybackState::new();
         state
             .synced_data
-            .insert(id, synced(9.5, PlaybackStatus::Playing, t0));
+            .insert(id, synced(9500, PlaybackStatus::Playing, t0));
         state.active_cues.insert(
             id,
-            active(id, 9.5, 10.0, PlaybackStatus::Playing, StateParam::None),
+            active(id, 9500, 1000, PlaybackStatus::Playing, StateParam::None),
         );
 
         let later = t0 + Duration::from_secs(5);
-        assert_eq!(state.get_position(id, later), Some(10.0));
+        assert_eq!(state.get_position(id, later), Some(ms(1000)));
     }
 
     #[test]
@@ -606,13 +633,13 @@ mod tests {
         let mut state = PlaybackState::new();
         state
             .synced_data
-            .insert(id, synced(9.0, PlaybackStatus::Playing, t0));
+            .insert(id, synced(9000, PlaybackStatus::Playing, t0));
         state.active_cues.insert(
             id,
             active(
                 id,
-                9.0,
-                10.0,
+                9000,
+                10000,
                 PlaybackStatus::Playing,
                 StateParam::Audio(AudioStateParam {
                     repeating: true,
@@ -623,7 +650,7 @@ mod tests {
 
         // 9.0 + 3.0 elapsed = 12.0, wraps to 2.0 over a 10.0 duration.
         let later = t0 + Duration::from_secs(3);
-        assert_eq!(state.get_position(id, later), Some(2.0));
+        assert_eq!(state.get_position(id, later), Some(ms(2000)));
     }
 
     #[test]
@@ -632,18 +659,18 @@ mod tests {
         let t0 = Timestamp::ZERO;
         let mut state = PlaybackState::new();
         let sync = SyncData {
-            latency: 0.2,
+            latency: ms(200),
             cues: vec![active(
                 id,
-                0.0,
-                10.0,
+                0,
+                10000,
                 PlaybackStatus::Playing,
                 StateParam::None,
             )],
         };
         state.handle_sync_event(&sync, t0);
 
-        assert_eq!(state.get_position(id, t0), Some(0.1));
+        assert_eq!(state.get_position(id, t0), Some(ms(100)));
     }
 
     #[test]
@@ -653,14 +680,14 @@ mod tests {
         let mut state = PlaybackState::new();
         state
             .synced_data
-            .insert(id, synced(1.0, PlaybackStatus::Playing, t0));
+            .insert(id, synced(1000, PlaybackStatus::Playing, t0));
         state.active_cues.insert(
             id,
-            active(id, 1.0, 0.0, PlaybackStatus::Playing, StateParam::None),
+            active(id, 1000, 0, PlaybackStatus::Playing, StateParam::None),
         );
 
         let later = t0 + Duration::from_secs(5);
-        assert_eq!(state.get_position(id, later), Some(1.0));
+        assert_eq!(state.get_position(id, later), Some(ms(1000)));
     }
 
     #[test]
@@ -676,11 +703,11 @@ mod tests {
         let mut state = PlaybackState::new();
         state
             .synced_data
-            .insert(id, synced(4.0, PlaybackStatus::Paused, t0));
+            .insert(id, synced(4000, PlaybackStatus::Paused, t0));
 
         let positions = state.calculate_position(true, t0);
 
-        assert_eq!(positions.get(&id), Some(&4.0));
+        assert_eq!(positions.get(&id), Some(&ms(4000)));
         assert!(state.active_cues.contains_key(&id));
     }
 
@@ -691,16 +718,16 @@ mod tests {
         let mut state = PlaybackState::new();
         state
             .synced_data
-            .insert(id, synced(2.0, PlaybackStatus::Playing, t0));
+            .insert(id, synced(2000, PlaybackStatus::Playing, t0));
         state.active_cues.insert(
             id,
-            active(id, 2.0, 10.0, PlaybackStatus::Playing, StateParam::None),
+            active(id, 2000, 10000, PlaybackStatus::Playing, StateParam::None),
         );
 
         let later = t0 + Duration::from_secs(1);
         state.calculate_position(true, later);
 
-        assert_eq!(state.active_cues[&id].position, 3.0);
+        assert_eq!(state.active_cues[&id].position, ms(3000));
     }
 
     #[test]
@@ -710,16 +737,16 @@ mod tests {
         let mut state = PlaybackState::new();
         state
             .synced_data
-            .insert(id, synced(2.0, PlaybackStatus::Playing, t0));
+            .insert(id, synced(2000, PlaybackStatus::Playing, t0));
         state.active_cues.insert(
             id,
-            active(id, 2.0, 10.0, PlaybackStatus::Playing, StateParam::None),
+            active(id, 2000, 10000, PlaybackStatus::Playing, StateParam::None),
         );
 
         let later = t0 + Duration::from_secs(1);
         state.calculate_position(false, later);
 
-        assert_eq!(state.active_cues[&id].position, 2.0);
+        assert_eq!(state.active_cues[&id].position, ms(2000));
     }
 
     #[test]
@@ -729,27 +756,23 @@ mod tests {
         let mut state = PlaybackState::new();
         state
             .synced_data
-            .insert(Uuid::new_v4(), synced(1.0, PlaybackStatus::Playing, t0));
+            .insert(Uuid::new_v4(), synced(1000, PlaybackStatus::Playing, t0));
 
         let mut show_state = ShowState::new();
         show_state.active_cues.insert(
             id,
-            active(id, 7.0, 20.0, PlaybackStatus::Paused, StateParam::None),
+            active(id, 7000, 20000, PlaybackStatus::Paused, StateParam::None),
         );
 
         state.update(&show_state, t0);
 
         assert_eq!(state.synced_data.len(), 1);
         assert!(state.synced_data.contains_key(&id));
-        assert_eq!(state.synced_data[&id].position, 7.0);
-    }
-
-    fn close(a: f64, b: f64) -> bool {
-        (a - b).abs() < 1e-9
+        assert_eq!(state.synced_data[&id].position, ms(7000));
     }
 
     /// A state with one cue playing from `position` at `t0`.
-    fn playing(id: Uuid, position: f64, t0: Timestamp) -> PlaybackState {
+    fn playing(id: Uuid, position: u64, t0: Timestamp) -> PlaybackState {
         let mut state = PlaybackState::new();
         state
             .synced_data
@@ -759,7 +782,7 @@ mod tests {
             active(
                 id,
                 position,
-                10.0,
+                10000,
                 PlaybackStatus::Playing,
                 StateParam::None,
             ),
@@ -768,50 +791,87 @@ mod tests {
     }
 
     fn sync_of(cues: Vec<ActiveCue>) -> SyncData {
-        SyncData { latency: 0.0, cues }
+        SyncData {
+            latency: Duration::ZERO,
+            cues,
+        }
     }
 
     #[test]
     fn a_resync_is_planned_by_the_size_of_the_difference() {
-        assert_eq!(plan_resync(3.0, 3.1, 10.0, false), Resync::Keep);
-        assert_eq!(plan_resync(3.0, 2.9, 10.0, false), Resync::Keep);
         assert_eq!(
-            plan_resync(3.0, 3.5, 10.0, false),
-            Resync::Slew { offset: -0.5 }
+            plan_resync(ms(3000), ms(3100), ms(10000), false),
+            Resync::Keep
         );
-        assert_eq!(plan_resync(3.0, 4.0, 10.0, false), Resync::Snap);
-        assert_eq!(plan_resync(3.0, 1.0, 10.0, false), Resync::Snap);
+        assert_eq!(
+            plan_resync(ms(3000), ms(2900), ms(10000), false),
+            Resync::Keep
+        );
+        assert_eq!(
+            plan_resync(ms(3000), ms(3500), ms(10000), false),
+            Resync::Slew {
+                offset: ms(500),
+                is_ahead: false
+            }
+        );
+        assert_eq!(
+            plan_resync(ms(3000), ms(4000), ms(10000), false),
+            Resync::Snap
+        );
+        assert_eq!(
+            plan_resync(ms(3000), ms(1000), ms(10000), false),
+            Resync::Snap
+        );
+        assert_eq!(
+            plan_resync(ms(3000), ms(2500), ms(10000), false),
+            Resync::Slew {
+                offset: ms(500),
+                is_ahead: true
+            }
+        );
     }
 
     #[test]
     fn a_repeating_cue_is_compared_the_short_way_around() {
         // 9.9 shown, the host at 0.1 of a 10.0 loop: 0.2 apart, not 9.8.
-        let res = plan_resync(9.9, 0.1, 10.0, true);
+        let res = plan_resync(ms(9900), ms(100), ms(10000), true);
         assert!(
-            matches!(res, Resync::Slew { offset } if (offset - (-0.2)).abs() < 1e-12),
-            "expected Slew {{ offset: -0.2 }}, got {res:?}"
+            matches!(res, Resync::Slew { offset, is_ahead: false } if offset == ms(200)),
+            "expected Slew {{ offset: 200ms, is_ahead: false }}, got {res:?}"
         );
 
         // Not repeating, the same numbers are far apart.
-        assert_eq!(plan_resync(9.9, 0.1, 10.0, false), Resync::Snap);
+        assert_eq!(
+            plan_resync(ms(9900), ms(100), ms(10000), false),
+            Resync::Snap
+        );
+
+        // The other way across the end of the loop.
+        assert_eq!(
+            plan_resync(ms(100), ms(9900), ms(10000), true),
+            Resync::Slew {
+                offset: ms(200),
+                is_ahead: true
+            }
+        );
     }
 
     #[test]
     fn a_sync_makes_the_active_cues_what_the_host_has() {
         let (gone, kept, new) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let t0 = Timestamp::ZERO;
-        let mut state = playing(gone, 1.0, t0);
+        let mut state = playing(gone, 1000, t0);
         state
             .synced_data
-            .insert(kept, synced(2.0, PlaybackStatus::Playing, t0));
+            .insert(kept, synced(2000, PlaybackStatus::Playing, t0));
         state.active_cues.insert(
             kept,
-            active(kept, 2.0, 10.0, PlaybackStatus::Playing, StateParam::None),
+            active(kept, 2000, 10000, PlaybackStatus::Playing, StateParam::None),
         );
 
         let sync = sync_of(vec![
-            active(kept, 2.0, 10.0, PlaybackStatus::Paused, StateParam::None),
-            active(new, 4.0, 8.0, PlaybackStatus::Loaded, StateParam::None),
+            active(kept, 2000, 10000, PlaybackStatus::Paused, StateParam::None),
+            active(new, 4000, 8000, PlaybackStatus::Loaded, StateParam::None),
         ]);
         state.handle_sync_event(&sync, t0);
 
@@ -819,8 +879,8 @@ mod tests {
         assert!(!state.synced_data.contains_key(&gone));
         assert_eq!(state.active_cues[&kept].status, PlaybackStatus::Paused);
         assert_eq!(state.synced_data[&kept].status, PlaybackStatus::Paused);
-        assert_eq!(state.active_cues[&new].duration, 8.0);
-        assert_eq!(state.synced_data[&new].position, 4.0);
+        assert_eq!(state.active_cues[&new].duration, ms(8000));
+        assert_eq!(state.synced_data[&new].position, ms(4000));
     }
 
     #[test]
@@ -828,84 +888,84 @@ mod tests {
         let mut state = PlaybackState::new();
         state.handle_sync_event(
             &SyncData {
-                latency: 0.3,
+                latency: ms(300),
                 cues: Vec::new(),
             },
             Timestamp::ZERO,
         );
-        assert_eq!(state.latency, 0.3);
+        assert_eq!(state.latency, ms(300));
     }
 
     #[test]
     fn a_close_sync_leaves_the_position_shown_alone() {
         let id = Uuid::new_v4();
         let t0 = Timestamp::ZERO;
-        let mut state = playing(id, 2.0, t0);
+        let mut state = playing(id, 2000, t0);
         let t1 = t0 + Duration::from_secs(1);
 
         // 3.0 is shown; the host says 3.05.
         let sync = sync_of(vec![active(
             id,
-            3.05,
-            10.0,
+            3050,
+            10000,
             PlaybackStatus::Playing,
             StateParam::None,
         )]);
         state.handle_sync_event(&sync, t1);
 
-        assert!(close(state.get_position(id, t1).unwrap(), 3.0));
-        assert!(close(
+        assert_eq!(state.get_position(id, t1).unwrap(), ms(3000));
+        assert_eq!(
             state.get_position(id, t1 + Duration::from_secs(1)).unwrap(),
-            4.0
-        ));
+            ms(4000),
+        );
     }
 
     #[test]
     fn a_middling_difference_fades_out_without_going_back() {
         let id = Uuid::new_v4();
         let t0 = Timestamp::ZERO;
-        let mut state = playing(id, 2.0, t0);
-        let t1 = t0 + Duration::from_secs(1);
+        let mut state = playing(id, 2000, t0);
+        let t1 = t0 + ms(1000);
 
         // 3.0 is shown; the host says 3.5.
         let sync = sync_of(vec![active(
             id,
-            3.5,
-            10.0,
+            3500,
+            10000,
             PlaybackStatus::Playing,
             StateParam::None,
         )]);
         state.handle_sync_event(&sync, t1);
 
         // What was shown does not jump.
-        assert!(close(state.get_position(id, t1).unwrap(), 3.0));
+        assert_eq!(state.get_position(id, t1).unwrap(), ms(3000));
         // Half-way through the fade: 3.5 + 1.0 elapsed - 0.5 * 0.5.
-        let half = state.get_position(id, t1 + Duration::from_secs(1)).unwrap();
-        assert!(close(half, 4.25));
+        let half = state.get_position(id, t1 + ms(1000)).unwrap();
+        assert_eq!(half, ms(4250));
         // After it, the host's position and the time since.
         let after = state.get_position(id, t1 + Duration::from_secs(2)).unwrap();
-        assert!(close(after, 5.5));
+        assert_eq!(after, ms(5500));
         // Never back.
-        assert!(3.0 < half && half < after);
+        assert!(ms(3000) < half && half < after);
     }
 
     #[test]
     fn a_big_difference_is_taken_at_once() {
         let id = Uuid::new_v4();
         let t0 = Timestamp::ZERO;
-        let mut state = playing(id, 2.0, t0);
+        let mut state = playing(id, 2000, t0);
         let t1 = t0 + Duration::from_secs(1);
 
         let sync = sync_of(vec![active(
             id,
-            6.0,
-            10.0,
+            6000,
+            10000,
             PlaybackStatus::Playing,
             StateParam::None,
         )]);
         state.handle_sync_event(&sync, t1);
 
-        assert!(close(state.get_position(id, t1).unwrap(), 6.0));
+        assert_eq!(state.get_position(id, t1).unwrap(), ms(6000));
         assert!(state.corrections.is_empty());
     }
 
@@ -913,12 +973,12 @@ mod tests {
     fn a_new_base_cancels_what_was_left_of_a_fade() {
         let id = Uuid::new_v4();
         let t0 = Timestamp::ZERO;
-        let mut state = playing(id, 2.0, t0);
+        let mut state = playing(id, 2000, t0);
         let t1 = t0 + Duration::from_secs(1);
         let sync = sync_of(vec![active(
             id,
-            3.5,
-            10.0,
+            3500,
+            10000,
             PlaybackStatus::Playing,
             StateParam::None,
         )]);
@@ -929,12 +989,12 @@ mod tests {
         state.handle_cue_state_event(
             &CueStatusEventParam::Seeked {
                 cue_id: id,
-                position: 8.0,
+                position: ms(8000),
             },
             t2,
         );
 
-        assert!(close(state.get_position(id, t2).unwrap(), 8.0));
+        assert_eq!(state.get_position(id, t2).unwrap(), ms(8000));
     }
 
     fn audio(repeating: bool) -> StateParam {
@@ -949,43 +1009,12 @@ mod tests {
         let mut state = PlaybackState::new();
         state
             .synced_data
-            .insert(id, synced(1.0, PlaybackStatus::Playing, t0));
+            .insert(id, synced(1000, PlaybackStatus::Playing, t0));
         state.active_cues.insert(
             id,
-            active(id, 1.0, 10.0, PlaybackStatus::Playing, audio(true)),
+            active(id, 1000, 10000, PlaybackStatus::Playing, audio(true)),
         );
         state
-    }
-
-    #[test]
-    fn turning_repeat_off_keeps_the_position_shown_and_ends_at_the_end() {
-        let id = Uuid::new_v4();
-        let t0 = Timestamp::ZERO;
-        let mut state = repeating_from_one(id, t0);
-
-        // 1.0 + 21 s, wrapped over 10 s: 2.0.
-        let t1 = t0 + Duration::from_secs(21);
-        assert!(close(state.get_position(id, t1).unwrap(), 2.0));
-
-        state.handle_cue_state_event(
-            &CueStatusEventParam::StateParamUpdated {
-                cue_id: id,
-                params: audio(false),
-            },
-            t1,
-        );
-        assert!(close(state.get_position(id, t1).unwrap(), 2.0));
-        assert!(close(
-            state.get_position(id, t1 + Duration::from_secs(2)).unwrap(),
-            4.0
-        ));
-        // It runs on to the end and stays there.
-        assert!(close(
-            state
-                .get_position(id, t1 + Duration::from_secs(20))
-                .unwrap(),
-            10.0
-        ));
     }
 
     #[test]
@@ -993,18 +1022,19 @@ mod tests {
         let id = Uuid::new_v4();
         let t0 = Timestamp::ZERO;
         let mut state = repeating_from_one(id, t0);
-        state.synced_data.get_mut(&id).unwrap().position = 9.0;
+        state.synced_data.get_mut(&id).unwrap().position = ms(9000);
         state.corrections.insert(
             id,
             Correction {
-                offset: 1.6,
+                offset: ms(1600),
+                is_ahead: true,
                 synced_at: t0,
             },
         );
 
         // Half a second in, 1.2 of the 1.6 is left: 9.5 + 1.2 wraps to 0.7.
-        let t1 = t0 + Duration::from_millis(500);
-        assert!(close(state.get_position(id, t1).unwrap(), 0.7));
+        let t1 = t0 + ms(500);
+        assert_eq!(state.get_position(id, t1).unwrap(), ms(700));
 
         state.handle_cue_state_event(
             &CueStatusEventParam::StateParamUpdated {
@@ -1013,29 +1043,27 @@ mod tests {
             },
             t1,
         );
-        assert!(close(state.get_position(id, t1).unwrap(), 0.7));
-        // A second in, 0.8 is left: the fade goes on as it was.
-        let t2 = t0 + Duration::from_secs(1);
-        assert!(close(state.get_position(id, t2).unwrap(), 0.8));
+        assert_eq!(state.get_position(id, t1).unwrap(), ms(700));
+        assert_eq!(state.get_position(id, t1 + ms(500)).unwrap(), ms(1200));
     }
 
     #[test]
-    fn turning_repeat_off_does_not_disturb_a_fade() {
+    fn turning_repeat_off_drops_a_fade_without_moving() {
         let id = Uuid::new_v4();
         let t0 = Timestamp::ZERO;
         let mut state = repeating_from_one(id, t0);
         state.corrections.insert(
             id,
             Correction {
-                offset: -0.5,
+                offset: ms(500),
+                is_ahead: false,
                 synced_at: t0,
             },
         );
 
         // A second in, half of the fade (SLEW is 2 s) is left: -0.25.
         let t1 = t0 + Duration::from_secs(1);
-        let before = state.get_position(id, t1).unwrap();
-        assert!(close(before, 1.0 + 1.0 - 0.25));
+        assert_eq!(state.get_position(id, t1).unwrap(), ms(1750));
 
         state.handle_cue_state_event(
             &CueStatusEventParam::StateParamUpdated {
@@ -1044,13 +1072,9 @@ mod tests {
             },
             t1,
         );
-        assert!(close(state.get_position(id, t1).unwrap(), before));
-        // The fade goes on as it was: 1.5 s in, a quarter (-0.125) is left.
-        let t2 = t1 + Duration::from_millis(500);
-        assert!(close(
-            state.get_position(id, t2).unwrap(),
-            1.0 + 1.5 - 0.125
-        ));
+        assert!(state.corrections.is_empty());
+        assert_eq!(state.get_position(id, t1).unwrap(), ms(1750));
+        assert_eq!(state.get_position(id, t1 + ms(500)).unwrap(), ms(2250));
     }
 
     #[test]
@@ -1072,7 +1096,7 @@ mod tests {
         );
 
         assert_eq!(state.synced_data[&id].last_synced_at, t0);
-        assert_eq!(state.synced_data[&id].position, 1.0);
+        assert_eq!(state.synced_data[&id].position, ms(1000));
     }
 
     #[test]
@@ -1084,27 +1108,27 @@ mod tests {
         // first sync: position=3.0, RTT=400ms -> display: 3.200
         state.handle_sync_event(
             &SyncData {
-                latency: 0.400,
+                latency: ms(400),
                 cues: vec![active(
                     id,
-                    3.0,
-                    10.0,
+                    3000,
+                    10000,
                     PlaybackStatus::Playing,
                     StateParam::None,
                 )],
             },
             t0,
         );
-        assert!(close(state.get_position(id, t0).unwrap(), 3.200));
+        assert_eq!(state.get_position(id, t0).unwrap(), ms(3200));
 
         // second sync: position=3.0, RTT=324ms -> target=3.162 (diff=-0.038 < DEADBAND -> Keep)
         state.handle_sync_event(
             &SyncData {
-                latency: 0.324,
+                latency: ms(324),
                 cues: vec![active(
                     id,
-                    3.0,
-                    10.0,
+                    3000,
+                    10000,
                     PlaybackStatus::Playing,
                     StateParam::None,
                 )],
@@ -1112,12 +1136,12 @@ mod tests {
             t0,
         );
 
-        assert_eq!(state.latency, 0.324);
-        assert!(close(state.get_position(id, t0).unwrap(), 3.200));
-        assert!(close(
+        assert_eq!(state.latency, ms(324));
+        assert_eq!(state.get_position(id, t0).unwrap(), ms(3200));
+        assert_eq!(
             state.get_position(id, t0 + Duration::from_secs(1)).unwrap(),
-            4.200
-        ));
+            ms(4200)
+        );
     }
 
     #[test]
@@ -1125,84 +1149,78 @@ mod tests {
         let id = Uuid::new_v4();
         let t0 = Timestamp::ZERO;
         let mut state = PlaybackState::new();
-        state.latency = 0.2;
+        state.latency = ms(200);
 
         // PreWaitStarted
         state.handle_cue_state_event(
             &CueStatusEventParam::PreWaitStarted {
                 cue_id: id,
-                duration: 0.0,
+                duration: ms(0),
             },
             t0,
         );
-        assert_eq!(state.get_position(id, t0), Some(0.0));
-        assert_eq!(state.active_cues[&id].position, 0.0);
+        assert_eq!(state.get_position(id, t0), Some(ms(0)));
+        assert_eq!(state.active_cues[&id].position, ms(0));
 
         // Started
         state.handle_cue_state_event(
             &CueStatusEventParam::Started {
                 cue_id: id,
-                position: 0.0,
-                duration: 0.0,
+                position: ms(0),
+                duration: ms(0),
                 params: StateParam::None,
             },
             t0,
         );
-        assert_eq!(state.get_position(id, t0), Some(0.0));
-        assert_eq!(state.active_cues[&id].position, 0.0);
+        assert_eq!(state.get_position(id, t0), Some(ms(0)));
+        assert_eq!(state.active_cues[&id].position, ms(0));
 
         // Seeked
         state.handle_cue_state_event(
             &CueStatusEventParam::Seeked {
                 cue_id: id,
-                position: 0.0,
+                position: ms(0),
             },
             t0,
         );
-        assert_eq!(state.get_position(id, t0), Some(0.0));
-        assert_eq!(state.active_cues[&id].position, 0.0);
+        assert_eq!(state.get_position(id, t0), Some(ms(0)));
+        assert_eq!(state.active_cues[&id].position, ms(0));
 
         // PreWaitPaused -> PreWaitResumed
         state.handle_cue_state_event(
             &CueStatusEventParam::PreWaitPaused {
                 cue_id: id,
-                position: 0.0,
+                position: ms(0),
             },
             t0,
         );
         state.handle_cue_state_event(&CueStatusEventParam::PreWaitResumed { cue_id: id }, t0);
-        assert_eq!(state.get_position(id, t0), Some(0.0));
-        assert_eq!(state.active_cues[&id].position, 0.0);
+        assert_eq!(state.get_position(id, t0), Some(ms(0)));
+        assert_eq!(state.active_cues[&id].position, ms(0));
 
         // Paused -> Resumed
         state.handle_cue_state_event(
             &CueStatusEventParam::Paused {
                 cue_id: id,
-                position: 0.0,
+                position: ms(0),
             },
             t0,
         );
         state.handle_cue_state_event(&CueStatusEventParam::Resumed { cue_id: id }, t0);
-        assert_eq!(state.get_position(id, t0), Some(0.0));
-        assert_eq!(state.active_cues[&id].position, 0.0);
+        assert_eq!(state.get_position(id, t0), Some(ms(0)));
+        assert_eq!(state.active_cues[&id].position, ms(0));
 
         // Keep 0.0 after next sync
         state.handle_sync_event(
             &SyncData {
-                latency: 0.2,
-                cues: vec![active(
-                    id,
-                    0.0,
-                    0.0,
-                    PlaybackStatus::Playing,
-                    StateParam::None,
-                )],
+                latency: ms(200),
+                cues: vec![active(id, 0, 0, PlaybackStatus::Playing, StateParam::None)],
             },
             t0 + Duration::from_secs(1),
         );
         assert_eq!(
             state.get_position(id, t0 + Duration::from_secs(1)),
-            Some(0.0)
+            Some(ms(0))
         );
     }
 }

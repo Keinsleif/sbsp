@@ -3,6 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::model::cue::audio::Decibels;
+
+const DEFAULT_LUFS: Decibels = Decibels::new(-14.0).unwrap();
+
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ShowSettings {
@@ -40,14 +44,14 @@ pub enum CursorAdvanceTrigger {
 #[serde(rename_all = "camelCase", default)]
 pub struct ShowAudioSettings {
     pub mono_output: bool,
-    pub lufs_target: f64,
+    pub lufs_target: Decibels,
 }
 
 impl Default for ShowAudioSettings {
     fn default() -> Self {
         Self {
             mono_output: false,
-            lufs_target: -14.0,
+            lufs_target: DEFAULT_LUFS,
         }
     }
 }

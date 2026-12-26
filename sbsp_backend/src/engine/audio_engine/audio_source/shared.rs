@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::{
+    sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
+    time::Duration,
+};
 
 use super::AudioPlaybackState;
 
@@ -36,13 +39,14 @@ impl AudioSourceShared {
     }
 
     #[inline]
-    pub fn load_position(&self) -> f64 {
-        f64::from_bits(self.position.load(Ordering::Acquire))
+    pub fn load_position(&self) -> Duration {
+        Duration::from_nanos(self.position.load(Ordering::Acquire))
     }
 
     #[inline]
-    pub fn store_position(&self, position: f64) {
-        self.position.store(position.to_bits(), Ordering::Release);
+    pub fn store_position(&self, position: Duration) {
+        let nanos = u64::try_from(position.as_nanos()).unwrap_or(u64::MAX);
+        self.position.store(nanos, Ordering::Release);
     }
 
     #[inline]

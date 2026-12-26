@@ -366,7 +366,10 @@ impl ShowModelHandle {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, atomic::AtomicBool};
+    use std::{
+        sync::{Arc, atomic::AtomicBool},
+        time::Duration,
+    };
 
     use tokio::sync::{RwLock, mpsc};
 
@@ -381,6 +384,10 @@ mod tests {
         },
     };
 
+    const fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
+    }
+
     #[tokio::test]
     async fn get_next_cue_root() {
         let mut model = ShowModel::default();
@@ -390,12 +397,12 @@ mod tests {
             name: None,
             notes: "".into(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
             parent_id: None,
-            params: CueParam::Wait(WaitCueParam { duration: 5.0 }),
+            params: CueParam::Wait(WaitCueParam { duration: secs(5) }),
         };
         let next_cue = Cue {
             id: uuid::Uuid::new_v4(),
@@ -403,12 +410,12 @@ mod tests {
             name: None,
             notes: "".into(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
             parent_id: None,
-            params: CueParam::Wait(WaitCueParam { duration: 5.0 }),
+            params: CueParam::Wait(WaitCueParam { duration: secs(5) }),
         };
         let current_id = current_cue.id;
         let next_id = next_cue.id;
@@ -443,12 +450,12 @@ mod tests {
             name: None,
             notes: "".into(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
             parent_id: Some(group_id),
-            params: CueParam::Wait(WaitCueParam { duration: 5.0 }),
+            params: CueParam::Wait(WaitCueParam { duration: secs(5) }),
         };
 
         let next_cue = Cue {
@@ -457,12 +464,12 @@ mod tests {
             name: None,
             notes: "".into(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
             parent_id: Some(group_id),
-            params: CueParam::Wait(WaitCueParam { duration: 5.0 }),
+            params: CueParam::Wait(WaitCueParam { duration: secs(5) }),
         };
         let current_id = current_cue.id;
         let next_id = next_cue.id;
@@ -473,7 +480,7 @@ mod tests {
             name: None,
             notes: "".into(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -518,12 +525,12 @@ mod tests {
             name: None,
             notes: "".into(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
             parent_id: Some(group_id),
-            params: CueParam::Wait(WaitCueParam { duration: 5.0 }),
+            params: CueParam::Wait(WaitCueParam { duration: secs(5) }),
         };
 
         let next_cue = Cue {
@@ -532,12 +539,12 @@ mod tests {
             name: None,
             notes: "".into(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
             parent_id: None,
-            params: CueParam::Wait(WaitCueParam { duration: 5.0 }),
+            params: CueParam::Wait(WaitCueParam { duration: secs(5) }),
         };
         let current_id = current_cue.id;
         let next_id = next_cue.id;
@@ -548,7 +555,7 @@ mod tests {
             name: None,
             notes: "".into(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -595,12 +602,12 @@ mod tests {
             name: None,
             notes: "".into(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
             parent_id: Some(group1_id),
-            params: CueParam::Wait(WaitCueParam { duration: 5.0 }),
+            params: CueParam::Wait(WaitCueParam { duration: secs(5) }),
         };
 
         let next_cue = Cue {
@@ -609,12 +616,12 @@ mod tests {
             name: None,
             notes: "".into(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
             parent_id: None,
-            params: CueParam::Wait(WaitCueParam { duration: 5.0 }),
+            params: CueParam::Wait(WaitCueParam { duration: secs(5) }),
         };
         let current_id = current_cue.id;
         let next_id = next_cue.id;
@@ -625,7 +632,7 @@ mod tests {
             name: None,
             notes: "".into(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -644,7 +651,7 @@ mod tests {
             name: None,
             notes: "".into(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,

@@ -10,7 +10,7 @@ use std::{
         Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use ebur128::EbuR128;
@@ -605,9 +605,8 @@ impl AssetProcessor {
     }
 }
 
-fn calc_secs_from_timebase((base, spans): (symphonia::core::units::TimeBase, u64)) -> f64 {
-    let t = base.calc_time(spans);
-    t.seconds as f64 + t.frac
+fn calc_secs_from_timebase((base, spans): (symphonia::core::units::TimeBase, u64)) -> Duration {
+    base.calc_time(spans).into()
 }
 
 fn ignore_end_of_stream_error(

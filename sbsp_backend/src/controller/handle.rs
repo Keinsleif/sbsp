@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
+use std::time::Duration;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::action::CueAction;
+use crate::{action::CueAction, controller::command::SeekByDirection};
 
 use super::ControllerCommand;
 
@@ -62,16 +63,21 @@ impl CueControllerHandle {
         Ok(())
     }
 
-    pub async fn seek_to(&self, uuid: Uuid, position: f64) -> anyhow::Result<()> {
+    pub async fn seek_to(&self, uuid: Uuid, position: Duration) -> anyhow::Result<()> {
         self.command_tx
             .send(ControllerCommand::SeekTo(uuid, position))
             .await?;
         Ok(())
     }
 
-    pub async fn seek_by(&self, uuid: Uuid, amount: f64) -> anyhow::Result<()> {
+    pub async fn seek_by(
+        &self,
+        uuid: Uuid,
+        amount: Duration,
+        direction: SeekByDirection,
+    ) -> anyhow::Result<()> {
         self.command_tx
-            .send(ControllerCommand::SeekBy(uuid, amount))
+            .send(ControllerCommand::SeekBy(uuid, amount, direction))
             .await?;
         Ok(())
     }

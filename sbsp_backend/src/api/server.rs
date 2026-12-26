@@ -291,7 +291,7 @@ fn decode_command(message: &Message) -> Option<WsCommand> {
 
 async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     let base_time = Instant::now();
-    let mut latency = 0.0;
+    let mut latency = Duration::ZERO;
     // When the last frame of any kind came from the client.
     let mut last_received;
     let mut shutdown_rx = state.shutdown_tx.subscribe();
@@ -704,8 +704,8 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                         if let Ok(time_bytes) = bytes.to_vec().try_into() {
                             let start = Duration::from_secs_f64(f64::from_le_bytes(time_bytes));
                             let now = base_time.elapsed();
-                            let current_latency = (now - start).as_secs_f64();
-                            latency = (SMOOTH_FACTOR * current_latency) + ((1.0 - SMOOTH_FACTOR) * latency);
+                            let current_latency = now - start;
+                            latency = (current_latency.mul_f64(SMOOTH_FACTOR)) + (latency.mul_f64(1.0 - SMOOTH_FACTOR));
                         }
                     }
                     Message::Close(_) => {

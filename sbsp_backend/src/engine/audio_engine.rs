@@ -84,8 +84,8 @@ impl OutputFallbackInfo {
 #[derive(Debug, Clone, PartialEq)]
 struct LastStatus {
     state: AudioPlaybackState,
-    position: f64,
-    duration: f64,
+    position: Duration,
+    duration: Duration,
 }
 
 struct PlayingSound {
@@ -292,7 +292,7 @@ impl AudioEngine {
                         AudioCommand::SoftStop { id } => self.handle_stop(id, false).await,
                         AudioCommand::HardStop { id } => self.handle_stop(id, true).await,
                         AudioCommand::SeekTo { id, position } => self.handle_seek_to(id, position).await,
-                        AudioCommand::SeekBy { id, amount } => self.handle_seek_by(id, amount).await,
+                        AudioCommand::SeekBy { id, amount, is_forward } => self.handle_seek_by(id, amount, is_forward).await,
                         AudioCommand::FadeVolume { id, volume, fade_param, stop_on_complete } => self.handle_fade_volume(id, volume, fade_param, stop_on_complete).await,
                         AudioCommand::PerformAction { id, action } => self.handle_action(id, action).await,
                         AudioCommand::Reconfigure(settings) => {
@@ -425,9 +425,7 @@ impl AudioEngine {
                         )
                     })?;
 
-                duration = audio_source
-                    .total_duration()
-                    .map_or(0.0, |d| d.as_secs_f64());
+                duration = audio_source.total_duration().unwrap_or(Duration::ZERO);
                 mixer.add(audio_source);
             }
             SoundType::Streaming => {
@@ -447,9 +445,7 @@ impl AudioEngine {
                         )
                     })?;
 
-                duration = audio_source
-                    .total_duration()
-                    .map_or(0.0, |d| d.as_secs_f64());
+                duration = audio_source.total_duration().unwrap_or(Duration::ZERO);
                 mixer.add(audio_source);
             }
         }
@@ -458,7 +454,7 @@ impl AudioEngine {
             "LOAD: id={}, file={}, duration={}",
             id,
             data.filepath.display(),
-            duration
+            duration.as_secs_f64(),
         );
 
         self.event_tx
@@ -557,7 +553,7 @@ impl AudioEngine {
         }
     }
 
-    async fn handle_seek_to(&mut self, id: Uuid, position: f64) -> Result<()> {
+    async fn handle_seek_to(&mut self, id: Uuid, position: Duration) -> Result<()> {
         if let Some(playing_sound) = self.playing_sounds.get_mut(&id) {
             match playing_sound.handle.seek_to(position).await {
                 Ok(seeked_position) => {
@@ -589,9 +585,9 @@ impl AudioEngine {
         }
     }
 
-    async fn handle_seek_by(&mut self, id: Uuid, amount: f64) -> Result<()> {
+    async fn handle_seek_by(&mut self, id: Uuid, amount: Duration, is_forward: bool) -> Result<()> {
         if let Some(playing_sound) = self.playing_sounds.get_mut(&id) {
-            match playing_sound.handle.seek_by(amount).await {
+            match playing_sound.handle.seek_by(amount, is_forward).await {
                 Ok(seeked_position) => {
                     self.event_tx
                         .send(EngineEvent::Audio(AudioEngineEvent::Seeked {
@@ -604,7 +600,7 @@ impl AudioEngine {
                 Err(e) => Err(anyhow::anyhow!("Failed to perform seek. e={}", e)),
             }
         } else if let Some(loaded_handle) = self.loaded_sounds.get_mut(&id) {
-            match loaded_handle.seek_by(amount).await {
+            match loaded_handle.seek_by(amount, is_forward).await {
                 Ok(seeked_position) => {
                     self.event_tx
                         .send(EngineEvent::Audio(AudioEngineEvent::Seeked {

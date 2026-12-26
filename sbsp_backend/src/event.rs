@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::HashSet, path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -83,16 +83,16 @@ pub enum CueStatusEventParam {
     },
     Loaded {
         cue_id: Uuid,
-        position: f64,
-        duration: f64,
+        position: Duration,
+        duration: Duration,
     },
     PreWaitStarted {
         cue_id: Uuid,
-        duration: f64,
+        duration: Duration,
     },
     PreWaitPaused {
         cue_id: Uuid,
-        position: f64,
+        position: Duration,
     },
     PreWaitResumed {
         cue_id: Uuid,
@@ -102,13 +102,13 @@ pub enum CueStatusEventParam {
     },
     Started {
         cue_id: Uuid,
-        position: f64,
-        duration: f64,
+        position: Duration,
+        duration: Duration,
         params: StateParam,
     },
     Paused {
         cue_id: Uuid,
-        position: f64,
+        position: Duration,
     },
     Resumed {
         cue_id: Uuid,
@@ -121,7 +121,7 @@ pub enum CueStatusEventParam {
     },
     Seeked {
         cue_id: Uuid,
-        position: f64,
+        position: Duration,
     },
     Completed {
         cue_id: Uuid,
@@ -230,7 +230,7 @@ impl From<ExecutorEvent> for Option<BackendEvent> {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncData {
-    pub latency: f64,
+    pub latency: Duration,
     /// Every active cue as the host's state has it.
     pub cues: Vec<ActiveCue>,
 }
@@ -244,11 +244,11 @@ mod tests {
     #[test]
     fn a_sync_carries_the_active_cues_whole() {
         let sync = SyncData {
-            latency: 0.04,
+            latency: Duration::from_millis(40),
             cues: vec![ActiveCue {
                 cue_id: Uuid::new_v4(),
-                position: 12.3,
-                duration: 180.0,
+                position: Duration::from_millis(12_300),
+                duration: Duration::from_secs(180),
                 status: PlaybackStatus::Paused,
                 params: StateParam::None,
             }],

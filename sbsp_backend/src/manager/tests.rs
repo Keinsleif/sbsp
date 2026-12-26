@@ -29,6 +29,10 @@ use super::{
     project::ProjectType,
 };
 
+const fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+
 async fn setup_manager(
     initial_model: Option<ShowModel>,
     project_status: ProjectStatus,
@@ -67,7 +71,7 @@ fn make_audio_cue(id: Uuid, parent_id: Option<Uuid>, number: &str, target: PathB
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: secs(0),
         chain: CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -94,7 +98,7 @@ fn make_group_cue(id: Uuid, parent_id: Option<Uuid>, number: &str, children: Vec
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: secs(0),
         chain: CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -172,7 +176,7 @@ async fn update_cue() {
                         name: Some("test cue".into()),
                         notes: "note".into(),
                         color: CueColor::None,
-                        pre_wait: 0.0,
+                        pre_wait: secs(0),
                         chain: CueChain::DoNotChain,
                         treat_stop_as_completed: false,
                         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -211,7 +215,7 @@ async fn update_cue() {
         name: Some("test cue".into()),
         notes: "note".into(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: secs(0),
         chain: CueChain::DoNotChain,
         treat_stop_as_completed: true,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::Override(
@@ -290,7 +294,7 @@ async fn add_cue() {
         name: Some("test cue".into()),
         notes: "note".into(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: secs(0),
         chain: CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,

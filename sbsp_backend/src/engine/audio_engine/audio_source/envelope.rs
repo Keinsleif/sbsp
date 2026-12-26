@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
+use std::time::Duration;
+
 use crate::model::cue::audio::{Decibels, EnvelopeSegment};
 
 pub struct Envelope {
     segments: Vec<EnvelopeSegment>,
     current_idx: usize,
-    duration: f64,
+    duration: Duration,
 }
 
 impl Envelope {
-    pub fn new(mut segments: Vec<EnvelopeSegment>, duration: f64) -> Self {
+    pub fn new(mut segments: Vec<EnvelopeSegment>, duration: Duration) -> Self {
         segments.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap());
         Self {
             segments,
@@ -20,8 +22,8 @@ impl Envelope {
     }
 
     #[inline]
-    pub fn update(&mut self, pos: f64) -> Decibels {
-        let pos = pos / self.duration;
+    pub fn update(&mut self, pos: Duration) -> Decibels {
+        let pos = pos.div_duration_f64(self.duration);
         let n = self.segments.len();
 
         if n == 0 {
@@ -62,11 +64,11 @@ impl Envelope {
         seg.volume
     }
 
-    pub fn seek(&mut self, pos: f64) {
+    pub fn seek(&mut self, pos: Duration) {
         if self.segments.is_empty() {
             return;
         }
-        let pos = pos / self.duration;
+        let pos = pos.div_duration_f64(self.duration);
 
         self.current_idx = match self
             .segments
@@ -80,6 +82,8 @@ impl Envelope {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use crate::{
         engine::audio_engine::audio_source::envelope::Envelope,
         model::cue::audio::{Decibels, EnvelopeSegment},
@@ -105,19 +109,28 @@ mod tests {
                     volume: Decibels::IDENTITY,
                 },
             ],
-            30.0,
+            Duration::from_secs(30),
         );
 
         // start point
-        assert_eq!(envelope.update(0.0), Decibels::IDENTITY);
+        assert_eq!(envelope.update(Duration::ZERO), Decibels::IDENTITY);
         // on first segment
-        assert_eq!(envelope.update(30.0 * 0.05), Decibels::IDENTITY);
+        assert_eq!(
+            envelope.update(Duration::from_secs_f64(30.0 * 0.05)),
+            Decibels::IDENTITY
+        );
         // between first and second segment
-        assert_eq!(envelope.update(30.0 * 0.2), Decibels::new(-5.0).unwrap());
+        assert_eq!(
+            envelope.update(Duration::from_secs_f64(30.0 * 0.2)),
+            Decibels::new(-5.0).unwrap()
+        );
         // end of second segment
-        assert_eq!(envelope.update(30.0 * 0.5), Decibels::new(-10.0).unwrap());
+        assert_eq!(
+            envelope.update(Duration::from_secs_f64(30.0 * 0.5)),
+            Decibels::new(-10.0).unwrap()
+        );
         // end point
-        assert_eq!(envelope.update(30.0), Decibels::IDENTITY);
+        assert_eq!(envelope.update(Duration::from_secs(30)), Decibels::IDENTITY);
     }
 
     #[test]
@@ -140,16 +153,22 @@ mod tests {
                     volume: Decibels::IDENTITY,
                 },
             ],
-            30.0,
+            Duration::from_secs(30),
         );
 
         // end of second segment
-        assert_eq!(envelope.update(30.0 * 0.5), Decibels::new(-10.0).unwrap());
+        assert_eq!(
+            envelope.update(Duration::from_secs_f64(30.0 * 0.5)),
+            Decibels::new(-10.0).unwrap()
+        );
 
         // seek
-        envelope.seek(30.0 * 0.05);
+        envelope.seek(Duration::from_secs_f64(30.0 * 0.05));
 
         // between first and second segment
-        assert_eq!(envelope.update(30.0 * 0.2), Decibels::new(-5.0).unwrap());
+        assert_eq!(
+            envelope.update(Duration::from_secs_f64(30.0 * 0.2)),
+            Decibels::new(-5.0).unwrap()
+        );
     }
 }

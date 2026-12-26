@@ -79,7 +79,7 @@ pub fn decode_binary<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CodecError>
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, path::PathBuf};
+    use std::{collections::HashMap, path::PathBuf, time::Duration};
 
     use indexmap::IndexMap;
     use uuid::Uuid;
@@ -132,7 +132,7 @@ mod tests {
             name: Some("cue".to_string()),
             notes: String::new(),
             color: CueColor::Blue,
-            pre_wait: 1.5,
+            pre_wait: Duration::from_millis(1500),
             chain: CueChain::AfterStart {
                 target_id: Some(Uuid::new_v4()),
             },
@@ -182,8 +182,8 @@ mod tests {
     fn active_cue() -> ActiveCue {
         ActiveCue {
             cue_id: Uuid::new_v4(),
-            position: 12.3,
-            duration: 180.0,
+            position: Duration::from_secs_f64(12.3),
+            duration: Duration::from_secs_f64(180.0),
             status: PlaybackStatus::Playing,
             params: StateParam::Audio(AudioStateParam {
                 repeating: true,
@@ -217,15 +217,15 @@ mod tests {
         let events = [
             BackendEvent::CueStatus(CueStatusEventParam::Started {
                 cue_id: Uuid::new_v4(),
-                position: 0.0,
-                duration: 10.0,
+                position: Duration::from_secs(0),
+                duration: Duration::from_secs(0),
                 params: StateParam::None,
             }),
             BackendEvent::CueListUpdated {
                 cue_list: cue_list(),
             },
             BackendEvent::SyncState(SyncData {
-                latency: 0.04,
+                latency: Duration::from_millis(40),
                 cues: vec![active_cue()],
             }),
         ];
@@ -239,7 +239,7 @@ mod tests {
         let (group, _) = group_and_child();
         round_trip(&WsCommand::Control(ControllerCommand::SeekTo(
             Uuid::new_v4(),
-            1.5,
+            Duration::from_secs_f64(1.5),
         )));
         round_trip(&WsCommand::Model(Box::new(ModelCommand::UpdateCue(group))));
     }

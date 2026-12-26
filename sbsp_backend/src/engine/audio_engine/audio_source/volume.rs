@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
+use std::time::Duration;
+
 use crate::model::cue::audio::{Decibels, FadeParam};
 
 type FadeCompleted = bool;
@@ -8,7 +10,7 @@ type FadeCompleted = bool;
 struct VolumeFadeInfo {
     from: Decibels,
     to: Decibels,
-    elapsed: f64,
+    elapsed: Duration,
     fade_param: FadeParam,
 }
 
@@ -31,7 +33,7 @@ impl Volume {
             fade_info: Some(VolumeFadeInfo {
                 from: init,
                 to: target,
-                elapsed: 0.0,
+                elapsed: Duration::ZERO,
                 fade_param,
             }),
         }
@@ -42,13 +44,13 @@ impl Volume {
         if let Some(info) = self.fade_info.as_mut() {
             info.from = self.level;
             info.to = volume;
-            info.elapsed = 0.0;
+            info.elapsed = Duration::ZERO;
             info.fade_param = fade_param;
         } else {
             self.fade_info = Some(VolumeFadeInfo {
                 from: self.level,
                 to: volume,
-                elapsed: 0.0,
+                elapsed: Duration::ZERO,
                 fade_param,
             });
         }
@@ -66,13 +68,14 @@ impl Volume {
             self.fade_info = None;
             true
         } else {
-            let progress =
-                info.fade_param
-                    .easing
-                    .get_factor(info.elapsed / info.fade_param.duration) as f32;
+            let progress = info
+                .fade_param
+                .easing
+                .get_factor(info.elapsed.div_duration_f64(info.fade_param.duration))
+                as f32;
 
             self.level = info.from + (info.to - info.from) * progress;
-            info.elapsed += dt;
+            info.elapsed += Duration::from_secs_f64(dt);
             false
         }
     }
