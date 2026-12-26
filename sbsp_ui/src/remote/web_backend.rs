@@ -26,15 +26,16 @@ use iced::futures::{
 use sbsp_backend::{
     FullShowState,
     api::{
-        FileList, Role, VERSION, WsCommand, WsError, WsFeedback,
+        FileList, Role, VERSION, WireFormat, WsCommand, WsError, WsFeedback,
         client::ServiceEntry,
+        codec::{self, CodecError, Payload},
         session::{Handshake, HandshakeError, HandshakeStep, Received, Session},
     },
     event::BackendEvent,
     live::Timestamp,
 };
 
-use super::Retry;
+use super::{PREFERRED_FORMAT, Retry};
 use crate::platform::time::{Instant, stamp};
 use crate::port::Link;
 use crate::port::link::{Handoff, Levels, subscribe};
@@ -160,7 +161,7 @@ impl RemotePort {
             .map_err(RemotePortConnectError::Connect)?;
         let (mut write, mut read) = socket.split();
 
-        let mut handshake = Handshake::new(password);
+        let mut handshake = Handshake::new(password, PREFERRED_FORMAT);
         let auth_fn = async {
             with_timeout(
                 AUTH_TIMEOUT_MS,
@@ -173,17 +174,17 @@ impl RemotePort {
                         let Message::Text(text) = message else {
                             continue;
                         };
-                        let feedback = serde_json::from_str(&text)
+                        let feedback = codec::decode_text(&text)
                             .map_err(|e| ConnectError::Protocol(e.to_string()))?;
                         match handshake.on_feedback(feedback)? {
                             HandshakeStep::Wait => {}
                             HandshakeStep::Send(command) => {
-                                let text = serde_json::to_string(&command).map_err(|_| {
+                                let payload = WireFormat::Json.encode(&command).map_err(|_| {
                                     ConnectError::Protocol("Failed to encode Authenticate".into())
                                 })?;
-                                write.send(Message::Text(text)).await?;
+                                write.send(to_message(payload)).await?;
                             }
-                            HandshakeStep::Done(role) => return Ok(role),
+                            HandshakeStep::Done { role, format } => return Ok((role, format)),
                         }
                     }
                 },
@@ -194,7 +195,8 @@ impl RemotePort {
             .await
         };
 
-        let role = auth_fn.await.map_err(RemotePortConnectError::Connect)?;
+        let (role, format) = auth_fn.await.map_err(RemotePortConnectError::Connect)?;
+        log::info!("Authenticated with {address}; messages are in {format:?}.");
 
         // The host sends its full state first, before anything else.
         let mut session = Session::new(clock());
@@ -206,10 +208,7 @@ impl RemotePort {
                         .next()
                         .await
                         .ok_or(ConnectError::DisconnectedBeforeState)??;
-                    let Message::Text(text) = message else {
-                        continue;
-                    };
-                    let feedback = serde_json::from_str(&text)
+                    let feedback = decode_feedback(&message)
                         .map_err(|e| ConnectError::Protocol(e.to_string()))?;
                     if let WsFeedback::Error(error) = feedback {
                         return Err(ConnectError::Refused(error));
@@ -227,7 +226,7 @@ impl RemotePort {
         .await
         .map_err(RemotePortConnectError::Connect)?;
 
-        let (commands_tx, commands_rx) = mpsc::unbounded::<String>();
+        let (commands_tx, commands_rx) = mpsc::unbounded::<WsCommand>();
         let (events_tx, events_rx) = mpsc::unbounded::<BackendEvent>();
         let (files_tx, files_rx) = mpsc::unbounded::<Vec<FileList>>();
         let (disconnect_tx, disconnect_rx) = mpsc::unbounded::<()>();
@@ -235,9 +234,7 @@ impl RemotePort {
         let level = Arc::new(Levels::default());
 
         for command in Session::initial_commands() {
-            if let Ok(text) = serde_json::to_string(&command) {
-                let _ = commands_tx.unbounded_send(text);
-            }
+            let _ = commands_tx.unbounded_send(command);
         }
 
         wasm_bindgen_futures::spawn_local(pump(
@@ -250,6 +247,7 @@ impl RemotePort {
             files_tx,
             level.clone(),
             closed_tx,
+            format,
         ));
 
         let id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
@@ -325,7 +323,7 @@ async fn with_timeout<T, E>(
 
 enum Wake {
     Frame(Option<Result<Message, WebSocketError>>),
-    Command(Option<String>),
+    Command(Option<WsCommand>),
     Disconnect,
     /// The silence timer ran out.
     Silent,
@@ -345,12 +343,13 @@ async fn pump(
     mut write: iced::futures::stream::SplitSink<WebSocket, Message>,
     mut read: iced::futures::stream::SplitStream<WebSocket>,
     mut session: Session,
-    mut commands: mpsc::UnboundedReceiver<String>,
+    mut commands: mpsc::UnboundedReceiver<WsCommand>,
     mut disconnect: mpsc::UnboundedReceiver<()>,
     events: mpsc::UnboundedSender<BackendEvent>,
     files: mpsc::UnboundedSender<Vec<FileList>>,
     level: Arc<Levels>,
     closed: oneshot::Sender<()>,
+    format: WireFormat,
 ) {
     loop {
         let until_timeout = session.until_idle(clock());
@@ -369,10 +368,7 @@ async fn pump(
             .await;
 
         match wake {
-            Wake::Frame(Some(Ok(Message::Text(text)))) => {
-                feed(&text, &mut session, &events, &files, &level)
-            }
-            Wake::Frame(Some(Ok(Message::Bytes(_)))) => session.received(clock()),
+            Wake::Frame(Some(Ok(message))) => feed(&message, &mut session, &events, &files, &level),
             Wake::Silent => {
                 if session.is_idle(clock()) {
                     log::info!(
@@ -389,17 +385,19 @@ async fn pump(
                 log::info!("WebSocket closed by the host.");
                 break;
             }
-            Wake::Command(Some(text)) => {
+            Wake::Command(Some(command)) => {
+                let message = match format.encode(&command) {
+                    Ok(payload) => to_message(payload),
+                    Err(e) => {
+                        log::error!("Failed to encode a command: {e}");
+                        continue;
+                    }
+                };
                 // A send cut short leaves the socket half-written, so a
                 // failure ends the connection.
                 if let Err(e) = with_timeout(
                     SEND_TIMEOUT_MS,
-                    async {
-                        write
-                            .send(Message::Text(text))
-                            .await
-                            .map_err(|e| e.to_string())
-                    },
+                    async { write.send(message).await.map_err(|e| e.to_string()) },
                     "timed out".to_string(),
                 )
                 .await
@@ -425,9 +423,24 @@ async fn pump(
     let _ = closed.send(());
 }
 
+fn to_message(payload: Payload) -> Message {
+    match payload {
+        Payload::Text(text) => Message::Text(text),
+        Payload::Binary(bytes) => Message::Bytes(bytes),
+    }
+}
+
+/// The message in a text (JSON) or binary (MessagePack) frame.
+fn decode_feedback(message: &Message) -> Result<WsFeedback, CodecError> {
+    match message {
+        Message::Text(text) => codec::decode_text(text),
+        Message::Bytes(bytes) => codec::decode_binary(bytes),
+    }
+}
+
 /// Puts one message from the host where the UI reads it.
 fn feed(
-    text: &str,
+    message: &Message,
     session: &mut Session,
     events: &mpsc::UnboundedSender<BackendEvent>,
     files: &mpsc::UnboundedSender<Vec<FileList>>,
@@ -435,7 +448,7 @@ fn feed(
 ) {
     // Anything from the host shows it is there, even what cannot be read.
     session.received(clock());
-    let feedback = match serde_json::from_str(text) {
+    let feedback = match decode_feedback(message) {
         Ok(feedback) => feedback,
         Err(e) => {
             log::error!("Invalid message received: {e}");

@@ -8,14 +8,15 @@
 //! have in common is decided here, as plain state machines: they take
 //! already decoded [`WsFeedback`] messages and a [`Timestamp`], and say what
 //! to send and what was received. Reading the socket, encoding and decoding
-//! JSON, waiting, and spawning stay in each client.
+//! (with [`codec`](crate::api::codec)), waiting, and spawning stay in each
+//! client.
 
 use std::time::Duration;
 
 use crate::{
     FullShowState,
     api::{
-        FileList, Role, VERSION, WsCommand, WsError, WsFeedback,
+        FileList, Role, VERSION, WireFormat, WsCommand, WsError, WsFeedback,
         auth::{generate_authentication_string, generate_secret},
         is_compatible,
     },
@@ -48,8 +49,9 @@ pub enum HandshakeStep {
     Wait,
     /// Send this, then wait for the next message.
     Send(WsCommand),
-    /// Authenticated with this role; the handshake is over.
-    Done(Role),
+    /// Authenticated with this role; the handshake is over, and what follows
+    /// is in this format.
+    Done { role: Role, format: WireFormat },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,13 +64,18 @@ enum HandshakeStage {
 /// Hello → Authenticate → Authenticated.
 pub struct Handshake {
     password: Option<String>,
+    preferred: WireFormat,
+    format: WireFormat,
     stage: HandshakeStage,
 }
 
 impl Handshake {
-    pub fn new(password: Option<String>) -> Self {
+    /// `preferred` is used if the host offers it, JSON otherwise.
+    pub fn new(password: Option<String>, preferred: WireFormat) -> Self {
         Self {
             password,
+            preferred,
+            format: WireFormat::Json,
             stage: HandshakeStage::AwaitHello,
         }
     }
@@ -76,7 +83,14 @@ impl Handshake {
     pub fn on_feedback(&mut self, feedback: WsFeedback) -> Result<HandshakeStep, HandshakeError> {
         match (self.stage, feedback) {
             (_, WsFeedback::Error(error)) => Err(HandshakeError::Rejected(error)),
-            (HandshakeStage::AwaitHello, WsFeedback::Hello { auth, version }) => {
+            (
+                HandshakeStage::AwaitHello,
+                WsFeedback::Hello {
+                    auth,
+                    version,
+                    formats,
+                },
+            ) => {
                 if !is_compatible(version.as_deref()) {
                     return Err(HandshakeError::IncompatibleVersion { host: version });
                 }
@@ -84,16 +98,23 @@ impl Handshake {
                     let secret = generate_secret(password, &auth.salt);
                     generate_authentication_string(&secret, &auth.challenge)
                 });
+                if formats.contains(&self.preferred) {
+                    self.format = self.preferred;
+                }
                 self.stage = HandshakeStage::AwaitResult;
                 Ok(HandshakeStep::Send(WsCommand::Authenticate {
                     response,
                     version: Some(VERSION.to_string()),
+                    format: self.format,
                 }))
             }
             (HandshakeStage::AwaitHello, _) => Ok(HandshakeStep::Wait),
             (HandshakeStage::AwaitResult, WsFeedback::Authenticated { perm }) => {
                 self.stage = HandshakeStage::Finished;
-                Ok(HandshakeStep::Done(perm))
+                Ok(HandshakeStep::Done {
+                    role: perm,
+                    format: self.format,
+                })
             }
             (HandshakeStage::AwaitResult, _) => {
                 Err(HandshakeError::Unexpected("Expected Authenticated message"))
@@ -190,20 +211,28 @@ mod tests {
     }
 
     fn hello_of(version: Option<&str>) -> WsFeedback {
+        hello_with(version, WireFormat::ALL.to_vec())
+    }
+
+    fn hello_with(version: Option<&str>, formats: Vec<WireFormat>) -> WsFeedback {
         WsFeedback::Hello {
             auth: AuthInfo {
                 challenge: "challenge".to_string(),
                 salt: "salt".to_string(),
             },
             version: version.map(str::to_string),
+            formats,
         }
     }
 
     #[test]
     fn the_handshake_answers_the_challenge_with_the_password() {
-        let mut handshake = Handshake::new(Some("pass".to_string()));
+        let mut handshake = Handshake::new(Some("pass".to_string()), WireFormat::Json);
         let step = handshake.on_feedback(hello()).ok().unwrap();
-        let HandshakeStep::Send(WsCommand::Authenticate { response, version }) = step else {
+        let HandshakeStep::Send(WsCommand::Authenticate {
+            response, version, ..
+        }) = step
+        else {
             panic!("expected Authenticate");
         };
         let secret = generate_secret(&"pass".to_string(), &"salt".to_string());
@@ -219,13 +248,13 @@ mod tests {
             .unwrap();
         assert!(matches!(
             step,
-            HandshakeStep::Done(role) if role == Role::new(true, false)
+            HandshakeStep::Done { role, .. } if role == Role::new(true, false)
         ));
     }
 
     #[test]
     fn the_handshake_without_a_password_sends_no_response() {
-        let mut handshake = Handshake::new(None);
+        let mut handshake = Handshake::new(None, WireFormat::Json);
         let step = handshake.on_feedback(hello()).ok().unwrap();
         assert!(matches!(
             step,
@@ -236,7 +265,7 @@ mod tests {
     #[test]
     fn the_handshake_stops_at_a_host_of_another_version() {
         for version in [None, Some("0.0.1"), Some("999.0.0")] {
-            let mut handshake = Handshake::new(None);
+            let mut handshake = Handshake::new(None, WireFormat::Json);
             let error = handshake.on_feedback(hello_of(version)).err().unwrap();
             assert!(matches!(
                 error,
@@ -246,8 +275,36 @@ mod tests {
     }
 
     #[test]
+    fn the_handshake_takes_the_preferred_format_if_the_host_offers_it() {
+        let cases = [
+            (WireFormat::ALL.to_vec(), WireFormat::MessagePack),
+            (vec![WireFormat::Json], WireFormat::Json),
+            (Vec::new(), WireFormat::Json),
+        ];
+        for (offered, expected) in cases {
+            let mut handshake = Handshake::new(None, WireFormat::MessagePack);
+            let step = handshake
+                .on_feedback(hello_with(Some(VERSION), offered))
+                .ok()
+                .unwrap();
+            assert!(matches!(
+                step,
+                HandshakeStep::Send(WsCommand::Authenticate { format, .. }) if format == expected
+            ));
+            let step = handshake
+                .on_feedback(WsFeedback::Authenticated { perm: Role::FULL })
+                .ok()
+                .unwrap();
+            assert!(matches!(
+                step,
+                HandshakeStep::Done { format, .. } if format == expected
+            ));
+        }
+    }
+
+    #[test]
     fn the_handshake_waits_for_hello() {
-        let mut handshake = Handshake::new(None);
+        let mut handshake = Handshake::new(None, WireFormat::Json);
         let step = handshake
             .on_feedback(WsFeedback::AssetList(Vec::new()))
             .ok()
@@ -259,7 +316,7 @@ mod tests {
 
     #[test]
     fn the_handshake_reports_a_rejection() {
-        let mut handshake = Handshake::new(None);
+        let mut handshake = Handshake::new(None, WireFormat::Json);
         handshake.on_feedback(hello()).ok().unwrap();
         let error = handshake
             .on_feedback(WsFeedback::Error(WsError::AuthenticationFailed))
@@ -273,7 +330,7 @@ mod tests {
 
     #[test]
     fn the_handshake_refuses_other_messages_after_authenticate() {
-        let mut handshake = Handshake::new(None);
+        let mut handshake = Handshake::new(None, WireFormat::Json);
         handshake.on_feedback(hello()).ok().unwrap();
         let error = handshake
             .on_feedback(WsFeedback::AssetList(Vec::new()))

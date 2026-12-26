@@ -2,8 +2,8 @@
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 //! The browser's counterpart of `link.rs`: the same calls for the UI, but
-//! each one is turned into the host's wire messages (`wire`) and queued for
-//! the connection, instead of going to a `BackendHandle`. The connection
+//! each one is turned into the host's commands and queued for the
+//! connection, instead of going to a `BackendHandle`. The connection
 //! itself (`remote::web_backend`) writes the queue to the WebSocket and
 //! puts what the host sends into the event queue and the level here.
 
@@ -46,8 +46,8 @@ pub type Handoff<T> = Arc<Mutex<Option<UnboundedReceiver<T>>>>;
 
 #[derive(Clone)]
 pub struct Link {
-    /// Text frames for the host, in order.
-    commands: UnboundedSender<String>,
+    /// Commands for the host, in order.
+    commands: UnboundedSender<WsCommand>,
     events: Handoff<BackendEvent>,
     level: Arc<Levels>,
     /// Which connection this is; the event subscription is keyed on it.
@@ -56,7 +56,7 @@ pub struct Link {
 
 impl Link {
     pub fn new(
-        commands: UnboundedSender<String>,
+        commands: UnboundedSender<WsCommand>,
         events: UnboundedReceiver<BackendEvent>,
         level: Arc<Levels>,
         id: u64,
@@ -76,10 +76,8 @@ impl Link {
     /// Queues the commands, in order. Fails when the connection is gone.
     pub(crate) fn push(&self, commands: Vec<WsCommand>) -> anyhow::Result<()> {
         for command in commands {
-            let text = serde_json::to_string(&command)
-                .map_err(|_| anyhow::anyhow!("Failed to encode a command."))?;
             self.commands
-                .unbounded_send(text)
+                .unbounded_send(command)
                 .map_err(|_| anyhow::anyhow!("The connection is closed."))?;
         }
         Ok(())

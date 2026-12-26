@@ -30,8 +30,9 @@ use super::{WsCommand, WsFeedback};
 use crate::{
     BackendHandle, FullShowState,
     api::{
-        ApiServerOptions, AuthInfo, FileList, Role, VERSION, WsError,
+        ApiServerOptions, AuthInfo, FileList, Role, VERSION, WireFormat, WsError,
         auth::{check_authentication_string, generate_salt, generate_secret},
+        codec::{self, Payload},
         is_compatible,
     },
     asset_processor::AssetProcessorCommand,
@@ -258,6 +259,36 @@ async fn full_show_state(
     .await
 }
 
+/// Sends a message in the connection's format. One that cannot be encoded is
+/// dropped, and the connection goes on.
+async fn send_feedback(
+    socket: &mut WebSocket,
+    format: WireFormat,
+    feedback: &WsFeedback,
+) -> Result<(), axum::Error> {
+    let message = match format.encode(feedback) {
+        Ok(Payload::Text(text)) => Message::Text(text.into()),
+        Ok(Payload::Binary(bytes)) => Message::Binary(bytes.into()),
+        Err(e) => {
+            log::error!("Failed to encode a message: {e}");
+            return Ok(());
+        }
+    };
+    socket.send(message).await
+}
+
+/// The command in a text (JSON) or binary (MessagePack) frame.
+fn decode_command(message: &Message) -> Option<WsCommand> {
+    let decoded = match message {
+        Message::Text(text) => codec::decode_text(text),
+        Message::Binary(bytes) => codec::decode_binary(bytes),
+        _ => return None,
+    };
+    decoded
+        .map_err(|e| log::debug!("Failed to decode a command: {e}"))
+        .ok()
+}
+
 async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     let base_time = Instant::now();
     let mut latency = 0.0;
@@ -274,6 +305,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     if let Ok(payload) = serde_json::to_string(&WsFeedback::Hello {
         auth: auth_info.clone(),
         version: Some(VERSION.to_string()),
+        formats: WireFormat::ALL.to_vec(),
     }) && socket.send(Message::Text(payload.into())).await.is_err()
     {
         log::info!("WebSocket client disconnected (send error).");
@@ -281,6 +313,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     }
 
     let mut role;
+    let format;
 
     'auth: loop {
         tokio::select! {
@@ -294,7 +327,11 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                 last_received = Instant::now();
                 if let Message::Text(text) = msg {
                     if let Ok(command) = serde_json::from_str::<WsCommand>(&text)
-                        && let WsCommand::Authenticate { response, version } = command
+                        && let WsCommand::Authenticate {
+                            response,
+                            version,
+                            format: requested,
+                        } = command
                     {
                         let rate_exceeded = {
                             let mut limits = state.rate_limit.lock().await;
@@ -356,11 +393,13 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                 (Some(secret), Some(auth_str)) => {
                                     if check_authentication_string(secret, &challenge, auth_str) {
                                         role = *perm;
+                                        format = requested;
                                         break 'auth;
                                     }
                                 }
                                 (None, None) => {
                                     role = *perm;
+                                    format = requested;
                                     break 'auth;
                                 }
                                 _ => {}
@@ -415,9 +454,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
     // what is sent is either in this state or in the events that follow it.
     let full_state = full_show_state(&state, &mut event_rx).await;
     let snapshot = WsFeedback::FullShowState(Box::new(full_state));
-    if let Ok(payload) = serde_json::to_string(&snapshot)
-        && socket.send(Message::Text(payload.into())).await.is_err()
-    {
+    if send_feedback(&mut socket, format, &snapshot).await.is_err() {
         log::info!("WebSocket client disconnected (send error).");
         return;
     }
@@ -444,8 +481,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                     Ok(event) => {
                         let ws_message = WsFeedback::Event(Box::new(event));
 
-                        if let Ok(payload) = serde_json::to_string(&ws_message)
-                            && socket.send(Message::Text(payload.into())).await.is_err() {
+                        if send_feedback(&mut socket, format, &ws_message).await.is_err() {
                             log::info!("WebSocket client disconnected (send error).");
                             break;
                         }
@@ -471,8 +507,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                             log::info!("Sending the output level to a client.");
                         }
                         let (left, right) = if silent { (0.0, 0.0) } else { (left, right) };
-                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Level { left, right })
-                            && socket.send(Message::Text(payload.into())).await.is_err() {
+                        if send_feedback(&mut socket, format, &WsFeedback::Level { left, right }).await.is_err() {
                             log::info!("WebSocket client disconnected (send error).");
                             break;
                         }
@@ -499,8 +534,8 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                 };
                 last_received = Instant::now();
                 match msg {
-                    Message::Text(text) => {
-                        if let Ok(command_request) = serde_json::from_str::<WsCommand>(&text) {
+                    message @ (Message::Text(_) | Message::Binary(_)) => {
+                        if let Some(command_request) = decode_command(&message) {
                             match command_request {
                                 WsCommand::Control(controller_command) => {
                                     if role.can_control() {
@@ -509,8 +544,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                             break;
                                         }
                                     } else {
-                                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(WsError::PermissionDenied))
-                                        && let Err(e) = socket.send(Message::Text(payload.into())).await {
+                                        if let Err(e) = send_feedback(&mut socket, format, &WsFeedback::Error(WsError::PermissionDenied)).await {
                                             log::error!("Error on responding error. e={}", e);
                                             return;
                                         }
@@ -524,8 +558,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                         ModelCommand::SaveToFile(_)|
                                         ModelCommand::ExportToFolder(_) |
                                         ModelCommand::LoadFromFile(_) => {
-                                            if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(WsError::PermissionDenied))
-                                            && let Err(e) = socket.send(Message::Text(payload.into())).await {
+                                            if let Err(e) = send_feedback(&mut socket, format, &WsFeedback::Error(WsError::PermissionDenied)).await {
                                                 log::error!("Error on responding error. e={}", e);
                                                 return;
                                             }
@@ -538,8 +571,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                                     break;
                                                 }
                                             } else {
-                                                if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(WsError::PermissionDenied))
-                                                && let Err(e) = socket.send(Message::Text(payload.into())).await {
+                                                if let Err(e) = send_feedback(&mut socket, format, &WsFeedback::Error(WsError::PermissionDenied)).await {
                                                     log::error!("Error on responding error. e={}", e);
                                                     return;
                                                 }
@@ -565,7 +597,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                     && let Some(parent) = path.parent()
                                     && let Ok(file_list) = get_dirs(parent.to_path_buf()).await {
                                         let ws_message = WsFeedback::AssetList(file_list);
-                                        if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
+                                        if send_feedback(&mut socket, format, &ws_message).await.is_err() {
                                             log::info!("WebSocket client disconnected (send error).");
                                             break;
                                         }
@@ -573,7 +605,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                 }
                                 WsCommand::RequestFullShowState => {
                                     let ws_message = WsFeedback::FullShowState(Box::new(full_show_state(&state, &mut event_rx).await));
-                                    if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
+                                    if send_feedback(&mut socket, format, &ws_message).await.is_err() {
                                         log::info!("WebSocket client disconnected (send error).");
                                         break;
                                     }
@@ -593,7 +625,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                     let cues = state_rx.borrow().active_cues.values().cloned().collect();
 
                                     let ws_message = WsFeedback::Event(Box::new(BackendEvent::SyncState(SyncData { latency, cues})));
-                                    if let Ok(payload) = serde_json::to_string(&ws_message) && socket.send(Message::Text(payload.into())).await.is_err() {
+                                    if send_feedback(&mut socket, format, &ws_message).await.is_err() {
                                         log::info!("WebSocket client disconnected (send error).");
                                         break;
                                     }
@@ -617,8 +649,7 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                         }
                                     };
                                     if rate_exceeded {
-                                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(WsError::AuthenticationRateLimitExceeded))
-                                        && socket.send(Message::Text(payload.into())).await.is_err()
+                                        if send_feedback(&mut socket, format, &WsFeedback::Error(WsError::AuthenticationRateLimitExceeded)).await.is_err()
                                         {
                                             log::info!("WebSocket client disconnected (send error).");
                                             return;
@@ -647,15 +678,13 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                         if let Some(entry) = state.rate_limit.lock().await.get_mut(&ip) {
                                             entry.count = entry.count.saturating_sub(1);
                                         }
-                                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Authenticated { perm: role })
-                                        && socket.send(Message::Text(payload.into())).await.is_err()
+                                        if send_feedback(&mut socket, format, &WsFeedback::Authenticated { perm: role }).await.is_err()
                                         {
                                             log::info!("WebSocket client disconnected (send error).");
                                             return;
                                         }
                                     } else {
-                                        if let Ok(payload) = serde_json::to_string(&WsFeedback::Error(WsError::AuthenticationFailed))
-                                        && socket.send(Message::Text(payload.into())).await.is_err()
+                                        if send_feedback(&mut socket, format, &WsFeedback::Error(WsError::AuthenticationFailed)).await.is_err()
                                         {
                                             log::info!("WebSocket client disconnected (send error).");
                                             return;

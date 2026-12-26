@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
+use sbsp_backend::api::WireFormat;
+
 #[cfg(feature = "remote")]
 pub mod backend;
 // The browser's connection has the same names, on the browser's WebSocket.
@@ -10,6 +12,9 @@ mod web_backend;
 pub mod backend {
     pub use super::web_backend::*;
 }
+
+/// The format asked of the hosts for the messages after the handshake.
+const PREFERRED_FORMAT: WireFormat = WireFormat::MessagePack;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Retry {

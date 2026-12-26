@@ -4,11 +4,13 @@
 pub mod auth;
 #[cfg(any(feature = "protocol", feature = "client"))]
 pub mod client;
+pub mod codec;
 mod file_list;
 #[cfg(feature = "server")]
 pub mod server;
 pub mod session;
 
+pub use codec::WireFormat;
 pub use file_list::FileList;
 
 use serde::{Deserialize, Serialize};
@@ -167,6 +169,10 @@ pub enum WsFeedback {
         /// The host's [`VERSION`]; a host before versions were reported
         /// sends none.
         version: Option<String>,
+        /// The formats the host can encode in; a host that sends none only
+        /// speaks JSON.
+        #[serde(default, deserialize_with = "codec::known_formats")]
+        formats: Vec<WireFormat>,
     },
     Authenticated {
         perm: Role,
@@ -191,6 +197,9 @@ pub enum WsCommand {
         /// The client's [`VERSION`]; a client before versions were reported
         /// sends none.
         version: Option<String>,
+        /// The format of everything after the handshake.
+        #[serde(default)]
+        format: WireFormat,
     },
     Control(ControllerCommand),
     Model(Box<ModelCommand>),
@@ -256,6 +265,40 @@ mod tests {
         assert!(!versions_match("2.1.0", Some("two.one")));
         assert!(!versions_match("2.1.0", None));
         assert!(is_compatible(Some(VERSION)));
+    }
+
+    #[test]
+    fn a_handshake_without_formats_means_json() {
+        let hello: WsFeedback = serde_json::from_str(
+            r#"{"type":"hello","data":{"auth":{"challenge":"c","salt":"s"}}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            hello,
+            WsFeedback::Hello { formats, .. } if formats.is_empty()
+        ));
+
+        let command: WsCommand =
+            serde_json::from_str(r#"{"type":"authenticate","response":null}"#).unwrap();
+        assert!(matches!(
+            command,
+            WsCommand::Authenticate {
+                format: WireFormat::Json,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn unknown_formats_are_left_out() {
+        let hello: WsFeedback = serde_json::from_str(
+            r#"{"type":"hello","data":{"auth":{"challenge":"c","salt":"s"},"formats":["cbor","messagePack"]}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            hello,
+            WsFeedback::Hello { formats, .. } if formats == [WireFormat::MessagePack]
+        ));
     }
 
     #[test]
