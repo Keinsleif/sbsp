@@ -517,21 +517,24 @@ fn resolve_position(
 ) -> Duration {
     if is_in_flight(synced.status) && !active.duration.is_zero() {
         let elapsed = now.saturating_duration_since(synced.last_synced_at);
-        let (remaining, is_forward) = correction.map_or((Duration::ZERO, false), |c| {
+        let (remaining, is_ahead) = correction.map_or((Duration::ZERO, false), |c| {
             remaining_correction(c, synced.last_synced_at, elapsed)
         });
-        let raw = if is_forward {
-            synced.position + elapsed + remaining
-        } else {
-            (synced.position + elapsed).saturating_sub(remaining)
-        };
+        let position = synced.position + elapsed;
 
-        if matches!(active.params, StateParam::Audio(p) if p.repeating)
-            && !active.duration.is_zero()
-        {
-            Duration::from_nanos_u128(raw.as_nanos().rem_euclid(active.duration.as_nanos()))
+        if is_repeating(&active.params) {
+            let period = active.duration.as_nanos();
+            let remaining = remaining.as_nanos() % period;
+            let shift = if is_ahead {
+                remaining
+            } else {
+                period - remaining
+            };
+            Duration::from_nanos_u128((position.as_nanos() + shift) % period)
+        } else if is_ahead {
+            (position + remaining).min(active.duration)
         } else {
-            raw.min(active.duration)
+            position.saturating_sub(remaining).min(active.duration)
         }
     } else {
         synced.position
