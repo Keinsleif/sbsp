@@ -21,7 +21,7 @@ use std::path::PathBuf;
 
 use iced::mouse;
 use iced::widget::canvas::{self, Cache, Canvas, LineDash, Path, Stroke};
-use sbsp_backend::model::cue::audio::EnvelopeSegment;
+use sbsp_backend::model::cue::audio::{Decibels, EnvelopeSegment};
 
 use crate::widgets::clip::clip;
 use crate::widgets::held_size::HeldSize;
@@ -46,7 +46,7 @@ pub enum Message {
     /// A double click, at this position within the played part (0..1).
     Split(f64),
     /// A click while playing: seek to this many seconds.
-    Seek(f64),
+    Seek(Duration),
 }
 
 /// The waveform geometry, kept between frames; rebuilt only when what it
@@ -62,7 +62,7 @@ pub struct Surface {
 struct Key {
     path: PathBuf,
     samples: usize,
-    gain_bits: Option<u32>,
+    gain_bits: Option<Decibels>,
 }
 
 pub struct Props<'a> {
@@ -70,18 +70,18 @@ pub struct Props<'a> {
     pub path: PathBuf,
     pub waveform: Option<&'a [f32]>,
     /// dB the waveform is scaled by (`None`: as it is).
-    pub gain: Option<f32>,
+    pub gain: Option<Decibels>,
     pub segments: Vec<EnvelopeSegment>,
     pub range: TimeRange,
     pub envelope_visible: bool,
     pub selected: Option<usize>,
     /// The file's duration, for the tooltip.
-    pub duration: Option<f64>,
+    pub duration: Option<Duration>,
     /// How far through the played part a playing cue is (0..1).
     pub playhead: Option<f64>,
     /// The playing cue's duration: set while it plays, when a click seeks
     /// and nothing can be edited.
-    pub seek_duration: Option<f64>,
+    pub seek_duration: Option<Duration>,
     pub height: f32,
     /// Keep the waveform as drawn (the window is being resized).
     pub frozen: bool,
@@ -284,7 +284,7 @@ impl Editor<'_> {
         Key {
             path: self.props.path.clone(),
             samples: self.props.waveform.map_or(0, <[f32]>::len),
-            gain_bits: self.props.gain.map(f32::to_bits),
+            gain_bits: self.props.gain,
         }
     }
 
@@ -499,7 +499,8 @@ impl canvas::Program<Message> for Editor<'_> {
                 if let Some(duration) = self.props.seek_duration {
                     let position = within_range(self.props.range, size.width, point.x)?;
                     return (position > 0.0 && position < 1.0).then(|| {
-                        canvas::Action::publish(Message::Seek(position * duration)).and_capture()
+                        canvas::Action::publish(Message::Seek(duration.mul_f64(position)))
+                            .and_capture()
                     });
                 }
 

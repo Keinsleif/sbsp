@@ -5,6 +5,7 @@
 //! progress) and the master level meter, on two tabs.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use iced::mouse;
 use iced::widget::canvas::{self, Canvas};
@@ -132,21 +133,30 @@ pub fn active_cues<'a>(
 /// pre-waiting the first counts down the pre-wait ("-00:03.20") and the
 /// second reads zero; once playing they are the position and what's left.
 /// An unknown duration leaves its readout blank.
-pub fn readouts(status: PlaybackStatus, position: f64, duration: f64) -> (String, String) {
-    let remaining = || format!("-{}", format_seconds(Some(duration - position)));
+pub fn readouts(
+    status: PlaybackStatus,
+    position: Duration,
+    duration: Duration,
+) -> (String, String) {
+    let remaining = || {
+        format!(
+            "-{}",
+            format_seconds(Some(duration.saturating_sub(position)))
+        )
+    };
 
     match status {
         PlaybackStatus::PreWaiting | PlaybackStatus::PreWaitPaused => (
-            if duration > 0.0 {
+            if !duration.is_zero() {
                 remaining()
             } else {
                 String::new()
             },
-            format_seconds(Some(0.0)),
+            format_seconds(Some(Duration::ZERO)),
         ),
         _ => (
             format_seconds(Some(position)),
-            if duration > 0.0 {
+            if !duration.is_zero() {
                 remaining()
             } else {
                 String::new()
@@ -185,8 +195,8 @@ fn active_item<'a>(title: String, active: &ActiveCue) -> Element<'a, Message> {
     };
 
     let (elapsed, remain) = readouts(active.status, active.position, active.duration);
-    let ratio = if active.duration > 0.0 {
-        (active.position / active.duration) as f32
+    let ratio = if !active.duration.is_zero() {
+        active.position.div_duration_f32(active.duration)
     } else {
         0.0
     };
@@ -357,6 +367,10 @@ mod tests {
         Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, WaitCueParam,
     };
 
+    const fn ms(t: u64) -> Duration {
+        Duration::from_millis(t)
+    }
+
     fn cue(id: Uuid) -> Cue {
         Cue {
             id,
@@ -364,20 +378,20 @@ mod tests {
             name: None,
             notes: String::new(),
             color: CueColor::default(),
-            pre_wait: 0.0,
+            pre_wait: ms(0),
             chain: CueChain::default(),
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::default(),
             parent_id: None,
-            params: CueParam::Wait(WaitCueParam { duration: 1.0 }),
+            params: CueParam::Wait(WaitCueParam { duration: ms(1000) }),
         }
     }
 
     fn active(id: Uuid) -> ActiveCue {
         ActiveCue {
             cue_id: id,
-            position: 0.0,
-            duration: 10.0,
+            position: ms(0),
+            duration: ms(10_000),
             status: PlaybackStatus::Playing,
             params: StateParam::None,
         }
@@ -386,7 +400,7 @@ mod tests {
     #[test]
     fn playing_readouts_are_position_and_remaining() {
         assert_eq!(
-            readouts(PlaybackStatus::Playing, 3.5, 10.0),
+            readouts(PlaybackStatus::Playing, ms(3500), ms(10_000)),
             ("00:03.50".to_string(), "-00:06.50".to_string())
         );
     }
@@ -394,7 +408,7 @@ mod tests {
     #[test]
     fn pre_wait_readouts_count_down_and_the_second_reads_zero() {
         assert_eq!(
-            readouts(PlaybackStatus::PreWaiting, 1.0, 4.0),
+            readouts(PlaybackStatus::PreWaiting, ms(1000), ms(4000)),
             ("-00:03.00".to_string(), "00:00.00".to_string())
         );
     }
@@ -402,7 +416,7 @@ mod tests {
     #[test]
     fn an_unknown_duration_leaves_the_remaining_readout_blank() {
         assert_eq!(
-            readouts(PlaybackStatus::Playing, 2.0, 0.0),
+            readouts(PlaybackStatus::Playing, ms(2000), ms(0)),
             ("00:02.00".to_string(), String::new())
         );
     }

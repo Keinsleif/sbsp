@@ -6,6 +6,8 @@
 //!
 //! While the cue is playing its settings are greyed out.
 
+use std::time::Duration;
+
 use iced::alignment::Horizontal;
 use iced::widget::{button, column, container, row, scrollable, text, tooltip};
 use iced::{Alignment, Element, Length};
@@ -277,27 +279,30 @@ pub(super) fn levels<'a>(
         tooltip(content, hint(label), position)
     };
 
-    let time =
-        |id, label: String, value: Option<f64>, icon: Icon, hint_text: String, message: Message| {
-            row![
-                container(
-                    time_input(id, Some(&label), value, &spec, ctx.drafts, !active)
-                        .map(Message::Field)
-                )
-                .width(Length::Fill),
-                tipped(
-                    button(glyph(icon, 18.0))
-                        .padding(4)
-                        .style(button::secondary)
-                        .on_press_maybe((!active).then_some(message))
-                        .into(),
-                    hint_text,
-                    tooltip::Position::Right,
-                ),
-            ]
-            .spacing(4)
-            .align_y(Alignment::End)
-        };
+    let time = |id,
+                label: String,
+                value: Option<Duration>,
+                icon: Icon,
+                hint_text: String,
+                message: Message| {
+        row![
+            container(
+                time_input(id, Some(&label), value, &spec, ctx.drafts, !active).map(Message::Field)
+            )
+            .width(Length::Fill),
+            tipped(
+                button(glyph(icon, 18.0))
+                    .padding(4)
+                    .style(button::secondary)
+                    .on_press_maybe((!active).then_some(message))
+                    .into(),
+                hint_text,
+                tooltip::Position::Right,
+            ),
+        ]
+        .spacing(4)
+        .align_y(Alignment::End)
+    };
     let times = column![
         time(
             START,
@@ -329,7 +334,7 @@ pub(super) fn levels<'a>(
             surface: &editor.waveform,
             path: audio.target.clone(),
             waveform: ctx.waveform,
-            gain: editor.scale_waveform.then_some(volume_value.as_db_f32()),
+            gain: editor.scale_waveform.then_some(volume_value),
             segments,
             range,
             envelope_visible: editor.envelope_visible,
@@ -414,7 +419,7 @@ pub(super) fn levels<'a>(
             ctx.file.integrated_lufs.is_some(),
             fl!(
                 "main-bottom-editor-time-levels-lufs-description",
-                targetLUFS = ctx.lufs_target
+                targetLUFS = ctx.lufs_target.as_db_f32()
             ),
             false,
         ),

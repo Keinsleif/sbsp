@@ -15,12 +15,14 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use iced::mouse;
 use iced::widget::canvas::{self, Cache, Canvas, Path as CanvasPath, Stroke};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, touch};
 
 use sbsp_backend::controller::state::{ActiveCue, PlaybackStatus};
+use sbsp_backend::model::cue::audio::Decibels;
 use sbsp_backend::model::cue::{CueParam, Uuid, audio::AudioCueParam};
 
 use crate::domain::time::format_seconds;
@@ -43,7 +45,7 @@ const TOOLTIP_H: f32 = 20.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Message {
     /// Seek this cue to this many seconds.
-    Seek(Uuid, f64),
+    Seek(Uuid, Duration),
 }
 
 /// What the cached waveform geometry was built from. Compared on every
@@ -78,10 +80,21 @@ impl TimeRange {
     };
 
     /// A missing end time means "to the end of the file".
-    pub fn new(duration: Option<f64>, start_time: Option<f64>, end_time: Option<f64>) -> Self {
-        let duration = duration.filter(|d| *d != 0.0).unwrap_or(1.0);
-        let start = start_time.unwrap_or(0.0) / duration;
-        let end = end_time.filter(|t| *t != 0.0).unwrap_or(duration) / duration;
+    pub fn new(
+        duration: Option<Duration>,
+        start_time: Option<Duration>,
+        end_time: Option<Duration>,
+    ) -> Self {
+        let duration = duration
+            .filter(|d| !d.is_zero())
+            .unwrap_or(Duration::from_secs(1));
+        let start = start_time
+            .unwrap_or(Duration::ZERO)
+            .div_duration_f64(duration);
+        let end = end_time
+            .filter(|t| !t.is_zero())
+            .unwrap_or(duration)
+            .div_duration_f64(duration);
         Self { start, end }
     }
 
@@ -92,10 +105,10 @@ impl TimeRange {
 
 /// The waveform's gain: shows the waveform normalized to its peak
 /// (`-peak` dB), or untouched when no peak is known yet.
-pub fn gain_db(peak: Option<f32>) -> f32 {
+pub fn peak_to_gain(peak: Option<Decibels>) -> Decibels {
     match peak {
-        Some(peak) if peak != 0.0 => -peak,
-        _ => 0.0,
+        Some(peak) if !peak.is_identity() => -peak,
+        _ => Decibels::IDENTITY,
     }
 }
 
@@ -123,14 +136,14 @@ pub fn column_peaks(waveform: &[f32], width: usize) -> Vec<f32> {
 
 /// `x` is the click position as a fraction of the viewer width. `None`
 /// outside the cue's own start..end.
-pub fn seek_seconds(x: f64, range: TimeRange, cue_duration: f64) -> Option<f64> {
-    if range.delta() <= 0.0 {
+pub fn seek_seconds(x: f64, range: TimeRange, cue_duration: Duration) -> Option<Duration> {
+    if range.delta() <= 0.0 || x < range.start {
         return None;
     }
     let position = (x - range.start) / range.delta();
     (0.0..=1.0)
         .contains(&position)
-        .then_some(position * cue_duration)
+        .then_some(cue_duration.mul_f64(position))
 }
 
 /// How far through its duration an active cue is. Pre-wait counts as the
@@ -140,8 +153,8 @@ pub fn position_ratio(active: &ActiveCue) -> f64 {
         active.status,
         PlaybackStatus::PreWaiting | PlaybackStatus::PreWaitPaused
     );
-    if active.duration != 0.0 && !waiting {
-        active.position / active.duration
+    if !active.duration.is_zero() && !waiting {
+        active.position.div_duration_f64(active.duration)
     } else {
         0.0
     }
@@ -150,7 +163,7 @@ pub fn position_ratio(active: &ActiveCue) -> f64 {
 /// The waveform as vertical lines around the center line, scaled by `gain`
 /// dB (`None`: as it is, and nothing is marked as clipping). Samples at or
 /// over full scale are drawn red.
-pub fn draw_peaks(frame: &mut canvas::Frame, waveform: Option<&[f32]>, gain: Option<f32>) {
+pub fn draw_peaks(frame: &mut canvas::Frame, waveform: Option<&[f32]>, gain: Option<Decibels>) {
     let size = frame.size();
     let center_y = size.height / 2.0;
     let gray = Color::from_rgba8(128, 128, 128, 0.8);
@@ -160,7 +173,7 @@ pub fn draw_peaks(frame: &mut canvas::Frame, waveform: Option<&[f32]>, gain: Opt
     let Some(waveform) = waveform else {
         return;
     };
-    let scale = gain.map_or(1.0, |gain| 10f32.powf(gain / 20.0));
+    let scale = gain.map_or(1.0, |gain| gain.as_amplitude());
     let amplitude = size.height * 0.375;
 
     let mut normal = Vec::new();
@@ -207,13 +220,13 @@ pub fn draw_tooltip(
     frame: &mut canvas::Frame,
     theme: &Theme,
     cursor: Point,
-    duration: Option<f64>,
+    duration: Option<Duration>,
 ) {
     let size = frame.size();
     let label = match duration {
         Some(duration) if size.width > 0.0 => format!(
             "{} / {}",
-            format_seconds(Some(f64::from(cursor.x / size.width) * duration)),
+            format_seconds(Some(duration.mul_f32(cursor.x / size.width))),
             format_seconds(Some(duration)),
         ),
         _ => "--:--.-- / --:--.--".to_string(),
@@ -255,8 +268,8 @@ struct Target<'a> {
     id: Uuid,
     audio: Option<&'a AudioCueParam>,
     waveform: Option<&'a [f32]>,
-    gain_db: f32,
-    duration: Option<f64>,
+    gain_db: Decibels,
+    duration: Option<Duration>,
     range: TimeRange,
     active: Option<&'a ActiveCue>,
     can_seek: bool,
@@ -290,7 +303,7 @@ pub fn view<'a>(
                 waveform: data
                     .map(|data| data.waveform.as_slice())
                     .filter(|waveform| !waveform.is_empty()),
-                gain_db: gain_db(data.map(|data| data.peak)),
+                gain_db: peak_to_gain(data.map(|data| data.peak)),
                 duration,
                 range: audio
                     .map(|audio| TimeRange::new(duration, audio.start_time, audio.end_time))
@@ -330,7 +343,7 @@ impl Waveform<'_> {
         Some(CacheKey {
             path: target.audio.map(|a| a.target.clone()).unwrap_or_default(),
             samples: target.waveform.map_or(0, <[f32]>::len),
-            gain_bits: target.gain_db.to_bits(),
+            gain_bits: target.gain_db.as_db_f32().to_bits(),
         })
     }
 
@@ -457,14 +470,18 @@ impl canvas::Program<Message> for Waveform<'_> {
 mod tests {
     use super::*;
 
+    const fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
+    }
+
     #[test]
     fn the_range_is_the_whole_file_without_start_and_end() {
-        assert_eq!(TimeRange::new(Some(10.0), None, None), TimeRange::FULL);
+        assert_eq!(TimeRange::new(Some(secs(10)), None, None), TimeRange::FULL);
     }
 
     #[test]
     fn the_range_follows_start_and_end_time() {
-        let range = TimeRange::new(Some(10.0), Some(2.0), Some(8.0));
+        let range = TimeRange::new(Some(secs(10)), Some(secs(2)), Some(secs(8)));
         assert_eq!(
             range,
             TimeRange {
@@ -477,7 +494,7 @@ mod tests {
 
     #[test]
     fn a_zero_end_time_means_the_end_of_the_file() {
-        let range = TimeRange::new(Some(10.0), Some(1.0), Some(0.0));
+        let range = TimeRange::new(Some(secs(10)), Some(secs(1)), Some(secs(0)));
         assert_eq!(range.end, 1.0);
     }
 
@@ -489,9 +506,12 @@ mod tests {
 
     #[test]
     fn the_gain_normalizes_to_the_peak() {
-        assert_eq!(gain_db(Some(-6.0)), 6.0);
-        assert_eq!(gain_db(Some(0.0)), 0.0);
-        assert_eq!(gain_db(None), 0.0);
+        assert_eq!(
+            peak_to_gain(Decibels::new(-6.0)),
+            Decibels::new(6.0).unwrap()
+        );
+        assert_eq!(peak_to_gain(Some(Decibels::IDENTITY)), Decibels::IDENTITY);
+        assert_eq!(peak_to_gain(None), Decibels::IDENTITY);
     }
 
     #[test]
@@ -519,8 +539,8 @@ mod tests {
             start: 0.2,
             end: 0.8,
         };
-        let seconds = seek_seconds(0.5, range, 30.0).unwrap();
-        assert!((seconds - 15.0).abs() < 1e-9);
+        let seconds = seek_seconds(0.5, range, secs(30)).unwrap();
+        assert!(seconds.abs_diff(secs(15)).as_secs_f64() < 1e-9);
     }
 
     #[test]
@@ -529,8 +549,8 @@ mod tests {
             start: 0.2,
             end: 0.8,
         };
-        assert_eq!(seek_seconds(0.1, range, 30.0), None);
-        assert_eq!(seek_seconds(0.9, range, 30.0), None);
+        assert_eq!(seek_seconds(0.1, range, secs(30)), None);
+        assert_eq!(seek_seconds(0.9, range, secs(30)), None);
     }
 
     #[test]
@@ -539,6 +559,6 @@ mod tests {
             start: 0.5,
             end: 0.5,
         };
-        assert_eq!(seek_seconds(0.5, range, 30.0), None);
+        assert_eq!(seek_seconds(0.5, range, secs(30)), None);
     }
 }

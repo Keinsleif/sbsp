@@ -41,7 +41,7 @@ use iced::{Alignment, Theme};
 use iced::{Element, Length, Subscription, Task, event, keyboard, mouse};
 #[cfg(feature = "host")]
 use sbsp_backend::BackendSettings;
-use sbsp_backend::controller::ControllerCommand;
+use sbsp_backend::controller::{ControllerCommand, SeekByDirection};
 use sbsp_backend::manager::ModelCommand;
 #[cfg(backend)]
 use sbsp_backend::{
@@ -317,7 +317,7 @@ pub struct State {
     /// The phone layout: the screen shown, and the seek bar while dragged.
     mobile_tab: mobile::Tab,
     /// The cue the drag started on and the position dragged to.
-    mobile_seek: Option<(Uuid, f64)>,
+    mobile_seek: Option<(Uuid, Duration)>,
     /// The remote's connect screen (shown while there is no connection).
     #[cfg(client)]
     connect: connect::Screen,
@@ -1628,11 +1628,23 @@ impl State {
             A::FadeAllOut => vec![ControllerCommand::SoftStopAll],
             A::HardStopAll => vec![ControllerCommand::HardStopAll],
             A::SeekForward => selected_active
-                .map(|(id, _)| ControllerCommand::SeekBy(id, self.preferences.general.seek_amount))
+                .map(|(id, _)| {
+                    ControllerCommand::SeekBy(
+                        id,
+                        self.preferences.general.seek_amount,
+                        sbsp_backend::controller::SeekByDirection::Forward,
+                    )
+                })
                 .into_iter()
                 .collect(),
             A::SeekBackward => selected_active
-                .map(|(id, _)| ControllerCommand::SeekBy(id, -self.preferences.general.seek_amount))
+                .map(|(id, _)| {
+                    ControllerCommand::SeekBy(
+                        id,
+                        self.preferences.general.seek_amount,
+                        sbsp_backend::controller::SeekByDirection::Backward,
+                    )
+                })
                 .into_iter()
                 .collect(),
             // Handled above.
@@ -2788,13 +2800,13 @@ impl State {
                 };
                 let info = self.file_info(Some(&before));
                 let volume = match kind {
-                    editor::Match::Lufs => info.integrated_lufs.and_then(|lufs| {
+                    editor::Match::Lufs => info.integrated_lufs.map(|lufs| {
                         cue_edit::volume_for_lufs(
                             self.live.model().settings.audio.lufs_target,
                             lufs,
                         )
                     }),
-                    editor::Match::Peak => info.peak.and_then(cue_edit::volume_for_peak),
+                    editor::Match::Peak => info.peak.map(cue_edit::volume_for_peak),
                 };
                 match volume.and_then(|volume| cue_edit::set_level(&before, volume)) {
                     Some(edited) => self.send_cue_edit(&before, edited),
@@ -4095,12 +4107,16 @@ impl State {
             }
             mobile::Message::Rewind | mobile::Message::FastForward => match cursor {
                 Some(id) if running => {
-                    let amount = if message == mobile::Message::Rewind {
-                        -self.preferences.general.seek_amount
+                    let direction = if message == mobile::Message::Rewind {
+                        SeekByDirection::Backward
                     } else {
-                        self.preferences.general.seek_amount
+                        SeekByDirection::Forward
                     };
-                    self.send(vec![ControllerCommand::SeekBy(id, amount)])
+                    self.send(vec![ControllerCommand::SeekBy(
+                        id,
+                        self.preferences.general.seek_amount,
+                        direction,
+                    )])
                 }
                 _ => Task::none(),
             },
@@ -4395,7 +4411,7 @@ fn remove_dialog<'a>(count: usize) -> Element<'a, Message> {
 /// dragged on is still the one under the cursor and still active.
 /// Otherwise the seek is dropped rather than landing on another cue.
 fn released_seek(
-    seek: Option<(Uuid, f64)>,
+    seek: Option<(Uuid, Duration)>,
     cursor: Option<Uuid>,
     active: &std::collections::HashMap<Uuid, sbsp_backend::controller::state::ActiveCue>,
 ) -> Option<ControllerCommand> {

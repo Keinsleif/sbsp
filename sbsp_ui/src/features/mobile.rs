@@ -10,6 +10,7 @@
 //! its skip buttons.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use iced::widget::{Space, button, column, container, row, slider, text};
 use iced::{Alignment, Element, Length, Size, Theme};
@@ -82,7 +83,7 @@ pub enum Message {
     FastForward,
     ToggleRepeat,
     /// The seek bar is being dragged to this position.
-    Seek(f64),
+    Seek(Duration),
     SeekReleased,
 }
 
@@ -215,19 +216,19 @@ pub fn frame<'a, M: Clone + 'a>(
 pub struct Controls {
     /// "number・name" of the cue under the cursor (empty without one).
     pub title: String,
-    pub duration: Option<f64>,
+    pub duration: Option<Duration>,
     pub status: Option<PlaybackStatus>,
     /// The cue under the cursor, while it is running.
     pub playing: Option<Playing>,
     /// The seek bar's value while it is being dragged.
-    pub dragging: Option<f64>,
+    pub dragging: Option<Duration>,
     /// The flashing level of the transport buttons (see `widgets::blink`).
     pub blink: f32,
 }
 
 pub struct Playing {
-    pub position: f64,
-    pub duration: f64,
+    pub position: Duration,
+    pub duration: Duration,
     pub repeating: bool,
 }
 
@@ -269,14 +270,21 @@ pub fn controls<'a>(c: Controls, landscape: bool) -> Element<'a, Message> {
     .spacing(2);
 
     let running = c.playing.is_some();
-    let (position, duration, repeating) = c.playing.as_ref().map_or((0.0, 1.0, false), |p| {
-        (p.position, p.duration.max(0.001), p.repeating)
-    });
-    let shown = c.dragging.unwrap_or(position).clamp(0.0, duration);
+    let (position, duration, repeating) =
+        c.playing
+            .as_ref()
+            .map_or((Duration::ZERO, Duration::from_secs(1), false), |p| {
+                (
+                    p.position,
+                    p.duration.max(Duration::from_millis(1)),
+                    p.repeating,
+                )
+            });
+    let shown = c.dragging.unwrap_or(position).min(duration);
 
     let bar: Element<'a, Message> = if running {
-        slider(0.0..=duration as f32, shown as f32, |value| {
-            Message::Seek(f64::from(value))
+        slider(0.0..=duration.as_secs_f32(), shown.as_secs_f32(), |value| {
+            Message::Seek(Duration::from_secs_f32(value))
         })
         .step(0.01_f32)
         .on_release(Message::SeekReleased)
@@ -285,7 +293,7 @@ pub fn controls<'a>(c: Controls, landscape: bool) -> Element<'a, Message> {
         Space::new().height(16.0).into()
     };
     let readout =
-        |seconds: Option<f64>| text(format_seconds(seconds)).font(crate::theme::fonts::MONO);
+        |seconds: Option<Duration>| text(format_seconds(seconds)).font(crate::theme::fonts::MONO);
     let times = row![
         readout(running.then_some(shown)),
         Space::new().width(Length::Fill),

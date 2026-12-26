@@ -8,6 +8,8 @@
 //! it gets the text and the current value and says what should happen, so
 //! the widgets stay dumb and the rules are testable without a window.
 
+use std::time::Duration;
+
 use sbsp_backend::model::cue::audio::Decibels;
 
 use super::time::{format_seconds, parse_seconds};
@@ -157,33 +159,31 @@ pub fn step_number(current: Option<f64>, spec: &NumberSpec, direction: i8) -> f6
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimeSpec {
-    pub accept_minus: bool,
     /// The field shows `value * multiply` (e.g. a duration stored in
     /// seconds but edited in some other unit).
     pub multiply: f64,
-    pub min: Option<f64>,
-    pub max: Option<f64>,
+    pub min: Option<Duration>,
+    pub max: Option<Duration>,
     /// What an emptied field becomes.
-    pub default: f64,
+    pub default: Duration,
 }
 
 impl Default for TimeSpec {
     fn default() -> Self {
         Self {
-            accept_minus: false,
             multiply: 1.0,
             min: None,
             max: None,
-            default: 0.0,
+            default: Duration::ZERO,
         }
     }
 }
 
-pub fn format_time(value: Option<f64>, spec: &TimeSpec) -> String {
-    format_seconds(value.map(|value| value * spec.multiply))
+pub fn format_time(value: Option<Duration>, spec: &TimeSpec) -> String {
+    format_seconds(value.map(|value| value.mul_f64(spec.multiply)))
 }
 
-pub fn commit_time(text: &str, current: Option<f64>, spec: &TimeSpec) -> Commit<f64> {
+pub fn commit_time(text: &str, current: Option<Duration>, spec: &TimeSpec) -> Commit<Duration> {
     let text = text.trim();
     if text == format_time(current, spec) {
         return Commit::Unchanged;
@@ -192,9 +192,13 @@ pub fn commit_time(text: &str, current: Option<f64>, spec: &TimeSpec) -> Commit<
     let value = if text.is_empty() {
         spec.default
     } else {
-        parse_seconds(text, spec.accept_minus) / spec.multiply
+        parse_seconds(text).div_f64(spec.multiply)
     };
-    let value = clamp_to(value, spec.min, spec.max);
+    let value = match (spec.min, spec.max) {
+        (_, Some(max)) if value > max => max,
+        (Some(min), _) if value < min => min,
+        _ => value,
+    };
 
     if Some(value) == current {
         Commit::Unchanged
@@ -337,44 +341,39 @@ mod tests {
         assert_eq!(step_number(None, &spec, -1), 0.75);
     }
 
+    const fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
+    }
+
     #[test]
     fn a_time_is_parsed_clamped_and_compared() {
         let spec = TimeSpec {
-            max: Some(100.0),
+            max: Some(secs(100)),
             ..TimeSpec::default()
         };
         assert_eq!(
-            commit_time("01:30.00", Some(0.0), &spec),
-            Commit::Value(90.0)
+            commit_time("01:30.00", Some(secs(0)), &spec),
+            Commit::Value(secs(90))
         );
-        assert_eq!(commit_time("10:00", Some(0.0), &spec), Commit::Value(100.0));
-        assert_eq!(commit_time("00:00.00", Some(0.0), &spec), Commit::Unchanged);
+        assert_eq!(
+            commit_time("10:00", Some(secs(0)), &spec),
+            Commit::Value(secs(100))
+        );
+        assert_eq!(
+            commit_time("00:00.00", Some(secs(0)), &spec),
+            Commit::Unchanged
+        );
     }
 
     #[test]
     fn an_empty_time_becomes_the_default() {
         let spec = TimeSpec {
-            default: 5.0,
-            ..TimeSpec::default()
-        };
-        assert_eq!(commit_time("", Some(1.0), &spec), Commit::Value(5.0));
-    }
-
-    #[test]
-    fn a_negative_time_needs_accept_minus() {
-        let plain = TimeSpec::default();
-        assert_eq!(
-            commit_time("-00:10.00", Some(3.0), &plain),
-            Commit::Value(0.0)
-        );
-
-        let signed = TimeSpec {
-            accept_minus: true,
+            default: secs(5),
             ..TimeSpec::default()
         };
         assert_eq!(
-            commit_time("-00:10.00", Some(3.0), &signed),
-            Commit::Value(-10.0)
+            commit_time("", Some(secs(1)), &spec),
+            Commit::Value(secs(5))
         );
     }
 
@@ -385,10 +384,10 @@ mod tests {
             ..TimeSpec::default()
         };
         // Shown value is value * 2.
-        assert_eq!(format_time(Some(30.0), &spec), "01:00.00");
+        assert_eq!(format_time(Some(secs(30)), &spec), "01:00.00");
         assert_eq!(
-            commit_time("02:00.00", Some(30.0), &spec),
-            Commit::Value(60.0)
+            commit_time("02:00.00", Some(secs(30)), &spec),
+            Commit::Value(secs(60))
         );
     }
 

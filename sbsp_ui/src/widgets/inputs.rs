@@ -132,7 +132,7 @@ fn step_button<'a>(
 pub fn time_input<'a>(
     id: FieldId,
     label: Option<&str>,
-    value: Option<f64>,
+    value: Option<Duration>,
     spec: &TimeSpec,
     drafts: &Drafts,
     enabled: bool,

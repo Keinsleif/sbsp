@@ -150,6 +150,8 @@ mod tests {
         assert!(!is_audio_file(Path::new("/a/folder")));
     }
 
+    use std::time::Duration;
+
     use super::*;
     use sbsp_backend::model::cue::WaitCueParam;
 
@@ -175,7 +177,12 @@ mod tests {
     }
 
     fn wait(n: u128) -> Cue {
-        cue_with(n, CueParam::Wait(WaitCueParam { duration: 1.0 }))
+        cue_with(
+            n,
+            CueParam::Wait(WaitCueParam {
+                duration: Duration::from_secs(1),
+            }),
+        )
     }
 
     fn is_after(position: &InsertPosition, expected: Uuid) -> bool {

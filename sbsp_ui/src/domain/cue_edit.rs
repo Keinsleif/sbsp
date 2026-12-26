@@ -8,7 +8,7 @@
 //! not send an update to the backend). The backend replaces a cue as a
 //! whole (`update_cue`), as the original editor does.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use sbsp_backend::model::cue::{
     Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, Uuid,
@@ -134,7 +134,7 @@ pub fn set_treat_stop_as_completed(cue: &Cue, value: bool) -> Option<Cue> {
 }
 
 /// Adds `[mm:ss.cc] ` on a line of its own at the end of the notes.
-pub fn append_timestamp(cue: &Cue, position: f64) -> Option<Cue> {
+pub fn append_timestamp(cue: &Cue, position: Duration) -> Option<Cue> {
     let stamp = format!("[{}] ", format_seconds(Some(position)));
     edited(cue, |cue| {
         if !cue.notes.is_empty() && !cue.notes.ends_with('\n') {
@@ -178,14 +178,14 @@ pub fn set_sound_static(cue: &Cue, is_static: bool) -> Option<Cue> {
 
 /// The start and end of the played part as the editor shows them: no
 /// start is 0, no end is the file's duration (when known).
-pub fn audio_start(cue: &Cue) -> Option<f64> {
+pub fn audio_start(cue: &Cue) -> Option<Duration> {
     match &cue.params {
         CueParam::Audio(audio) => audio.start_time,
         _ => None,
     }
 }
 
-pub fn audio_end(cue: &Cue) -> Option<f64> {
+pub fn audio_end(cue: &Cue) -> Option<Duration> {
     match &cue.params {
         CueParam::Audio(audio) => audio.end_time,
         _ => None,
@@ -193,16 +193,16 @@ pub fn audio_end(cue: &Cue) -> Option<f64> {
 }
 
 /// A start of 0 is stored as "no start".
-pub fn set_start_time(cue: &Cue, text: &str, duration: Option<f64>) -> Option<Cue> {
-    let start = audio_start(cue).unwrap_or(0.0);
+pub fn set_start_time(cue: &Cue, text: &str, duration: Option<Duration>) -> Option<Cue> {
+    let start = audio_start(cue).unwrap_or(Duration::ZERO);
     let spec = TimeSpec {
-        min: Some(0.0),
+        min: Some(Duration::ZERO),
         max: audio_end(cue).or(duration),
         ..TimeSpec::default()
     };
     match commit_time(text, Some(start), &spec) {
         Commit::Value(value) => with_audio(cue, |audio| {
-            audio.start_time = (value > 0.0).then_some(value);
+            audio.start_time = (!value.is_zero()).then_some(value);
         }),
         Commit::Unchanged | Commit::Null => None,
     }
@@ -210,20 +210,20 @@ pub fn set_start_time(cue: &Cue, text: &str, duration: Option<f64>) -> Option<Cu
 
 /// An end at the file's duration (or an emptied field) is stored as
 /// "no end".
-pub fn set_end_time(cue: &Cue, text: &str, duration: Option<f64>) -> Option<Cue> {
-    let start = audio_start(cue).unwrap_or(0.0);
+pub fn set_end_time(cue: &Cue, text: &str, duration: Option<Duration>) -> Option<Cue> {
+    let start = audio_start(cue);
     if text.trim().is_empty() {
         return with_audio(cue, |audio| audio.end_time = None);
     }
     let spec = TimeSpec {
-        min: Some(start),
+        min: start,
         max: duration,
         ..TimeSpec::default()
     };
     match commit_time(text, audio_end(cue).or(duration), &spec) {
         Commit::Value(value) => with_audio(cue, |audio| {
             audio.end_time = match duration {
-                Some(duration) if value >= duration - 1e-9 => None,
+                Some(duration) if value >= duration => None,
                 _ => Some(value),
             };
         }),
@@ -251,13 +251,13 @@ pub fn set_level(cue: &Cue, decibels: Decibels) -> Option<Cue> {
 }
 
 /// The volume that brings a file of `integrated_lufs` to `target`.
-pub fn volume_for_lufs(target: f64, integrated_lufs: f64) -> Option<Decibels> {
-    Decibels::new((target - integrated_lufs) as f32)
+pub fn volume_for_lufs(target: Decibels, integrated_lufs: Decibels) -> Decibels {
+    target - integrated_lufs
 }
 
 /// The volume that brings a file's `peak` (dBFS) to 0.
-pub fn volume_for_peak(peak: f32) -> Option<Decibels> {
-    Decibels::new(-peak)
+pub fn volume_for_peak(peak: Decibels) -> Decibels {
+    -peak
 }
 
 pub fn pan(cue: &Cue) -> Option<f32> {
@@ -307,11 +307,11 @@ pub fn set_envelope(cue: &Cue, segments: &[EnvelopeSegment]) -> Option<Cue> {
 
 /// Sets the played part from fractions of the file: the very start is "no
 /// start", the very end "no end". `duration` is the file's (1 if unknown).
-pub fn set_range(cue: &Cue, start: f64, end: f64, duration: Option<f64>) -> Option<Cue> {
-    let duration = duration.unwrap_or(1.0);
+pub fn set_range(cue: &Cue, start: f64, end: f64, duration: Option<Duration>) -> Option<Cue> {
+    let duration = duration?;
     with_audio(cue, |audio| {
-        audio.start_time = (start != 0.0).then_some(start * duration);
-        audio.end_time = (end != 1.0).then_some(end * duration);
+        audio.start_time = (start.is_finite() && start != 0.0).then_some(duration.mul_f64(start));
+        audio.end_time = (end.is_finite() && end != 1.0).then_some(duration.mul_f64(end));
     })
 }
 
@@ -321,7 +321,7 @@ pub fn set_envelope_and_range(
     segments: &[EnvelopeSegment],
     start: f64,
     end: f64,
-    duration: Option<f64>,
+    duration: Option<Duration>,
 ) -> Option<Cue> {
     let with_envelope = set_envelope(cue, segments);
     let base = with_envelope.as_ref().unwrap_or(cue);
@@ -376,7 +376,7 @@ pub fn set_fade_param(cue: &Cue, slot: FadeSlot, param: Option<FadeParam>) -> Op
 
 /// What a newly enabled fade starts as.
 pub const DEFAULT_FADE: FadeParam = FadeParam {
-    duration: 3.0,
+    duration: Duration::from_secs(3),
     easing: Easing::InOutPow(2.0),
 };
 
@@ -601,14 +601,18 @@ mod tests {
     use sbsp_backend::model::cue::{CueCursorAdvanceTriggerOverride as Advance, WaitCueParam};
     use sbsp_backend::model::settings::CursorAdvanceTrigger;
 
-    fn wait(duration: f64) -> Cue {
+    const fn ms(t: u64) -> Duration {
+        Duration::from_millis(t)
+    }
+
+    fn wait(duration: Duration) -> Cue {
         Cue {
             id: Uuid::from_u128(1),
             number: "1".to_string(),
             name: Some("Intro".to_string()),
             notes: String::new(),
             color: CueColor::default(),
-            pre_wait: 0.0,
+            pre_wait: ms(0),
             chain: CueChain::default(),
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: Advance::default(),
@@ -619,7 +623,7 @@ mod tests {
 
     #[test]
     fn an_unchanged_value_makes_no_update() {
-        let cue = wait(1.0);
+        let cue = wait(ms(1000));
         assert!(set_number(&cue, "1").is_none());
         assert!(set_name(&cue, "Intro").is_none());
         assert!(set_color(&cue, CueColor::None).is_none());
@@ -628,7 +632,7 @@ mod tests {
 
     #[test]
     fn number_and_notes_are_stored_as_typed() {
-        let cue = wait(1.0);
+        let cue = wait(ms(1000));
         assert_eq!(set_number(&cue, "2.5A").unwrap().number, "2.5A");
         assert_eq!(set_number(&cue, "").unwrap().number, "");
         assert_eq!(set_notes(&cue, "a\nb").unwrap().notes, "a\nb");
@@ -636,7 +640,7 @@ mod tests {
 
     #[test]
     fn an_empty_name_goes_back_to_the_generated_one() {
-        let cue = wait(1.0);
+        let cue = wait(ms(1000));
         assert_eq!(
             set_name(&cue, "Outro").unwrap().name.as_deref(),
             Some("Outro")
@@ -646,17 +650,17 @@ mod tests {
 
     #[test]
     fn pre_wait_parses_a_time() {
-        let cue = wait(1.0);
-        assert_eq!(set_pre_wait(&cue, "00:02.50").unwrap().pre_wait, 2.5);
+        let cue = wait(ms(1000));
+        assert_eq!(set_pre_wait(&cue, "00:02.50").unwrap().pre_wait, ms(2500));
         assert!(set_pre_wait(&cue, "00:00.00").is_none(), "same as now");
     }
 
     #[test]
     fn only_wait_and_fade_cues_have_a_typable_duration() {
-        let cue = wait(1.0);
+        let cue = wait(ms(1000));
         assert!(duration_is_editable(&cue));
         assert_eq!(set_duration(&cue, "00:05.00").unwrap().params, {
-            CueParam::Wait(WaitCueParam { duration: 5.0 })
+            CueParam::Wait(WaitCueParam { duration: ms(5000) })
         });
 
         let mut start = cue.clone();
@@ -670,7 +674,7 @@ mod tests {
     #[test]
     fn chain_mode_changes_keep_the_target_between_chaining_modes() {
         let target = Uuid::from_u128(9);
-        let mut cue = wait(1.0);
+        let mut cue = wait(ms(1000));
         cue.chain = CueChain::AfterStart {
             target_id: Some(target),
         };
@@ -688,7 +692,7 @@ mod tests {
     #[test]
     fn a_chain_target_needs_a_chaining_mode() {
         let target = Uuid::from_u128(9);
-        let cue = wait(1.0);
+        let cue = wait(ms(1000));
         assert!(set_chain_target(&cue, Some(target)).is_none());
 
         let mut chained = cue.clone();
@@ -701,7 +705,7 @@ mod tests {
 
     #[test]
     fn trigger_settings_are_stored() {
-        let cue = wait(1.0);
+        let cue = wait(ms(1000));
         let advance = Advance::Override(CursorAdvanceTrigger::OnCompleted);
         assert_eq!(
             set_cursor_advance_override(&cue, advance)
@@ -718,25 +722,28 @@ mod tests {
 
     #[test]
     fn a_timestamp_starts_a_new_line() {
-        let cue = wait(1.0);
-        assert_eq!(append_timestamp(&cue, 65.5).unwrap().notes, "[01:05.50] ");
+        let cue = wait(ms(1000));
+        assert_eq!(
+            append_timestamp(&cue, ms(65500)).unwrap().notes,
+            "[01:05.50] "
+        );
 
         let mut noted = cue.clone();
         noted.notes = "first".to_string();
         assert_eq!(
-            append_timestamp(&noted, 1.0).unwrap().notes,
+            append_timestamp(&noted, ms(1000)).unwrap().notes,
             "first\n[00:01.00] "
         );
 
         noted.notes = "first\n".to_string();
         assert_eq!(
-            append_timestamp(&noted, 1.0).unwrap().notes,
+            append_timestamp(&noted, ms(1000)).unwrap().notes,
             "first\n[00:01.00] "
         );
     }
 
     fn audio() -> Cue {
-        let mut cue = wait(1.0);
+        let mut cue = wait(ms(1000));
         cue.params = CueParam::Audio(AudioCueParam {
             target: PathBuf::from("/a.wav"),
             start_time: None,
@@ -757,11 +764,11 @@ mod tests {
         let cue = fade_cue();
         let stopping = set_fade_stop_on_complete(&cue, true).unwrap();
         assert!(matches!(&stopping.params, CueParam::Fade(f) if f.stop_target_on_complete));
-        assert!(set_fade_stop_on_complete(&wait(1.0), true).is_none());
+        assert!(set_fade_stop_on_complete(&wait(ms(1000)), true).is_none());
     }
 
     fn fade_cue() -> Cue {
-        let mut cue = wait(1.0);
+        let mut cue = wait(ms(1000));
         cue.params = CueParam::Fade(sbsp_backend::model::cue::FadeCueParam {
             target: Uuid::from_u128(5),
             volume: Decibels::default(),
@@ -777,30 +784,30 @@ mod tests {
         assert_eq!(audio_start(&cue), None);
         assert_eq!(audio_end(&cue), None);
 
-        let started = set_start_time(&cue, "2", Some(10.0)).unwrap();
-        assert!(matches!(&started.params, CueParam::Audio(a) if a.start_time == Some(2.0)));
+        let started = set_start_time(&cue, "2", Some(ms(10_000))).unwrap();
+        assert!(matches!(&started.params, CueParam::Audio(a) if a.start_time == Some(ms(2000))));
         assert!(
-            set_start_time(&started, "2", Some(10.0)).is_none(),
+            set_start_time(&started, "2", Some(ms(10_000))).is_none(),
             "unchanged"
         );
         // Back to 0 is "no start".
-        let reset = set_start_time(&started, "0", Some(10.0)).unwrap();
+        let reset = set_start_time(&started, "0", Some(ms(10_000))).unwrap();
         assert!(matches!(&reset.params, CueParam::Audio(a) if a.start_time.is_none()));
         // The start cannot pass the end.
-        let clamped = set_start_time(&cue, "99", Some(10.0)).unwrap();
-        assert!(matches!(&clamped.params, CueParam::Audio(a) if a.start_time == Some(10.0)));
+        let clamped = set_start_time(&cue, "99", Some(ms(10_000))).unwrap();
+        assert!(matches!(&clamped.params, CueParam::Audio(a) if a.start_time == Some(ms(10_000))));
 
-        let ended = set_end_time(&cue, "8", Some(10.0)).unwrap();
-        assert!(matches!(&ended.params, CueParam::Audio(a) if a.end_time == Some(8.0)));
+        let ended = set_end_time(&cue, "8", Some(ms(10_000))).unwrap();
+        assert!(matches!(&ended.params, CueParam::Audio(a) if a.end_time == Some(ms(8000))));
         // The duration itself, or an empty field, is "no end".
-        let full = set_end_time(&ended, "10", Some(10.0)).unwrap();
+        let full = set_end_time(&ended, "10", Some(ms(10_000))).unwrap();
         assert!(matches!(&full.params, CueParam::Audio(a) if a.end_time.is_none()));
-        let emptied = set_end_time(&ended, "", Some(10.0)).unwrap();
+        let emptied = set_end_time(&ended, "", Some(ms(10_000))).unwrap();
         assert!(matches!(&emptied.params, CueParam::Audio(a) if a.end_time.is_none()));
         // The end cannot go before the start.
-        let before = set_end_time(&started, "1", Some(10.0)).unwrap();
-        assert!(matches!(&before.params, CueParam::Audio(a) if a.end_time == Some(2.0)));
-        assert!(set_start_time(&wait(1.0), "1", None).is_none());
+        let before = set_end_time(&started, "1", Some(ms(10_000))).unwrap();
+        assert!(matches!(&before.params, CueParam::Audio(a) if a.end_time == Some(ms(2000))));
+        assert!(set_start_time(&wait(ms(1000)), "1", None).is_none());
     }
 
     #[test]
@@ -817,22 +824,25 @@ mod tests {
             level(&set_level(&fade, Decibels::new(-3.0).unwrap()).unwrap()),
             Some(Decibels::new(-3.0).unwrap())
         );
-        assert_eq!(level(&wait(1.0)), None);
-        assert!(set_level(&wait(1.0), Decibels::new(-3.0).unwrap()).is_none());
+        assert_eq!(level(&wait(ms(1000))), None);
+        assert!(set_level(&wait(ms(1000)), Decibels::new(-3.0).unwrap()).is_none());
     }
 
     #[test]
     fn volume_matches_lufs_and_peak() {
         assert_eq!(
-            volume_for_lufs(-14.0, -20.0),
-            Some(Decibels::new(6.0).unwrap())
+            volume_for_lufs(Decibels::new(-14.0).unwrap(), Decibels::new(-20.0).unwrap()),
+            Decibels::new(6.0).unwrap(),
         );
         assert_eq!(
-            volume_for_lufs(-14.0, -10.0),
-            Some(Decibels::new(-4.0).unwrap())
+            volume_for_lufs(Decibels::new(-14.0).unwrap(), Decibels::new(-10.0).unwrap()),
+            Decibels::new(-4.0).unwrap(),
         );
-        assert_eq!(volume_for_peak(-6.0), Some(Decibels::new(6.0).unwrap()));
-        assert_eq!(volume_for_peak(0.0), Some(Decibels::IDENTITY));
+        assert_eq!(
+            volume_for_peak(Decibels::new(-6.0).unwrap()),
+            Decibels::new(6.0).unwrap()
+        );
+        assert_eq!(volume_for_peak(Decibels::IDENTITY), Decibels::IDENTITY);
     }
 
     #[test]
@@ -849,7 +859,7 @@ mod tests {
         let repeated = set_repeat(&cue, true).unwrap();
         assert!(matches!(&repeated.params, CueParam::Audio(a) if a.repeat));
         assert!(set_repeat(&repeated, true).is_none());
-        assert!(set_repeat(&wait(1.0), true).is_none());
+        assert!(set_repeat(&wait(ms(1000)), true).is_none());
     }
 
     #[test]
@@ -872,29 +882,30 @@ mod tests {
         let with = set_envelope(&cue, &segments).unwrap();
         assert_eq!(envelope(&with), segments.to_vec());
         assert!(set_envelope(&with, &segments).is_none());
-        assert!(set_envelope(&wait(1.0), &segments).is_none());
+        assert!(set_envelope(&wait(ms(1000)), &segments).is_none());
 
         // 0.25 .. 0.75 of a 10 s file.
-        let ranged = set_range(&cue, 0.25, 0.75, Some(10.0)).unwrap();
+        let ranged = set_range(&cue, 0.25, 0.75, Some(ms(10_000))).unwrap();
         assert!(
-            matches!(&ranged.params, CueParam::Audio(a) if a.start_time == Some(2.5) && a.end_time == Some(7.5))
+            matches!(&ranged.params, CueParam::Audio(a) if a.start_time == Some(ms(2500)) && a.end_time == Some(ms(7500)))
         );
         // The very start and end are "none".
-        let full = set_range(&ranged, 0.0, 1.0, Some(10.0)).unwrap();
+        let full = set_range(&ranged, 0.0, 1.0, Some(ms(10_000))).unwrap();
         assert!(
             matches!(&full.params, CueParam::Audio(a) if a.start_time.is_none() && a.end_time.is_none())
         );
-        assert!(set_range(&cue, 0.0, 1.0, Some(10.0)).is_none());
+        assert!(set_range(&cue, 0.0, 1.0, Some(ms(10_000))).is_none());
 
         // One drag changes both; one of them changing is enough.
-        let both = set_envelope_and_range(&cue, &segments, 0.5, 1.0, Some(10.0)).unwrap();
+        let both = set_envelope_and_range(&cue, &segments, 0.5, 1.0, Some(ms(10_000))).unwrap();
         assert_eq!(envelope(&both), segments.to_vec());
-        assert!(matches!(&both.params, CueParam::Audio(a) if a.start_time == Some(5.0)));
-        let only_range = set_envelope_and_range(&both, &segments, 0.4, 1.0, Some(10.0)).unwrap();
-        assert!(matches!(&only_range.params, CueParam::Audio(a) if a.start_time == Some(4.0)));
-        let only_envelope = set_envelope_and_range(&both, &[], 0.5, 1.0, Some(10.0)).unwrap();
+        assert!(matches!(&both.params, CueParam::Audio(a) if a.start_time == Some(ms(5000))));
+        let only_range =
+            set_envelope_and_range(&both, &segments, 0.4, 1.0, Some(ms(10_000))).unwrap();
+        assert!(matches!(&only_range.params, CueParam::Audio(a) if a.start_time == Some(ms(4000))));
+        let only_envelope = set_envelope_and_range(&both, &[], 0.5, 1.0, Some(ms(10_000))).unwrap();
         assert!(envelope(&only_envelope).is_empty());
-        assert!(set_envelope_and_range(&both, &segments, 0.5, 1.0, Some(10.0)).is_none());
+        assert!(set_envelope_and_range(&both, &segments, 0.5, 1.0, Some(ms(10_000))).is_none());
     }
 
     #[test]
@@ -903,7 +914,7 @@ mod tests {
         let moved = set_audio_target(&cue, PathBuf::from("/b.wav")).unwrap();
         assert!(matches!(&moved.params, CueParam::Audio(a) if a.target == *"/b.wav"));
         assert!(set_audio_target(&cue, PathBuf::from("/a.wav")).is_none());
-        assert!(set_audio_target(&wait(1.0), PathBuf::from("/b.wav")).is_none());
+        assert!(set_audio_target(&wait(ms(1000)), PathBuf::from("/b.wav")).is_none());
 
         let loaded = set_sound_static(&cue, true).unwrap();
         assert!(matches!(&loaded.params, CueParam::Audio(a) if a.sound_type == SoundType::Static));
@@ -937,7 +948,7 @@ mod tests {
         let cue = fade_cue();
         assert!(set_fade_param(&cue, FadeSlot::Fade, None).is_none());
         let longer = FadeParam {
-            duration: 5.0,
+            duration: ms(5000),
             ..DEFAULT_FADE
         };
         let edited = set_fade_param(&cue, FadeSlot::Fade, Some(longer)).unwrap();
@@ -948,7 +959,7 @@ mod tests {
     #[test]
     fn fade_duration_parses_a_time() {
         let param = fade_with_duration(DEFAULT_FADE, "00:07.50").unwrap();
-        assert_eq!(param.duration, 7.5);
+        assert_eq!(param.duration, ms(7500));
         assert!(fade_with_duration(DEFAULT_FADE, "00:03.00").is_none());
     }
 
@@ -1008,12 +1019,12 @@ mod tests {
         let quieter = set_fade_volume(&cue, Decibels::new(-12.0).unwrap()).unwrap();
         assert_eq!(fade_volume(&quieter), Some(Decibels::new(-12.0).unwrap()));
         assert!(set_fade_volume(&quieter, Decibels::new(-12.0).unwrap()).is_none());
-        assert!(set_fade_volume(&wait(1.0), Decibels::new(-12.0).unwrap()).is_none());
+        assert!(set_fade_volume(&wait(ms(1000)), Decibels::new(-12.0).unwrap()).is_none());
     }
 
     #[test]
     fn playback_cues_have_a_target_and_stop_has_hard() {
-        let mut cue = wait(1.0);
+        let mut cue = wait(ms(1000));
         cue.params = CueParam::Stop(sbsp_backend::model::cue::StopCueParam {
             target: Uuid::from_u128(5),
             hard: false,
@@ -1032,11 +1043,11 @@ mod tests {
             target: Uuid::from_u128(5),
         });
         assert!(set_stop_hard(&start, true).is_none());
-        assert!(set_playback_target(&wait(1.0), Uuid::from_u128(6)).is_none());
+        assert!(set_playback_target(&wait(ms(1000)), Uuid::from_u128(6)).is_none());
     }
 
     fn group(mode: GroupMode) -> Cue {
-        let mut cue = wait(1.0);
+        let mut cue = wait(ms(1000));
         cue.params = CueParam::Group {
             base: sbsp_backend::model::cue::group::GroupCueParamBase { mode },
             children: Vec::new(),
@@ -1061,7 +1072,7 @@ mod tests {
         );
 
         assert!(set_group_mode_kind(&back, GroupModeKind::Playlist).is_none());
-        assert!(set_group_mode_kind(&wait(1.0), GroupModeKind::Concurrency).is_none());
+        assert!(set_group_mode_kind(&wait(ms(1000)), GroupModeKind::Concurrency).is_none());
     }
 
     #[test]

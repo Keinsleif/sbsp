@@ -10,6 +10,7 @@
 //! not under `state/`.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use crate::settings::NameFormatSettings;
 use sbsp_backend::model::cue::{Cue, CueParam, Uuid, group::GroupMode};
@@ -133,10 +134,10 @@ fn group_mode_name(mode: &GroupMode) -> &'static str {
 /// cues with an intrinsic duration (wait, fade) return it directly;
 /// everything else (start/stop/pause/load/group) has no duration of its
 /// own.
-pub fn calculate_duration(param: &CueParam, total_duration: Option<f64>) -> Option<f64> {
+pub fn calculate_duration(param: &CueParam, total_duration: Option<Duration>) -> Option<Duration> {
     match param {
         CueParam::Audio(audio) => {
-            let total = total_duration.filter(|d| !d.is_nan())?;
+            let total = total_duration?;
             let mut duration = total;
             if let Some(end_time) = audio.end_time
                 && end_time < total
@@ -144,7 +145,7 @@ pub fn calculate_duration(param: &CueParam, total_duration: Option<f64>) -> Opti
                 duration = end_time;
             }
             if let Some(start_time) = audio.start_time {
-                duration -= start_time;
+                duration = duration.saturating_sub(start_time);
             }
             Some(duration)
         }
@@ -165,8 +166,8 @@ pub fn calculate_duration(param: &CueParam, total_duration: Option<f64>) -> Opti
 /// (`assetResult.getMetadata(cue.id)`, keyed by cue id, not by asset path).
 pub fn get_duration(
     cue: Option<&Cue>,
-    asset_duration: impl Fn(Uuid) -> Option<f64>,
-) -> Option<f64> {
+    asset_duration: impl Fn(Uuid) -> Option<Duration>,
+) -> Option<Duration> {
     let cue = cue?;
     match &cue.params {
         CueParam::Wait(param) => Some(param.duration),
@@ -192,7 +193,7 @@ mod tests {
             name: None,
             notes: String::new(),
             color: CueColor::default(),
-            pre_wait: 0.0,
+            pre_wait: Duration::ZERO,
             chain: CueChain::default(),
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::default(),
@@ -240,7 +241,9 @@ mod tests {
         let cue = bare_cue(
             Uuid::new_v4(),
             None,
-            CueParam::Wait(WaitCueParam { duration: 90.0 }),
+            CueParam::Wait(WaitCueParam {
+                duration: Duration::from_secs(90),
+            }),
         );
         // format_human(90.0) == "01m 30.0s": the minute-branch always
         // appends ".{ms}", even when ms trims down to a single "0" (see
@@ -257,7 +260,9 @@ mod tests {
         let target = bare_cue(
             target_id,
             None,
-            CueParam::Wait(WaitCueParam { duration: 1.0 }),
+            CueParam::Wait(WaitCueParam {
+                duration: Duration::from_secs(1),
+            }),
         );
         let start_id = Uuid::new_v4();
         let start = bare_cue(
@@ -310,9 +315,9 @@ mod tests {
     fn calculate_duration_audio_trims_to_end_and_start() {
         let param = CueParam::Audio(AudioCueParam {
             target: PathBuf::new(),
-            start_time: Some(2.0),
+            start_time: Some(Duration::from_secs(2)),
             fade_in_param: None,
-            end_time: Some(8.0),
+            end_time: Some(Duration::from_secs(8)),
             fade_out_param: None,
             volume: Default::default(),
             pan: 0.0,
@@ -321,7 +326,10 @@ mod tests {
             envelope: Vec::new(),
         });
         // total 10s, trimmed to end_time 8s, then offset by start_time 2s.
-        assert_eq!(calculate_duration(&param, Some(10.0)), Some(6.0));
+        assert_eq!(
+            calculate_duration(&param, Some(Duration::from_secs(10))),
+            Some(Duration::from_secs(6))
+        );
     }
 
     #[test]

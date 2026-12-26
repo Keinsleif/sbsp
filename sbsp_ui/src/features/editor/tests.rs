@@ -7,6 +7,10 @@ use sbsp_backend::model::cue::{
     CueCursorAdvanceTriggerOverride as Advance, CueParam, WaitCueParam,
 };
 
+const fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+
 fn cue() -> Cue {
     Cue {
         id: Uuid::from_u128(1),
@@ -14,12 +18,12 @@ fn cue() -> Cue {
         name: None,
         notes: "memo".to_string(),
         color: CueColor::default(),
-        pre_wait: 0.0,
+        pre_wait: secs(0),
         chain: CueChain::default(),
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: Advance::default(),
         parent_id: None,
-        params: CueParam::Wait(WaitCueParam { duration: 1.0 }),
+        params: CueParam::Wait(WaitCueParam { duration: secs(1) }),
     }
 }
 
@@ -132,7 +136,12 @@ fn a_timestamp_needs_a_position() {
         editor.update(Message::Timestamp, Some(&cue), None, Instant::now()),
         Update::None
     ));
-    match editor.update(Message::Timestamp, Some(&cue), Some(3.0), Instant::now()) {
+    match editor.update(
+        Message::Timestamp,
+        Some(&cue),
+        Some(secs(3)),
+        Instant::now(),
+    ) {
         Update::Edit(edited) => assert_eq!(edited.notes, "memo\n[00:03.00] "),
         _ => panic!("expected an edit"),
     }
@@ -148,7 +157,7 @@ fn fade_cue() -> Cue {
         target: Uuid::from_u128(2),
         volume: Decibels::new(-6.0).unwrap(),
         fade_param: FadeParam {
-            duration: 3.0,
+            duration: secs(3),
             easing: Easing::InOutPow(2.0),
         },
         stop_target_on_complete: false,
@@ -176,7 +185,7 @@ fn fade_fields_edit_the_fade() {
         cue_edit::fade_param(&edited, FadeSlot::Fade)
             .unwrap()
             .duration,
-        5.0
+        secs(5)
     );
 
     assert!(editor.apply(&Outcome::Step(power, 1), &cue).is_some());
@@ -254,7 +263,7 @@ fn audio_cues_have_a_levels_tab() {
 fn time_fields_use_the_files_duration() {
     let editor = Editor {
         file: FileInfo {
-            duration: Some(10.0),
+            duration: Some(secs(10)),
             ..FileInfo::default()
         },
         ..Editor::default()
@@ -262,13 +271,13 @@ fn time_fields_use_the_files_duration() {
     let cue = audio_cue();
 
     let edited = editor.apply(&commit(END, "4"), &cue).unwrap();
-    assert_eq!(cue_edit::audio_end(&edited), Some(4.0));
+    assert_eq!(cue_edit::audio_end(&edited), Some(secs(4)));
     assert!(
         editor.apply(&commit(END, "10"), &cue).is_none(),
         "the duration is no end"
     );
     let started = editor.apply(&commit(START, "1"), &cue).unwrap();
-    assert_eq!(cue_edit::audio_start(&started), Some(1.0));
+    assert_eq!(cue_edit::audio_start(&started), Some(secs(1)));
     assert_eq!(
         cue_edit::pan(&editor.apply(&commit(PAN, "0.5"), &cue).unwrap()),
         Some(0.5)
@@ -333,9 +342,9 @@ fn seg(start: f64, end: f64, volume: Decibels) -> EnvelopeSegment {
 fn analyzed() -> Editor {
     Editor {
         file: FileInfo {
-            duration: Some(10.0),
-            sound_start: Some(1.0),
-            sound_end: Some(9.0),
+            duration: Some(secs(10)),
+            sound_start: Some(secs(1)),
+            sound_end: Some(secs(9)),
             ..FileInfo::default()
         },
         ..Editor::default()
@@ -372,7 +381,7 @@ fn a_dragged_envelope_is_shown_and_saved_when_the_drag_ends() {
     ) {
         Update::Edit(edited) => {
             assert_eq!(cue_edit::envelope(&edited), dragged);
-            assert!(matches!(&edited.params, CueParam::Audio(a) if a.start_time == Some(2.0)));
+            assert!(matches!(&edited.params, CueParam::Audio(a) if a.start_time == Some(secs(2))));
 
             // It stays on screen until the backend's answer matches it.
             editor.sync(Some(&cue), &Drafts::default());
@@ -579,13 +588,13 @@ fn skipping_silence_moves_the_markers_to_the_first_and_last_sound() {
         _ => panic!("expected an edit"),
     };
     assert!(
-        matches!(&first.params, CueParam::Audio(a) if a.start_time == Some(1.0) && a.end_time.is_none())
+        matches!(&first.params, CueParam::Audio(a) if a.start_time == Some(secs(1)) && a.end_time.is_none())
     );
 
     match editor.update(Message::SkipLastSilence, Some(&first), None, now) {
         Update::Edit(edited) => {
             assert!(
-                matches!(&edited.params, CueParam::Audio(a) if a.start_time == Some(1.0) && a.end_time == Some(9.0))
+                matches!(&edited.params, CueParam::Audio(a) if a.start_time == Some(secs(1)) && a.end_time == Some(secs(9)))
             );
         }
         _ => panic!("expected an edit"),
@@ -605,12 +614,12 @@ fn a_click_while_playing_seeks() {
     let cue = audio_cue();
     assert!(matches!(
         editor.update(
-            Message::Wave(waveform_editor::Message::Seek(4.0)),
+            Message::Wave(waveform_editor::Message::Seek(secs(4))),
             Some(&cue),
             None,
             Instant::now()
         ),
-        Update::Seek(id, seconds) if id == cue.id && seconds == 4.0
+        Update::Seek(id, seconds) if id == cue.id && seconds == secs(4)
     ));
 }
 

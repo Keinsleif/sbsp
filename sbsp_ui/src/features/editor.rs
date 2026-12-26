@@ -16,6 +16,7 @@
 
 use crate::platform::time::Instant;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use iced::widget::{Space, button, center, column, container, row, text, text_editor};
 use iced::{Alignment, Element, Length, Theme};
@@ -201,7 +202,7 @@ pub enum Update {
     /// Set the cue's volume from the analyzed file (the app knows it).
     MatchVolume(Match),
     /// Seek the playing cue.
-    Seek(Uuid, f64),
+    Seek(Uuid, Duration),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -290,7 +291,7 @@ impl Editor {
         &mut self,
         message: Message,
         cue: Option<&Cue>,
-        position: Option<f64>,
+        position: Option<Duration>,
         now: Instant,
     ) -> Update {
         match message {
@@ -472,24 +473,28 @@ impl Editor {
                     Message::SkipFirstSilence => {
                         let (_, range) = self.shown(cue);
                         match (self.file.sound_start, self.file.duration) {
-                            (Some(start), Some(duration)) if duration > 0.0 => cue_edit::set_range(
-                                cue,
-                                (start / duration).clamp(0.0, range.end),
-                                range.end,
-                                self.file.duration,
-                            ),
+                            (Some(start), Some(duration)) if !duration.is_zero() => {
+                                cue_edit::set_range(
+                                    cue,
+                                    start.div_duration_f64(duration).clamp(0.0, range.end),
+                                    range.end,
+                                    self.file.duration,
+                                )
+                            }
                             _ => None,
                         }
                     }
                     Message::SkipLastSilence => {
                         let (_, range) = self.shown(cue);
                         match (self.file.sound_end, self.file.duration) {
-                            (Some(end), Some(duration)) if duration > 0.0 => cue_edit::set_range(
-                                cue,
-                                range.start,
-                                (end / duration).clamp(range.start, 1.0),
-                                self.file.duration,
-                            ),
+                            (Some(end), Some(duration)) if !duration.is_zero() => {
+                                cue_edit::set_range(
+                                    cue,
+                                    range.start,
+                                    end.div_duration_f64(duration).clamp(range.start, 1.0),
+                                    self.file.duration,
+                                )
+                            }
                             _ => None,
                         }
                     }
@@ -532,7 +537,7 @@ impl Editor {
         &self,
         commit: &field::Commit,
         cue: &Cue,
-        duration: Option<f64>,
+        duration: Option<Duration>,
     ) -> Option<Cue> {
         self.apply_commit(commit.field, commit.text.as_str(), cue, duration)
     }
@@ -542,7 +547,7 @@ impl Editor {
         id: FieldId,
         text: &str,
         cue: &Cue,
-        duration: Option<f64>,
+        duration: Option<Duration>,
     ) -> Option<Cue> {
         match id {
             NUMBER => return cue_edit::set_number(cue, text),
@@ -684,7 +689,7 @@ pub struct Context<'a> {
     pub name_format: &'a NameFormatSettings,
     pub drafts: &'a Drafts,
     /// The cue's duration as the list shows it.
-    pub duration: Option<f64>,
+    pub duration: Option<Duration>,
     /// Whether the cue is playing (its chain mode is locked, and a
     /// timestamp can be taken).
     pub is_active: bool,
@@ -693,7 +698,7 @@ pub struct Context<'a> {
     /// The selected audio cue's file, as far as it has been analyzed.
     pub file: FileInfo,
     /// The loudness the "LUFS" button aims for.
-    pub lufs_target: f64,
+    pub lufs_target: Decibels,
     /// The selected audio cue's waveform, once analyzed.
     pub waveform: Option<&'a [f32]>,
     /// The selected cue's progress while it plays.
@@ -707,19 +712,19 @@ pub struct Playing {
     /// How far through the played part (0..1).
     pub ratio: f64,
     /// The cue's duration in seconds.
-    pub duration: f64,
+    pub duration: Duration,
 }
 
 /// What the analysis of an audio cue's file says.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct FileInfo {
-    pub duration: Option<f64>,
-    pub integrated_lufs: Option<f64>,
+    pub duration: Option<Duration>,
+    pub integrated_lufs: Option<Decibels>,
     /// dBFS.
-    pub peak: Option<f32>,
+    pub peak: Option<Decibels>,
     /// Where the file's first sound begins and its last ends (seconds).
-    pub sound_start: Option<f64>,
-    pub sound_end: Option<f64>,
+    pub sound_start: Option<Duration>,
+    pub sound_end: Option<Duration>,
 }
 
 /// `flat` is the cue list in display order (hidden rows included), for

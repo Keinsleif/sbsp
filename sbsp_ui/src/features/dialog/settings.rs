@@ -15,9 +15,11 @@ mod hotkey_tab;
 mod template_tab;
 
 pub use hotkey_tab::Slot;
+use sbsp_backend::model::cue::audio::Decibels;
 pub use template_tab::{Editing, Kind as TemplateKind};
 
 use std::fmt;
+use std::time::Duration;
 
 use crate::i18n::Language;
 use crate::settings::AudioHardwareSettings;
@@ -203,19 +205,22 @@ impl SettingsDialog {
                     SHOW_NAME => self.show_name = text.to_owned(),
                     ASSETS_DIRECTORY => self.show.general.copy_assets_destination = text.to_owned(),
                     LUFS_TARGET => {
-                        if let Commit::Value(value) =
-                            commit_number(text, Some(self.show.audio.lufs_target), &lufs_spec())
+                        if let Commit::Value(value) = commit_number(
+                            text,
+                            Some(self.show.audio.lufs_target.as_db_f32() as f64),
+                            &lufs_spec(),
+                        ) && let Some(db) = Decibels::new(value as f32)
                         {
-                            self.show.audio.lufs_target = value;
+                            self.show.audio.lufs_target = db;
                         }
                     }
                     SEEK_AMOUNT => {
                         if let Commit::Value(value) = commit_number(
                             text,
-                            Some(self.preferences.general.seek_amount),
+                            Some(self.preferences.general.seek_amount.as_secs_f64()),
                             &seek_spec(),
                         ) {
-                            self.preferences.general.seek_amount = value;
+                            self.preferences.general.seek_amount = Duration::from_secs_f64(value);
                         }
                     }
                     other => {
@@ -227,15 +232,21 @@ impl SettingsDialog {
             }
             Outcome::Step(id, direction) => match *id {
                 SEEK_AMOUNT => {
-                    self.preferences.general.seek_amount = step_number(
-                        Some(self.preferences.general.seek_amount),
+                    self.preferences.general.seek_amount = Duration::from_secs_f64(step_number(
+                        Some(self.preferences.general.seek_amount.as_secs_f64()),
                         &seek_spec(),
                         *direction,
-                    );
+                    ));
                 }
                 LUFS_TARGET => {
-                    self.show.audio.lufs_target =
-                        step_number(Some(self.show.audio.lufs_target), &lufs_spec(), *direction);
+                    if let Some(db) = Decibels::new(step_number(
+                        Some(self.show.audio.lufs_target.as_db_f32() as f64),
+                        &lufs_spec(),
+                        *direction,
+                    ) as f32)
+                    {
+                        self.show.audio.lufs_target = db;
+                    }
                 }
                 _ => {}
             },
@@ -607,7 +618,7 @@ fn audio_logic_page<'a>(dialog: &SettingsDialog, drafts: &Drafts) -> Element<'a,
                 label: Some(fl!("dialog-settings-show-audio-logic-target-lufs").as_str()),
                 prefix: None,
                 suffix: Some("LUFS".to_owned()),
-                value: Some(audio.lufs_target),
+                value: Some(audio.lufs_target.as_db_f32() as f64),
                 spec: lufs_spec(),
                 show_buttons: false,
                 enabled: true,
@@ -640,7 +651,7 @@ fn global_general_page<'a>(dialog: &SettingsDialog, drafts: &Drafts) -> Element<
                     label: Some(fl!("dialog-settings-global-general-seek-amount").as_str()),
                     prefix: None,
                     suffix: None,
-                    value: Some(general.seek_amount),
+                    value: Some(general.seek_amount.as_secs_f64()),
                     spec: seek_spec(),
                     show_buttons: true,
                     enabled: true,
@@ -778,11 +789,14 @@ mod tests {
     #[test]
     fn the_dialog_starts_from_the_current_settings() {
         let mut preferences = Preferences::default();
-        preferences.general.seek_amount = 3.0;
+        preferences.general.seek_amount = Duration::from_secs(3);
         let dialog = SettingsDialog::new("My show", &ShowSettings::default(), &preferences);
 
         assert_eq!(dialog.show_name, "My show");
-        assert_eq!(dialog.preferences.general.seek_amount, 3.0);
+        assert_eq!(
+            dialog.preferences.general.seek_amount,
+            Duration::from_secs(3)
+        );
         assert_eq!(dialog.tab, Tab::ShowGeneral);
     }
 
@@ -802,16 +816,24 @@ mod tests {
     fn numbers_are_rounded_and_limited() {
         let mut d = dialog();
         d.apply(&commit(SEEK_AMOUNT, "-4"));
-        assert_eq!(d.preferences.general.seek_amount, 0.0, "not below 0");
+        assert_eq!(
+            d.preferences.general.seek_amount,
+            Duration::ZERO,
+            "not below 0"
+        );
 
         d.apply(&commit(SEEK_AMOUNT, "2.456"));
-        assert_eq!(d.preferences.general.seek_amount, 2.46);
+        assert_eq!(
+            d.preferences.general.seek_amount,
+            Duration::from_millis(2460)
+        );
 
         d.apply(&commit(LUFS_TARGET, "-23"));
-        assert_eq!(d.show.audio.lufs_target, -23.0);
+        assert_eq!(d.show.audio.lufs_target, Decibels::new(-23.0).unwrap());
         d.apply(&commit(LUFS_TARGET, "loud"));
         assert_eq!(
-            d.show.audio.lufs_target, -23.0,
+            d.show.audio.lufs_target,
+            Decibels::new(-23.0).unwrap(),
             "unusable text changes nothing"
         );
     }
@@ -821,7 +843,10 @@ mod tests {
         let mut d = dialog();
         let before = d.preferences.general.seek_amount;
         d.apply(&Outcome::Step(SEEK_AMOUNT, 1));
-        assert_eq!(d.preferences.general.seek_amount, before + 1.0);
+        assert_eq!(
+            d.preferences.general.seek_amount,
+            before + Duration::from_secs(1)
+        );
         d.apply(&Outcome::Step(SEEK_AMOUNT, -1));
         d.apply(&Outcome::Step(SEEK_AMOUNT, -1));
         d.apply(&Outcome::Step(SEEK_AMOUNT, -1));
@@ -830,7 +855,7 @@ mod tests {
         d.apply(&Outcome::Step(SEEK_AMOUNT, -1));
         d.apply(&Outcome::Step(SEEK_AMOUNT, -1));
         d.apply(&Outcome::Step(SEEK_AMOUNT, -1));
-        assert!(d.preferences.general.seek_amount >= 0.0);
+        assert!(d.preferences.general.seek_amount.is_zero());
     }
 
     #[test]
