@@ -18,7 +18,7 @@ use sbsp_backend::model::cue::{
 
 use crate::domain::easing::{Curve, CurveKind};
 use crate::domain::envelope;
-use crate::domain::field::{Commit, NumberSpec, TimeSpec, commit_number, commit_time, step_number};
+use crate::domain::field::{NumberSpec, TimeSpec, commit_number, commit_time, step_number};
 use crate::domain::time::format_seconds;
 
 fn edited(cue: &Cue, change: impl FnOnce(&mut Cue)) -> Option<Cue> {
@@ -43,10 +43,8 @@ pub fn set_notes(cue: &Cue, text: &str) -> Option<Cue> {
 }
 
 pub fn set_pre_wait(cue: &Cue, text: &str) -> Option<Cue> {
-    match commit_time(text, Some(cue.pre_wait), &TimeSpec::default()) {
-        Commit::Value(value) => edited(cue, |cue| cue.pre_wait = value),
-        Commit::Unchanged | Commit::Null => None,
-    }
+    let value = commit_time(text, Some(cue.pre_wait), &TimeSpec::default())?;
+    edited(cue, |cue| cue.pre_wait = value)
 }
 
 /// Whether the duration can be typed: only wait and fade cues own one
@@ -61,9 +59,7 @@ pub fn set_duration(cue: &Cue, text: &str) -> Option<Cue> {
         CueParam::Fade(fade) => fade.fade_param.duration,
         _ => return None,
     };
-    let Commit::Value(value) = commit_time(text, Some(current), &TimeSpec::default()) else {
-        return None;
-    };
+    let value = commit_time(text, Some(current), &TimeSpec::default())?;
     edited(cue, |cue| match &mut cue.params {
         CueParam::Wait(wait) => wait.duration = value,
         CueParam::Fade(fade) => fade.fade_param.duration = value,
@@ -200,12 +196,10 @@ pub fn set_start_time(cue: &Cue, text: &str, duration: Option<Duration>) -> Opti
         max: audio_end(cue).or(duration),
         ..TimeSpec::default()
     };
-    match commit_time(text, Some(start), &spec) {
-        Commit::Value(value) => with_audio(cue, |audio| {
-            audio.start_time = (!value.is_zero()).then_some(value);
-        }),
-        Commit::Unchanged | Commit::Null => None,
-    }
+    let value = commit_time(text, Some(start), &spec)?;
+    with_audio(cue, |audio| {
+        audio.start_time = (!value.is_zero()).then_some(value);
+    })
 }
 
 /// An end at the file's duration (or an emptied field) is stored as
@@ -220,15 +214,13 @@ pub fn set_end_time(cue: &Cue, text: &str, duration: Option<Duration>) -> Option
         max: duration,
         ..TimeSpec::default()
     };
-    match commit_time(text, audio_end(cue).or(duration), &spec) {
-        Commit::Value(value) => with_audio(cue, |audio| {
-            audio.end_time = match duration {
-                Some(duration) if value >= duration => None,
-                _ => Some(value),
-            };
-        }),
-        Commit::Unchanged | Commit::Null => None,
-    }
+    let value = commit_time(text, audio_end(cue).or(duration), &spec)?;
+    with_audio(cue, |audio| {
+        audio.end_time = match duration {
+            Some(duration) if value >= duration => None,
+            _ => Some(value),
+        };
+    })
 }
 
 /// The volume (dB) of an audio or fade cue: what the volume fader shows.
@@ -281,10 +273,8 @@ pub const PAN_SPEC: NumberSpec = NumberSpec {
 };
 
 pub fn set_pan_text(cue: &Cue, text: &str) -> Option<Cue> {
-    match commit_number(text, pan(cue).map(f64::from), &PAN_SPEC) {
-        Commit::Value(value) => set_pan(cue, value as f32),
-        Commit::Unchanged | Commit::Null => None,
-    }
+    let value = commit_number(text, pan(cue), &PAN_SPEC)?;
+    set_pan(cue, value)
 }
 
 pub fn set_repeat(cue: &Cue, repeat: bool) -> Option<Cue> {
@@ -398,10 +388,8 @@ pub fn fade_enabled(current: Option<FadeParam>, enabled: bool) -> Option<FadePar
 }
 
 pub fn fade_with_duration(param: FadeParam, text: &str) -> Option<FadeParam> {
-    match commit_time(text, Some(param.duration), &TimeSpec::default()) {
-        Commit::Value(duration) => Some(FadeParam { duration, ..param }),
-        Commit::Unchanged | Commit::Null => None,
-    }
+    let duration = commit_time(text, Some(param.duration), &TimeSpec::default())?;
+    Some(FadeParam { duration, ..param })
 }
 
 /// Changing the curve keeps the intensity (2 if there was none yet);
@@ -426,17 +414,15 @@ pub fn fade_with_power(param: FadeParam, text: &str) -> Option<FadeParam> {
     if current.kind == CurveKind::Linear {
         return None;
     }
-    match commit_number(text, current.power, &FADE_POWER) {
-        Commit::Value(power) => Some(FadeParam {
-            easing: Curve {
-                kind: current.kind,
-                power: Some(power),
-            }
-            .into(),
-            ..param
-        }),
-        Commit::Unchanged | Commit::Null => None,
-    }
+    let value = commit_number(text, current.power, &FADE_POWER)?;
+    Some(FadeParam {
+        easing: Curve {
+            kind: current.kind,
+            power: Some(value),
+        }
+        .into(),
+        ..param
+    })
 }
 
 /// The intensity field's +/- buttons.
@@ -446,10 +432,10 @@ pub fn fade_step_power(param: FadeParam, direction: i8) -> Option<FadeParam> {
         return None;
     }
     let power = step_number(current.power, &FADE_POWER, direction);
-    (Some(power) != current.power).then(|| FadeParam {
+    (power != current.power).then(|| FadeParam {
         easing: Curve {
             kind: current.kind,
-            power: Some(power),
+            power,
         }
         .into(),
         ..param

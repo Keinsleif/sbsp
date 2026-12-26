@@ -10,7 +10,7 @@
 use iced::widget::{button, column, row, text};
 use iced::{Alignment, Element, Length};
 
-use crate::domain::field::{Commit, NumberSpec, commit_number, step_number};
+use crate::domain::field::{NumberSpec, commit_number, step_number};
 use crate::fl;
 use crate::platform::text_prompt::InputMode;
 use crate::widgets::field::{self, Drafts, FieldId, Outcome, tap_prompt, text_field};
@@ -83,14 +83,12 @@ impl Dialog {
     pub fn apply(&mut self, outcome: &Outcome) {
         match outcome {
             Outcome::Commit(commit) if commit.field == START => {
-                if let Commit::Value(value) =
-                    commit_number(&commit.text, Some(self.start), &start_spec())
-                {
+                if let Some(value) = commit_number(&commit.text, Some(self.start), &start_spec()) {
                     self.start = value;
                 }
             }
             Outcome::Commit(commit) if commit.field == INCREMENT => {
-                if let Commit::Value(value) =
+                if let Some(value) =
                     commit_number(&commit.text, Some(self.increment), &increment_spec())
                 {
                     self.increment = value;
@@ -103,10 +101,16 @@ impl Dialog {
                 self.suffix = commit.text.clone();
             }
             Outcome::Step(id, direction) if *id == START => {
-                self.start = step_number(Some(self.start), &start_spec(), *direction);
+                if let Some(value) = step_number(Some(self.start), &start_spec(), *direction) {
+                    self.start = value;
+                }
             }
             Outcome::Step(id, direction) if *id == INCREMENT => {
-                self.increment = step_number(Some(self.increment), &increment_spec(), *direction);
+                if let Some(value) =
+                    step_number(Some(self.increment), &increment_spec(), *direction)
+                {
+                    self.increment = value;
+                }
             }
             _ => {}
         }

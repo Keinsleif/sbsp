@@ -33,7 +33,7 @@ use crate::domain::cue_edit::{self, ChainKind, FadeSlot, GroupModeKind};
 use crate::domain::easing::CurveKind;
 use crate::domain::envelope;
 use crate::domain::field::TimeSpec;
-use crate::domain::field::{Commit, commit_volume};
+use crate::domain::field::commit_volume;
 use crate::domain::flat_list::FlatCueEntry;
 use crate::features::viewer::TimeRange;
 use crate::fl;
@@ -558,10 +558,8 @@ impl Editor {
             AUDIO_TARGET => return cue_edit::set_audio_target(cue, PathBuf::from(text)),
             VOLUME => {
                 let current = cue_edit::level(cue)?;
-                return match commit_volume(text, current) {
-                    Commit::Value(value) => cue_edit::set_level(cue, value),
-                    Commit::Unchanged | Commit::Null => None,
-                };
+                let value = commit_volume(text, current)?;
+                return cue_edit::set_level(cue, value);
             }
             START => return cue_edit::set_start_time(cue, text, duration),
             END => return cue_edit::set_end_time(cue, text, duration),

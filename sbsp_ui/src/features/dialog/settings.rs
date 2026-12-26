@@ -15,11 +15,9 @@ mod hotkey_tab;
 mod template_tab;
 
 pub use hotkey_tab::Slot;
-use sbsp_backend::model::cue::audio::Decibels;
 pub use template_tab::{Editing, Kind as TemplateKind};
 
 use std::fmt;
-use std::time::Duration;
 
 use crate::i18n::Language;
 use crate::settings::AudioHardwareSettings;
@@ -29,7 +27,7 @@ use iced::widget::{Space, button, checkbox, column, container, pick_list, row, s
 use iced::{Alignment, Element, Length, Theme};
 use sbsp_backend::model::settings::{CursorAdvanceTrigger, ShowSettings};
 
-use crate::domain::field::{Commit, NumberSpec, commit_number, step_number};
+use crate::domain::field::{NumberSpec, commit_number, step_number};
 use crate::fl;
 use crate::platform::text_prompt::InputMode;
 use crate::state::preferences::Preferences;
@@ -205,22 +203,19 @@ impl SettingsDialog {
                     SHOW_NAME => self.show_name = text.to_owned(),
                     ASSETS_DIRECTORY => self.show.general.copy_assets_destination = text.to_owned(),
                     LUFS_TARGET => {
-                        if let Commit::Value(value) = commit_number(
-                            text,
-                            Some(self.show.audio.lufs_target.as_db_f32() as f64),
-                            &lufs_spec(),
-                        ) && let Some(db) = Decibels::new(value as f32)
+                        if let Some(db) =
+                            commit_number(text, Some(self.show.audio.lufs_target), &lufs_spec())
                         {
                             self.show.audio.lufs_target = db;
                         }
                     }
                     SEEK_AMOUNT => {
-                        if let Commit::Value(value) = commit_number(
+                        if let Some(value) = commit_number(
                             text,
-                            Some(self.preferences.general.seek_amount.as_secs_f64()),
+                            Some(self.preferences.general.seek_amount),
                             &seek_spec(),
                         ) {
-                            self.preferences.general.seek_amount = Duration::from_secs_f64(value);
+                            self.preferences.general.seek_amount = value;
                         }
                     }
                     other => {
@@ -232,18 +227,17 @@ impl SettingsDialog {
             }
             Outcome::Step(id, direction) => match *id {
                 SEEK_AMOUNT => {
-                    self.preferences.general.seek_amount = Duration::from_secs_f64(step_number(
-                        Some(self.preferences.general.seek_amount.as_secs_f64()),
+                    if let Some(value) = step_number(
+                        Some(self.preferences.general.seek_amount),
                         &seek_spec(),
                         *direction,
-                    ));
+                    ) {
+                        self.preferences.general.seek_amount = value;
+                    }
                 }
                 LUFS_TARGET => {
-                    if let Some(db) = Decibels::new(step_number(
-                        Some(self.show.audio.lufs_target.as_db_f32() as f64),
-                        &lufs_spec(),
-                        *direction,
-                    ) as f32)
+                    if let Some(db) =
+                        step_number(Some(self.show.audio.lufs_target), &lufs_spec(), *direction)
                     {
                         self.show.audio.lufs_target = db;
                     }
@@ -772,6 +766,10 @@ fn name_format_page<'a>(dialog: &SettingsDialog, drafts: &Drafts) -> Element<'a,
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use sbsp_backend::model::cue::audio::Decibels;
+
     use super::*;
     use crate::widgets::field::Commit as FieldCommit;
 
