@@ -561,4 +561,13 @@ mod tests {
         };
         assert_eq!(seek_seconds(0.5, range, secs(30)), None);
     }
+
+    #[test]
+    fn a_reversed_range_never_seeks() {
+        let range = TimeRange {
+            start: 0.8,
+            end: 0.2,
+        };
+        assert_eq!(seek_seconds(0.8, range, secs(30)), None);
+    }
 }

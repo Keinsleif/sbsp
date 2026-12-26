@@ -209,3 +209,14 @@ impl Default for NameFormatSettings {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_numeric_seek_amount_is_read() {
+        let general: GeneralSettings = serde_json::from_str(r#"{"seekAmount": 5.5}"#).unwrap();
+        assert_eq!(general.seek_amount, Duration::from_millis(5500));
+    }
+}

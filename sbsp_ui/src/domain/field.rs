@@ -441,4 +441,13 @@ mod tests {
             Some(Decibels::IDENTITY)
         );
     }
+
+    #[test]
+    fn a_number_the_type_cannot_hold_reverts() {
+        let spec = spec(None, None, 0);
+        assert_eq!(commit_number("1e999", Some(1.0), &spec), None);
+        assert_eq!(commit_number("1e39", Some(1.0_f32), &spec), None);
+        assert_eq!(commit_number("1e20", Some(secs(1)), &spec), None);
+        assert_eq!(commit_number("-1", Some(secs(1)), &spec), None);
+    }
 }

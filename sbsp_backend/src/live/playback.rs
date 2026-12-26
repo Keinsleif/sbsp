@@ -1223,4 +1223,26 @@ mod tests {
             Some(ms(0))
         );
     }
+
+    #[test]
+    fn a_fade_across_the_loop_start_does_not_move_the_position() {
+        let id = Uuid::new_v4();
+        let t0 = Timestamp::ZERO;
+        let mut state = repeating_from_one(id, t0);
+        state.synced_data.get_mut(&id).unwrap().position = ms(9900);
+
+        // 9.9 is shown; the host is past the loop point, at 0.1.
+        let sync = sync_of(vec![active(
+            id,
+            100,
+            10000,
+            PlaybackStatus::Playing,
+            audio(true),
+        )]);
+        state.handle_sync_event(&sync, t0);
+
+        assert_eq!(state.get_position(id, t0), Some(ms(9900)));
+        assert_eq!(state.get_position(id, t0 + ms(500)), Some(ms(450)));
+        assert_eq!(state.get_position(id, t0 + ms(2000)), Some(ms(2100)));
+    }
 }

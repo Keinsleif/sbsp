@@ -638,3 +638,33 @@ fn only_its_own_fields_are_owned() {
     assert!(owns(NOTES));
     assert!(!owns(FieldId("renumber.start")));
 }
+
+#[test]
+fn a_range_rounded_to_nanoseconds_still_settles() {
+    let mut editor = Editor {
+        file: FileInfo {
+            duration: Some(Duration::from_millis(100)),
+            ..FileInfo::default()
+        },
+        ..Editor::default()
+    };
+    let cue = audio_cue();
+    let (segments, _) = editor.shown(&cue);
+    let range = TimeRange {
+        start: 101.0 / 401.0,
+        end: 1.0,
+    };
+
+    let _ = editor.update(
+        Message::Wave(waveform_editor::Message::Changed { segments, range }),
+        Some(&cue),
+        None,
+        Instant::now(),
+    );
+    let Update::Edit(edited) = end_drag(&mut editor, &cue, waveform_editor::Message::Commit) else {
+        panic!("expected an edit");
+    };
+
+    editor.sync(Some(&edited), &Drafts::default());
+    assert!(editor.working.is_none());
+}

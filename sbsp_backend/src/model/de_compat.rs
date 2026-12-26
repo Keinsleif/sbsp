@@ -127,4 +127,52 @@ mod tests {
         let json = serde_json::to_string(&cfg).unwrap();
         assert_eq!(json, r#"{"timeout":{"secs":1,"nanos":500000000}}"#);
     }
+
+    #[test]
+    fn cues_saved_with_numeric_seconds_are_read() {
+        use crate::manager::project::{ProjectCue, ProjectCueParam};
+        use crate::model::cue::{
+            Cue, CueParam,
+            audio::{AudioCueParam, Easing, SoundType},
+        };
+        use serde_json::json;
+
+        let wait = json!({
+            "id": uuid::Uuid::nil(),
+            "preWait": 0.5,
+            "params": { "type": "wait", "duration": 1.5 },
+        });
+
+        let cue: Cue = serde_json::from_value(wait.clone()).unwrap();
+        assert_eq!(cue.pre_wait, Duration::from_millis(500));
+        assert!(matches!(
+            cue.params,
+            CueParam::Wait(w) if w.duration == Duration::from_millis(1500)
+        ));
+
+        let project: ProjectCue = serde_json::from_value(wait).unwrap();
+        assert_eq!(project.pre_wait, Duration::from_millis(500));
+        assert!(matches!(
+            project.params,
+            ProjectCueParam::Wait(w) if w.duration == Duration::from_millis(1500)
+        ));
+
+        let audio: AudioCueParam = serde_json::from_value(json!({
+            "target": "a.wav",
+            "startTime": 1.5,
+            "endTime": null,
+            "fadeInParam": { "duration": 2, "easing": Easing::Linear },
+            "volume": 0.0,
+            "pan": 0.0,
+            "repeat": false,
+            "soundType": SoundType::default(),
+        }))
+        .unwrap();
+        assert_eq!(audio.start_time, Some(Duration::from_millis(1500)));
+        assert_eq!(audio.end_time, None);
+        assert_eq!(
+            audio.fade_in_param.unwrap().duration,
+            Duration::from_secs(2)
+        );
+    }
 }
