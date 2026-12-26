@@ -627,11 +627,15 @@ impl Editor {
         let Some(cue) = cue.filter(|cue| cue.id == working.cue) else {
             return true;
         };
-        let range = self.stored_range(cue);
         working.committed
             && envelope::same(&cue_edit::envelope(cue), &working.segments)
-            && (range.start - working.range.start).abs() < 1e-9
-            && (range.end - working.range.end).abs() < 1e-9
+            && cue_edit::set_range(
+                cue,
+                working.range.start,
+                working.range.end,
+                self.file.duration,
+            )
+            .is_none()
     }
 
     /// Keeps the notes editor showing the selected cue's notes, unless
