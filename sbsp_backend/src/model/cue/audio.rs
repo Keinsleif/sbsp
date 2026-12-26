@@ -8,8 +8,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::de_compat::{de_duration_or_f64_secs, de_option_duration_or_f64_secs};
 
-const MUTE_AMPLITUDE: f32 = 0.001;
-
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub struct Decibels(f32);
 
@@ -34,7 +32,7 @@ impl Decibels {
 
     #[inline]
     pub fn from_amplitude(value: f32) -> Self {
-        if value.is_finite() && value > MUTE_AMPLITUDE {
+        if value.is_finite() && value > 0.0 {
             Self(value.log10() * 20.0)
         } else {
             Self::MUTE
