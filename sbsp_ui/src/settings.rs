@@ -18,11 +18,14 @@ use unic_langid::LanguageIdentifier;
 use hotkey::HotkeySettings;
 use sbsp_backend::{
     BackendAudioSettings, BackendSettings,
-    model::cue::{
-        Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, FadeCueParam,
-        LoadCueParam, PauseCueParam, StartCueParam, StopCueParam, Uuid, WaitCueParam,
-        audio::{AudioCueParam, Decibels, Easing, FadeParam, SoundType},
-        group::{GroupCueParamBase, GroupMode},
+    model::{
+        cue::{
+            Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, FadeCueParam,
+            LoadCueParam, PauseCueParam, StartCueParam, StopCueParam, Uuid, WaitCueParam,
+            audio::{AudioCueParam, Decibels, Easing, FadeParam, SoundType},
+            group::{GroupCueParamBase, GroupMode},
+        },
+        de_compat::de_duration_or_f64_secs,
     },
 };
 
@@ -69,6 +72,7 @@ pub struct GlobalRemoteSettings {
 pub struct GeneralSettings {
     pub lock_cursor_to_selection: bool,
     pub copy_assets_when_add: bool,
+    #[serde(deserialize_with = "de_duration_or_f64_secs")]
     pub seek_amount: Duration,
 }
 

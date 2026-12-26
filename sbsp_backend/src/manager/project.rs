@@ -20,6 +20,7 @@ use crate::model::{
         PauseCueParam, StartCueParam, StopCueParam, WaitCueParam, audio::AudioCueParam,
         group::GroupCueParamBase,
     },
+    de_compat::de_duration_or_f64_secs,
     settings::ShowSettings,
 };
 
@@ -117,7 +118,7 @@ pub struct ProjectCue {
     pub notes: String,
     #[serde(default)]
     pub color: CueColor,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_duration_or_f64_secs")]
     pub pre_wait: Duration,
     #[serde(default)]
     pub chain: CueChain,

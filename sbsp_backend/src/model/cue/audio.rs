@@ -6,6 +6,8 @@ use std::{fmt::Display, path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
+use crate::model::de_compat::{de_duration_or_f64_secs, de_option_duration_or_f64_secs};
+
 const MUTE_AMPLITUDE: f32 = 0.001;
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, PartialOrd)]
@@ -151,8 +153,10 @@ impl Neg for Decibels {
 #[serde(rename_all = "camelCase")]
 pub struct AudioCueParam {
     pub target: PathBuf,
+    #[serde(default, deserialize_with = "de_option_duration_or_f64_secs")]
     pub start_time: Option<Duration>,
     pub fade_in_param: Option<FadeParam>,
+    #[serde(default, deserialize_with = "de_option_duration_or_f64_secs")]
     pub end_time: Option<Duration>,
     pub fade_out_param: Option<FadeParam>,
     pub volume: Decibels,
@@ -166,6 +170,7 @@ pub struct AudioCueParam {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FadeParam {
+    #[serde(deserialize_with = "de_duration_or_f64_secs")]
     pub duration: Duration,
     pub easing: Easing,
 }

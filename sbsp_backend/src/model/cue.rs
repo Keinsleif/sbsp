@@ -15,6 +15,7 @@ use crate::model::{
         audio::{AudioCueParam, Decibels, FadeParam},
         group::GroupCueParamBase,
     },
+    de_compat::de_duration_or_f64_secs,
     settings::CursorAdvanceTrigger,
 };
 
@@ -37,7 +38,7 @@ pub struct Cue {
     pub notes: String,
     #[serde(default)]
     pub color: CueColor,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_duration_or_f64_secs")]
     pub pre_wait: Duration,
     #[serde(default)]
     pub chain: CueChain,
@@ -115,6 +116,7 @@ pub enum CueParam {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitCueParam {
+    #[serde(deserialize_with = "de_duration_or_f64_secs")]
     pub duration: Duration,
 }
 
