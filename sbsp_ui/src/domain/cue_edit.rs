@@ -11,13 +11,11 @@
 use std::path::PathBuf;
 
 use sbsp_backend::model::cue::{
-    Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, Uuid,
-    audio::{AudioCueParam, Decibels, Easing, FadeParam, SoundType},
-    group::GroupMode,
+    Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, Uuid, audio::{AudioCueParam, Decibels, Easing, EnvelopeSegment, FadeParam, SoundType}, group::GroupMode,
 };
 
 use crate::domain::easing::{Curve, CurveKind};
-use crate::domain::envelope::{self, Segment};
+use crate::domain::envelope;
 use crate::domain::field::{Commit, NumberSpec, TimeSpec, commit_number, commit_time, step_number};
 use crate::domain::time::format_seconds;
 
@@ -251,13 +249,13 @@ pub fn set_level(cue: &Cue, decibels: Decibels) -> Option<Cue> {
 }
 
 /// The volume that brings a file of `integrated_lufs` to `target`.
-pub fn volume_for_lufs(target: f64, integrated_lufs: f64) -> f64 {
-    target - integrated_lufs
+pub fn volume_for_lufs(target: f64, integrated_lufs: f64) -> Option<Decibels> {
+    Decibels::new((target - integrated_lufs) as f32)
 }
 
 /// The volume that brings a file's `peak` (dBFS) to 0.
-pub fn volume_for_peak(peak: f64) -> f64 {
-    -peak
+pub fn volume_for_peak(peak: f32) -> Option<Decibels> {
+    Decibels::new(-peak)
 }
 
 pub fn pan(cue: &Cue) -> Option<f32> {
@@ -281,8 +279,8 @@ pub const PAN_SPEC: NumberSpec = NumberSpec {
 };
 
 pub fn set_pan_text(cue: &Cue, text: &str) -> Option<Cue> {
-    match commit_number(text, pan(cue), &PAN_SPEC) {
-        Commit::Value(value) => set_pan(cue, value),
+    match commit_number(text, pan(cue).map(|f| f as f64), &PAN_SPEC) {
+        Commit::Value(value) => set_pan(cue, value as f32),
         Commit::Unchanged | Commit::Null => None,
     }
 }
@@ -292,16 +290,16 @@ pub fn set_repeat(cue: &Cue, repeat: bool) -> Option<Cue> {
 }
 
 /// The cue's envelope as the waveform editor shows it.
-pub fn envelope(cue: &Cue) -> Vec<Segment> {
+pub fn envelope(cue: &Cue) -> Vec<EnvelopeSegment> {
     match &cue.params {
         CueParam::Audio(audio) => envelope::normalize(&audio.envelope),
         _ => Vec::new(),
     }
 }
 
-pub fn set_envelope(cue: &Cue, segments: &[Segment]) -> Option<Cue> {
+pub fn set_envelope(cue: &Cue, segments: &[EnvelopeSegment]) -> Option<Cue> {
     with_audio(cue, |audio| {
-        audio.envelope = segments.iter().copied().map(Into::into).collect();
+        audio.envelope = segments.to_vec();
     })
 }
 
@@ -318,7 +316,7 @@ pub fn set_range(cue: &Cue, start: f64, end: f64, duration: Option<f64>) -> Opti
 /// Both at once, as one drag of the waveform editor ends.
 pub fn set_envelope_and_range(
     cue: &Cue,
-    segments: &[Segment],
+    segments: &[EnvelopeSegment],
     start: f64,
     end: f64,
     duration: Option<f64>,
@@ -823,10 +821,10 @@ mod tests {
 
     #[test]
     fn volume_matches_lufs_and_peak() {
-        assert_eq!(volume_for_lufs(-14.0, -20.0), 6.0);
-        assert_eq!(volume_for_lufs(-14.0, -10.0), -4.0);
-        assert_eq!(volume_for_peak(-6.0), 6.0);
-        assert_eq!(volume_for_peak(0.0), 0.0);
+        assert_eq!(volume_for_lufs(-14.0, -20.0), Some(Decibels::new(6.0).unwrap()));
+        assert_eq!(volume_for_lufs(-14.0, -10.0), Some(Decibels::new(-4.0).unwrap()));
+        assert_eq!(volume_for_peak(-6.0), Some(Decibels::new(6.0).unwrap()));
+        assert_eq!(volume_for_peak(0.0), Some(Decibels::IDENTITY));
     }
 
     #[test]
@@ -852,15 +850,15 @@ mod tests {
         assert!(envelope(&cue).is_empty());
 
         let segments = [
-            Segment {
+            EnvelopeSegment {
                 start: 0.0,
                 end: 0.5,
-                volume: -3.0,
+                volume: Decibels::new(-3.0).unwrap(),
             },
-            Segment {
+            EnvelopeSegment {
                 start: 0.6,
                 end: 1.0,
-                volume: -9.0,
+                volume: Decibels::new(-9.0).unwrap(),
             },
         ];
         let with = set_envelope(&cue, &segments).unwrap();

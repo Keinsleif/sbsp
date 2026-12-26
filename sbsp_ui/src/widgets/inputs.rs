@@ -285,7 +285,11 @@ pub fn volume_fader<'a>(
     let position = decibels_to_fader(volume).clamp(FADER_MIN, FADER_MAX);
     let track = if enabled {
         slider(FADER_MIN..=FADER_MAX, position, |position| {
-            FaderMessage::Moved(fader_to_decibels(position))
+            if let Some(db) = fader_to_decibels(position) {
+                FaderMessage::Moved(db)
+            } else {
+                FaderMessage::Nothing
+            }
         })
         .step(0.05_f32)
         .on_release(FaderMessage::Released)
@@ -445,7 +449,7 @@ impl<Message> canvas::Program<Message> for Ticks {
         let span = (bounds.width - HANDLE_INSET * 2.0).max(0.0);
 
         for tick in visible_ticks(&self.ticks, self.min, self.max, span) {
-            let fraction = ((tick.position - self.min) / (self.max - self.min)) as f32;
+            let fraction = (tick.position - self.min) / (self.max - self.min);
             frame.fill_text(canvas::Text {
                 content: tick.label.to_string(),
                 position: Point::new(HANDLE_INSET + span * fraction, 0.0),
@@ -523,7 +527,7 @@ mod tests {
     #[test]
     fn the_tick_labels_name_the_decibels_of_their_position() {
         for tick in VOLUME_TICKS {
-            let decibels = fader_to_decibels(tick.position);
+            let decibels = fader_to_decibels(tick.position).unwrap();
             let expected: Decibels = Decibels::new(tick.label.parse().unwrap()).unwrap();
             assert!(
                 (decibels - expected).as_db_f32().abs() < 1e-9,

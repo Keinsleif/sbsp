@@ -21,7 +21,7 @@ use iced::widget::{Space, button, center, column, container, row, text, text_edi
 use iced::{Alignment, Element, Length, Theme};
 
 use crate::settings::NameFormatSettings;
-use sbsp_backend::model::cue::audio::Decibels;
+use sbsp_backend::model::cue::audio::{Decibels, EnvelopeSegment};
 use sbsp_backend::model::cue::{
     Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, Uuid,
 };
@@ -30,7 +30,7 @@ use sbsp_backend::model::settings::CursorAdvanceTrigger;
 use crate::domain::cue::display_name;
 use crate::domain::cue_edit::{self, ChainKind, FadeSlot, GroupModeKind};
 use crate::domain::easing::CurveKind;
-use crate::domain::envelope::{self, Segment};
+use crate::domain::envelope;
 use crate::domain::field::TimeSpec;
 use crate::domain::field::{Commit, commit_volume};
 use crate::domain::flat_list::FlatCueEntry;
@@ -242,7 +242,7 @@ pub struct Editor {
 
 struct Working {
     cue: Uuid,
-    segments: Vec<Segment>,
+    segments: Vec<EnvelopeSegment>,
     range: TimeRange,
     /// The drag is over and the edit sent.
     committed: bool,
@@ -587,7 +587,7 @@ impl Editor {
 
     /// The envelope and the played part to show: the ones being dragged,
     /// else the cue's.
-    fn shown(&self, cue: &Cue) -> (Vec<Segment>, TimeRange) {
+    fn shown(&self, cue: &Cue) -> (Vec<EnvelopeSegment>, TimeRange) {
         if let Some(working) = self.working.as_ref().filter(|w| w.cue == cue.id) {
             return (working.segments.clone(), working.range);
         }
@@ -714,7 +714,7 @@ pub struct FileInfo {
     pub duration: Option<f64>,
     pub integrated_lufs: Option<f64>,
     /// dBFS.
-    pub peak: Option<f64>,
+    pub peak: Option<f32>,
     /// Where the file's first sound begins and its last ends (seconds).
     pub sound_start: Option<f64>,
     pub sound_end: Option<f64>,
@@ -1383,8 +1383,8 @@ mod tests {
         ));
     }
 
-    fn seg(start: f64, end: f64, volume: f32) -> Segment {
-        Segment { start, end, volume }
+    fn seg(start: f64, end: f64, volume: Decibels) -> EnvelopeSegment {
+        EnvelopeSegment { start, end, volume }
     }
 
     fn analyzed() -> Editor {
@@ -1404,7 +1404,7 @@ mod tests {
         let mut editor = analyzed();
         let cue = audio_cue();
         let now = Instant::now();
-        let dragged = vec![seg(0.0, 1.0, -6.0)];
+        let dragged = vec![seg(0.0, 1.0, Decibels::new(-6.0).unwrap())];
         let range = TimeRange {
             start: 0.2,
             end: 1.0,
@@ -1442,7 +1442,7 @@ mod tests {
     }
 
     /// Drags the envelope of `cue` to `volume`, without ending the drag.
-    fn drag_to(editor: &mut Editor, cue: &Cue, volume: f32) -> Vec<Segment> {
+    fn drag_to(editor: &mut Editor, cue: &Cue, volume: Decibels) -> Vec<EnvelopeSegment> {
         let segments = vec![seg(0.0, 1.0, volume)];
         let _ = editor.update(
             Message::Wave(waveform_editor::Message::Changed {
@@ -1465,14 +1465,14 @@ mod tests {
         let mut editor = analyzed();
         let cue = audio_cue();
 
-        let committed = drag_to(&mut editor, &cue, -6.0);
+        let committed = drag_to(&mut editor, &cue, Decibels::new(-6.0).unwrap());
         let Update::Edit(edited) = end_drag(&mut editor, &cue, waveform_editor::Message::Commit)
         else {
             panic!("expected an edit");
         };
 
-        drag_to(&mut editor, &cue, -12.0);
-        drag_to(&mut editor, &cue, -18.0);
+        drag_to(&mut editor, &cue, Decibels::new(-12.0).unwrap());
+        drag_to(&mut editor, &cue, Decibels::new(-18.0).unwrap());
         assert!(matches!(
             end_drag(&mut editor, &cue, waveform_editor::Message::Cancel),
             Update::None
@@ -1488,13 +1488,13 @@ mod tests {
         let mut editor = analyzed();
         let cue = audio_cue();
 
-        drag_to(&mut editor, &cue, -6.0);
+        drag_to(&mut editor, &cue, Decibels::new(-6.0).unwrap());
         let Update::Edit(edited) = end_drag(&mut editor, &cue, waveform_editor::Message::Commit)
         else {
             panic!("expected an edit");
         };
 
-        drag_to(&mut editor, &cue, -12.0);
+        drag_to(&mut editor, &cue, Decibels::new(-12.0).unwrap());
         editor.sync(Some(&edited), &Drafts::default());
         let _ = end_drag(&mut editor, &edited, waveform_editor::Message::Cancel);
         assert!(editor.working.is_none());
@@ -1512,7 +1512,7 @@ mod tests {
             _ => panic!("expected an edit"),
         };
         assert!(editor.envelope_visible);
-        assert_eq!(cue_edit::envelope(&with), vec![seg(0.0, 1.0, 0.0)]);
+        assert_eq!(cue_edit::envelope(&with), vec![seg(0.0, 1.0, Decibels::IDENTITY)]);
 
         // A double click splits it.
         let split = match editor.update(
@@ -1573,7 +1573,7 @@ mod tests {
         let mut editor = analyzed();
         let cue = audio_cue();
         let now = Instant::now();
-        let dragged = vec![seg(0.0, 1.0, -3.123_456_789)];
+        let dragged = vec![seg(0.0, 1.0, Decibels::new(-3.123_456_7).unwrap())];
 
         let _ = editor.update(
             Message::Wave(waveform_editor::Message::Changed {

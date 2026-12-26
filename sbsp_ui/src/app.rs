@@ -43,7 +43,6 @@ use iced::{Element, Length, Subscription, Task, event, keyboard, mouse};
 use sbsp_backend::BackendSettings;
 use sbsp_backend::controller::ControllerCommand;
 use sbsp_backend::manager::ModelCommand;
-use sbsp_backend::model::cue::audio::Decibels;
 #[cfg(backend)]
 use sbsp_backend::{
     FullShowState, api::client::ClientEvent, event::BackendEvent, manager::project::ProjectStatus,
@@ -786,7 +785,7 @@ impl State {
         editor::FileInfo {
             duration: cue_list::asset_duration(cue, &self.assets),
             integrated_lufs: data.and_then(|data| data.integrated_lufs),
-            peak: data.map(|data| f64::from(data.peak)),
+            peak: data.map(|data| data.peak),
             sound_start: data.and_then(|data| data.start_time),
             sound_end: data.and_then(|data| data.end_time),
         }
@@ -2789,16 +2788,16 @@ impl State {
                 };
                 let info = self.file_info(Some(&before));
                 let volume = match kind {
-                    editor::Match::Lufs => info.integrated_lufs.map(|lufs| {
+                    editor::Match::Lufs => info.integrated_lufs.and_then(|lufs| {
                         cue_edit::volume_for_lufs(
                             self.live.model().settings.audio.lufs_target,
                             lufs,
                         )
                     }),
-                    editor::Match::Peak => info.peak.map(cue_edit::volume_for_peak),
+                    editor::Match::Peak => info.peak.and_then(cue_edit::volume_for_peak),
                 };
                 match volume
-                    .and_then(|volume| cue_edit::set_level(&before, Decibels(volume as f32)))
+                    .and_then(|volume| cue_edit::set_level(&before, volume))
                 {
                     Some(edited) => self.send_cue_edit(&before, edited),
                     None => Task::none(),
