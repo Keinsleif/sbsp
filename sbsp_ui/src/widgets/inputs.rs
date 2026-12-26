@@ -294,9 +294,7 @@ pub fn volume_fader<'a>(
         .step(0.05_f32)
         .on_release(FaderMessage::Released)
     } else {
-        slider(FADER_MIN..=FADER_MAX, position, |_| {
-            FaderMessage::Nothing
-        })
+        slider(FADER_MIN..=FADER_MAX, position, |_| FaderMessage::Nothing)
     };
 
     column![

@@ -207,7 +207,10 @@ fn the_fade_volume_follows_the_drag_until_it_is_stored() {
         now,
     ) {
         Update::Edit(edited) => {
-            assert_eq!(cue_edit::fade_volume(&edited), Some(Decibels::new(-12.0).unwrap()))
+            assert_eq!(
+                cue_edit::fade_volume(&edited),
+                Some(Decibels::new(-12.0).unwrap())
+            )
         }
         _ => panic!("expected an edit"),
     }
@@ -406,8 +409,7 @@ fn a_cancelled_drag_goes_back_to_the_edit_still_on_its_way() {
     let cue = audio_cue();
 
     let committed = drag_to(&mut editor, &cue, Decibels::new(-6.0).unwrap());
-    let Update::Edit(edited) = end_drag(&mut editor, &cue, waveform_editor::Message::Commit)
-    else {
+    let Update::Edit(edited) = end_drag(&mut editor, &cue, waveform_editor::Message::Commit) else {
         panic!("expected an edit");
     };
 
@@ -429,8 +431,7 @@ fn an_answer_during_a_drag_leaves_nothing_to_go_back_to() {
     let cue = audio_cue();
 
     drag_to(&mut editor, &cue, Decibels::new(-6.0).unwrap());
-    let Update::Edit(edited) = end_drag(&mut editor, &cue, waveform_editor::Message::Commit)
-    else {
+    let Update::Edit(edited) = end_drag(&mut editor, &cue, waveform_editor::Message::Commit) else {
         panic!("expected an edit");
     };
 
@@ -452,7 +453,10 @@ fn the_envelope_is_edited_with_the_buttons() {
         _ => panic!("expected an edit"),
     };
     assert!(editor.envelope_visible);
-    assert_eq!(cue_edit::envelope(&with), vec![seg(0.0, 1.0, Decibels::IDENTITY)]);
+    assert_eq!(
+        cue_edit::envelope(&with),
+        vec![seg(0.0, 1.0, Decibels::IDENTITY)]
+    );
 
     // A double click splits it.
     let split = match editor.update(

@@ -638,7 +638,7 @@ fn interaction(kind: Kind) -> mouse::Interaction {
 mod tests {
     use sbsp_backend::model::cue::audio::Decibels;
 
-use super::*;
+    use super::*;
 
     const SIZE: Size = Size {
         width: 400.0,
@@ -654,7 +654,10 @@ use super::*;
     }
 
     fn two() -> Vec<EnvelopeSegment> {
-        vec![seg(0.0, 0.4, Decibels::IDENTITY), seg(0.6, 1.0, Decibels::new(-6.0).unwrap())]
+        vec![
+            seg(0.0, 0.4, Decibels::IDENTITY),
+            seg(0.6, 1.0, Decibels::new(-6.0).unwrap()),
+        ]
     }
 
     #[test]

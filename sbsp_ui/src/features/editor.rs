@@ -46,9 +46,9 @@ use crate::widgets::tap_prompt::tap_to_prompt;
 use crate::widgets::{divider, waveform_editor};
 
 mod parts;
-mod type_tabs;
 #[cfg(test)]
 mod tests;
+mod type_tabs;
 
 use parts::{Choice, check, choice_name, picker};
 

@@ -228,11 +228,9 @@ pub fn commit_volume(text: &str, current: Decibels) -> Commit<Decibels> {
         Decibels::IDENTITY
     } else {
         match text.parse::<f32>() {
-            Ok(value) => {
-                match Decibels::new(value) {
-                    Some(db) => db,
-                    None => return Commit::Unchanged,
-                }
+            Ok(value) => match Decibels::new(value) {
+                Some(db) => db,
+                None => return Commit::Unchanged,
             },
             _ => return Commit::Unchanged,
         }

@@ -55,7 +55,10 @@ mod tests {
     fn breakpoints_are_continuous() {
         // fader -25 is the breakpoint between faderToDecibels' two lower
         // segments: 2*(-25+10)-10 = -40.
-        assert_eq!(fader_to_decibels(-25.0), Some(Decibels::new(-40.0).unwrap()));
+        assert_eq!(
+            fader_to_decibels(-25.0),
+            Some(Decibels::new(-40.0).unwrap())
+        );
         // -40 dB is decibelsToFader's matching breakpoint, recovering -25.
         assert_eq!(decibels_to_fader(Decibels::new(-40.0).unwrap()), -25.0);
     }
@@ -64,7 +67,9 @@ mod tests {
     fn round_trips_exactly() {
         for fader in [0.0, -5.0, -10.0, -15.0, -25.0, -30.0, -60.0, -100.0] {
             let db = fader_to_decibels(fader);
-            let db_display = db.map(|d| d.as_db_f32().to_string()).unwrap_or("".to_string());
+            let db_display = db
+                .map(|d| d.as_db_f32().to_string())
+                .unwrap_or("".to_string());
             assert_eq!(
                 decibels_to_fader(db.unwrap()),
                 fader,

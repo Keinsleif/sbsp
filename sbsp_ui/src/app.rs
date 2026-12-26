@@ -2796,9 +2796,7 @@ impl State {
                     }),
                     editor::Match::Peak => info.peak.and_then(cue_edit::volume_for_peak),
                 };
-                match volume
-                    .and_then(|volume| cue_edit::set_level(&before, volume))
-                {
+                match volume.and_then(|volume| cue_edit::set_level(&before, volume)) {
                     Some(edited) => self.send_cue_edit(&before, edited),
                     None => Task::none(),
                 }

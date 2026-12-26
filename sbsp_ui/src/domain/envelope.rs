@@ -47,7 +47,11 @@ pub fn y_to_volume(y: f32, height: f32) -> Decibels {
         .clamp(Decibels::MUTE, Decibels::IDENTITY)
 }
 
-pub fn set_volume(segments: &[EnvelopeSegment], index: usize, volume: Decibels) -> Vec<EnvelopeSegment> {
+pub fn set_volume(
+    segments: &[EnvelopeSegment],
+    index: usize,
+    volume: Decibels,
+) -> Vec<EnvelopeSegment> {
     let mut result = segments.to_vec();
     if let Some(segment) = result.get_mut(index) {
         segment.volume = volume.clamp(MIN_DB, Decibels::IDENTITY);
@@ -205,7 +209,13 @@ mod tests {
             },
         ];
         let result = normalize(&raw);
-        assert_eq!(result, vec![seg(0.0, 0.4, Decibels::IDENTITY), seg(0.6, 1.0, Decibels::new(-6.0).unwrap())]);
+        assert_eq!(
+            result,
+            vec![
+                seg(0.0, 0.4, Decibels::IDENTITY),
+                seg(0.6, 1.0, Decibels::new(-6.0).unwrap())
+            ]
+        );
         assert!(normalize(&[]).is_empty());
     }
 
@@ -219,25 +229,45 @@ mod tests {
         for volume in [-3.0, -12.0, -30.0] {
             let volume_db = Decibels::new(volume).unwrap();
             let y = volume_to_y(volume_db, 120.0);
-            assert!((y_to_volume(y, 120.0) - volume_db).as_db_f32().abs() < 1e-9, "{volume}");
+            assert!(
+                (y_to_volume(y, 120.0) - volume_db).as_db_f32().abs() < 1e-9,
+                "{volume}"
+            );
         }
         // The bottom edge is silence; above the top clamps to 0 dB.
         assert_eq!(y_to_volume(120.0, 120.0), Decibels::MUTE);
         assert_eq!(y_to_volume(-10.0, 120.0), Decibels::IDENTITY);
-        assert_eq!(volume_to_y(Decibels::new(6.0).unwrap(), 100.0), 0.0, "above 0 dB is the top");
+        assert_eq!(
+            volume_to_y(Decibels::new(6.0).unwrap(), 100.0),
+            0.0,
+            "above 0 dB is the top"
+        );
     }
 
     #[test]
     fn a_volume_stays_between_silence_and_0_db() {
         let segments = [seg(0.0, 1.0, Decibels::new(-3.0).unwrap())];
-        assert_eq!(set_volume(&segments, 0, Decibels::new(-100.0).unwrap())[0].volume, MIN_DB);
-        assert_eq!(set_volume(&segments, 0, Decibels::new(5.0).unwrap())[0].volume, Decibels::IDENTITY);
-        assert_eq!(set_volume(&segments, 3, Decibels::new(-6.0).unwrap()), segments.to_vec());
+        assert_eq!(
+            set_volume(&segments, 0, Decibels::new(-100.0).unwrap())[0].volume,
+            MIN_DB
+        );
+        assert_eq!(
+            set_volume(&segments, 0, Decibels::new(5.0).unwrap())[0].volume,
+            Decibels::IDENTITY
+        );
+        assert_eq!(
+            set_volume(&segments, 3, Decibels::new(-6.0).unwrap()),
+            segments.to_vec()
+        );
     }
 
     #[test]
     fn edges_stay_between_their_neighbours() {
-        let segments = [seg(0.0, 0.3, Decibels::IDENTITY), seg(0.5, 0.8, Decibels::IDENTITY), seg(0.9, 1.0, Decibels::IDENTITY)];
+        let segments = [
+            seg(0.0, 0.3, Decibels::IDENTITY),
+            seg(0.5, 0.8, Decibels::IDENTITY),
+            seg(0.9, 1.0, Decibels::IDENTITY),
+        ];
 
         let moved = move_start(&segments, 1, 0.1);
         assert!((moved[1].start - (0.3 + MIN_GAP)).abs() < 1e-12);
@@ -263,35 +293,64 @@ mod tests {
     #[test]
     fn a_double_click_adds_splits_or_fills_a_gap() {
         // First segment.
-        assert_eq!(add_or_split(&[], 0.3), Some(vec![seg(0.0, 1.0, Decibels::IDENTITY)]));
+        assert_eq!(
+            add_or_split(&[], 0.3),
+            Some(vec![seg(0.0, 1.0, Decibels::IDENTITY)])
+        );
 
         // Split: both halves keep the volume, with a small gap between.
         let split = add_or_split(&[seg(0.0, 1.0, Decibels::new(-6.0).unwrap())], 0.5).unwrap();
         assert_eq!(split.len(), 2);
         assert!((split[0].end - (0.5 - MIN_GAP / 2.0)).abs() < 1e-12);
         assert!((split[1].start - (0.5 + MIN_GAP / 2.0)).abs() < 1e-12);
-        assert_eq!((split[0].volume, split[1].volume), (Decibels::new(-6.0).unwrap(), Decibels::new(-6.0).unwrap()));
+        assert_eq!(
+            (split[0].volume, split[1].volume),
+            (Decibels::new(-6.0).unwrap(), Decibels::new(-6.0).unwrap())
+        );
         assert_eq!(split[1].end, 1.0);
 
         // A gap gets a new segment around the click.
-        let gap = add_or_split(&[seg(0.0, 0.2, Decibels::IDENTITY), seg(0.8, 1.0, Decibels::IDENTITY)], 0.5).unwrap();
+        let gap = add_or_split(
+            &[
+                seg(0.0, 0.2, Decibels::IDENTITY),
+                seg(0.8, 1.0, Decibels::IDENTITY),
+            ],
+            0.5,
+        )
+        .unwrap();
         assert_eq!(gap.len(), 3);
         assert!((gap[1].start - 0.46).abs() < 1e-12 && (gap[1].end - 0.54).abs() < 1e-12);
 
         // No room: a tiny segment cannot be split, a tiny gap cannot be filled.
         assert_eq!(
-            add_or_split(&[seg(0.0, 0.01, Decibels::IDENTITY), seg(0.9, 1.0, Decibels::IDENTITY)], 0.005),
+            add_or_split(
+                &[
+                    seg(0.0, 0.01, Decibels::IDENTITY),
+                    seg(0.9, 1.0, Decibels::IDENTITY)
+                ],
+                0.005
+            ),
             None
         );
         assert_eq!(
-            add_or_split(&[seg(0.0, 0.5, Decibels::IDENTITY), seg(0.51, 1.0, Decibels::IDENTITY)], 0.505),
+            add_or_split(
+                &[
+                    seg(0.0, 0.5, Decibels::IDENTITY),
+                    seg(0.51, 1.0, Decibels::IDENTITY)
+                ],
+                0.505
+            ),
             None
         );
     }
 
     #[test]
     fn removing_an_end_segment_stretches_its_neighbour() {
-        let segments = [seg(0.0, 0.3, Decibels::IDENTITY), seg(0.5, 0.8, Decibels::IDENTITY), seg(0.9, 1.0, Decibels::IDENTITY)];
+        let segments = [
+            seg(0.0, 0.3, Decibels::IDENTITY),
+            seg(0.5, 0.8, Decibels::IDENTITY),
+            seg(0.9, 1.0, Decibels::IDENTITY),
+        ];
 
         let first_gone = remove(&segments, 0);
         assert_eq!(first_gone[0].start, 0.0);
@@ -314,7 +373,10 @@ mod tests {
         assert!(segments.windows(2).all(|pair| pair[0].end < pair[1].start));
         assert_eq!((segments[0].start, segments[5].end), (0.0, 1.0));
 
-        let uneven = [seg(0.0, 0.1, Decibels::IDENTITY), seg(0.2, 1.0, Decibels::new(-3.0).unwrap())];
+        let uneven = [
+            seg(0.0, 0.1, Decibels::IDENTITY),
+            seg(0.2, 1.0, Decibels::new(-3.0).unwrap()),
+        ];
         let result = add_in_longest(&uneven).unwrap();
         assert_eq!(result.len(), 3);
         assert!((result[1].end - 0.6).abs() < 0.01);

@@ -11,7 +11,9 @@
 use std::path::PathBuf;
 
 use sbsp_backend::model::cue::{
-    Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, Uuid, audio::{AudioCueParam, Decibels, Easing, EnvelopeSegment, FadeParam, SoundType}, group::GroupMode,
+    Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, Uuid,
+    audio::{AudioCueParam, Decibels, Easing, EnvelopeSegment, FadeParam, SoundType},
+    group::GroupMode,
 };
 
 use crate::domain::easing::{Curve, CurveKind};
@@ -279,7 +281,7 @@ pub const PAN_SPEC: NumberSpec = NumberSpec {
 };
 
 pub fn set_pan_text(cue: &Cue, text: &str) -> Option<Cue> {
-    match commit_number(text, pan(cue).map(|f| f as f64), &PAN_SPEC) {
+    match commit_number(text, pan(cue).map(f64::from), &PAN_SPEC) {
         Commit::Value(value) => set_pan(cue, value as f32),
         Commit::Unchanged | Commit::Null => None,
     }
@@ -821,8 +823,14 @@ mod tests {
 
     #[test]
     fn volume_matches_lufs_and_peak() {
-        assert_eq!(volume_for_lufs(-14.0, -20.0), Some(Decibels::new(6.0).unwrap()));
-        assert_eq!(volume_for_lufs(-14.0, -10.0), Some(Decibels::new(-4.0).unwrap()));
+        assert_eq!(
+            volume_for_lufs(-14.0, -20.0),
+            Some(Decibels::new(6.0).unwrap())
+        );
+        assert_eq!(
+            volume_for_lufs(-14.0, -10.0),
+            Some(Decibels::new(-4.0).unwrap())
+        );
         assert_eq!(volume_for_peak(-6.0), Some(Decibels::new(6.0).unwrap()));
         assert_eq!(volume_for_peak(0.0), Some(Decibels::IDENTITY));
     }
