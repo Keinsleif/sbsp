@@ -1,155 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-use serde::{
-    Deserialize, Deserializer,
-    de::{self, Visitor},
-};
-use std::{fmt, time::Duration};
+use serde::{Deserialize, Deserializer, de};
+use std::time::Duration;
+
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "a number of seconds or an object with `secs` and `nanos`"
+)]
+enum SecsOrDuration {
+    SecsF64(f64),
+    Duration(Duration),
+}
 
 pub fn de_duration_or_f64_secs<'de, D>(deserializer: D) -> Result<Duration, D::Error>
 where
     D: Deserializer<'de>,
 {
-    struct DurationOrF64Visitor;
-
-    impl<'de> Visitor<'de> for DurationOrF64Visitor {
-        type Value = Duration;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("a non-negative number of seconds (f64) or a Duration")
+    match SecsOrDuration::deserialize(deserializer)? {
+        SecsOrDuration::SecsF64(secs) => {
+            Duration::try_from_secs_f64(secs).map_err(de::Error::custom)
         }
-
-        fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            secs_f64_to_duration(value).map_err(E::custom)
-        }
-
-        // like "1"
-        fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(Duration::from_secs(value))
-        }
-
-        fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            if value < 0 {
-                return Err(E::custom("duration cannot be negative"));
-            }
-            Ok(Duration::from_secs(value as u64))
-        }
-
-        // fallbacks to Duration's default serialize format
-        fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
-        where
-            A: de::MapAccess<'de>,
-        {
-            Duration::deserialize(de::value::MapAccessDeserializer::new(map))
-        }
-
-        fn visit_seq<A>(self, seq: A) -> Result<Self::Value, A::Error>
-        where
-            A: de::SeqAccess<'de>,
-        {
-            Duration::deserialize(de::value::SeqAccessDeserializer::new(seq))
-        }
+        SecsOrDuration::Duration(duration) => Ok(duration),
     }
-
-    deserializer.deserialize_any(DurationOrF64Visitor)
-}
-
-fn secs_f64_to_duration(secs: f64) -> Result<Duration, &'static str> {
-    if !secs.is_finite() {
-        return Err("duration must be finite");
-    }
-    if secs < 0.0 {
-        return Err("duration cannot be negative");
-    }
-    Duration::try_from_secs_f64(secs).map_err(|_| "duration out of range")
 }
 
 pub fn de_option_duration_or_f64_secs<'de, D>(deserializer: D) -> Result<Option<Duration>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    struct OptionDurationOrF64Visitor;
+    #[derive(Deserialize)]
+    struct Compat(#[serde(deserialize_with = "de_duration_or_f64_secs")] Duration);
 
-    impl<'de> Visitor<'de> for OptionDurationOrF64Visitor {
-        type Value = Option<Duration>;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("null, a non-negative number of seconds (f64), or a Duration")
-        }
-
-        fn visit_none<E>(self) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(None)
-        }
-
-        fn visit_unit<E>(self) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(None)
-        }
-
-        fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
-        where
-            D: Deserializer<'de>,
-        {
-            // use general deserialization internally
-            de_duration_or_f64_secs(deserializer).map(Some)
-        }
-
-        // Depending on the format, `deserialize_any` may bypass `null` and proceed directly to `visit_*`.
-        fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            secs_f64_to_duration(value).map(Some).map_err(E::custom)
-        }
-
-        fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(Some(Duration::from_secs(value)))
-        }
-
-        fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            if value < 0 {
-                return Err(E::custom("duration cannot be negative"));
-            }
-            Ok(Some(Duration::from_secs(value as u64)))
-        }
-
-        fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
-        where
-            A: de::MapAccess<'de>,
-        {
-            Duration::deserialize(de::value::MapAccessDeserializer::new(map)).map(Some)
-        }
-
-        fn visit_seq<A>(self, seq: A) -> Result<Self::Value, A::Error>
-        where
-            A: de::SeqAccess<'de>,
-        {
-            Duration::deserialize(de::value::SeqAccessDeserializer::new(seq)).map(Some)
-        }
-    }
-
-    deserializer.deserialize_option(OptionDurationOrF64Visitor)
+    Ok(Option::<Compat>::deserialize(deserializer)?.map(|compat| compat.0))
 }
 
 #[cfg(test)]
