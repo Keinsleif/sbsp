@@ -9,9 +9,7 @@
 //! without a real clock; the caller turns its own clock's reading into a
 //! `Timestamp`.
 
-use std::{
-    collections::{HashMap, HashSet},
-};
+use std::collections::{HashMap, HashSet};
 
 use std::time::Duration;
 
@@ -414,8 +412,7 @@ impl PlaybackState {
             && let Some(synced) = self.synced_data.get_mut(cue_id)
             && is_in_flight(synced.status)
         {
-            synced.position =
-                resolve_position(synced, active, self.corrections.get(cue_id), now);
+            synced.position = resolve_position(synced, active, self.corrections.get(cue_id), now);
             synced.last_synced_at = now;
             self.corrections.remove(cue_id);
         }
