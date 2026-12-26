@@ -4,13 +4,15 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+use crate::model::cue::audio::Decibels;
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetData {
     pub metadata: AssetMetadata,
     pub waveform: Vec<f32>,
-    pub integrated_lufs: Option<f64>,
-    pub peak: f32,
+    pub integrated_lufs: Option<Decibels>,
+    pub peak: Decibels,
     pub start_time: Option<f64>,
     pub end_time: Option<f64>,
 }

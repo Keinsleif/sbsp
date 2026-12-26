@@ -34,8 +34,8 @@ use super::{
     data::{AssetData, AssetMetadata},
     handle::AssetProcessorHandle,
 };
-use crate::event::BackendEvent;
 use crate::manager::ShowModelHandle;
+use crate::{event::BackendEvent, model::cue::audio::Decibels};
 
 const WAVEFORM_THRESHOLD: usize = 2000;
 const AUDIO_THRESHOLD: f32 = 0.001_f32;
@@ -582,11 +582,13 @@ impl AssetProcessor {
             .zip(last_audio_frame)
             .map(calc_secs_from_timebase);
 
-        let integrated_lufs = ebur128.and_then(|ebur| {
-            ebur.loudness_global()
-                .inspect_err(|e| log::warn!("Failed to calculate integrated LUFS: {}", e))
-                .ok()
-        });
+        let integrated_lufs = ebur128
+            .and_then(|ebur| {
+                ebur.loudness_global()
+                    .inspect_err(|e| log::warn!("Failed to calculate integrated LUFS: {}", e))
+                    .ok()
+            })
+            .and_then(|lufs| Decibels::new(lufs as f32));
 
         metadata.channel_count = channel_count.map(|c| c as u16);
 
@@ -594,11 +596,7 @@ impl AssetProcessor {
             metadata,
             waveform,
             integrated_lufs,
-            peak: if max_audio_sample > 0.0 {
-                max_audio_sample.log10() * 20.0
-            } else {
-                -60.0
-            },
+            peak: Decibels::from_amplitude(max_audio_sample),
             start_time,
             end_time,
         };
