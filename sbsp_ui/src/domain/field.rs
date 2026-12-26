@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-//! What committing a text field means, ported from the `save()` functions
-//! of `NumberInput.vue`, `TimeInput.vue` and `VolumeInput.vue`.
+//! What committing a text field means.
 //!
 //! A field edits a string; when the edit is finished (Enter, focus lost)
 //! the string is turned back into a value here. Every function is pure:
