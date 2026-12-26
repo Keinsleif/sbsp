@@ -269,7 +269,6 @@ pub const PAN_SPEC: NumberSpec = NumberSpec {
     max: Some(1.0),
     step: 1.0 / 8.0,
     precision: 3,
-    accept_null: false,
 };
 
 pub fn set_pan_text(cue: &Cue, text: &str) -> Option<Cue> {
@@ -376,7 +375,6 @@ pub const FADE_POWER: NumberSpec = NumberSpec {
     max: None,
     step: 1.0,
     precision: 1,
-    accept_null: false,
 };
 
 pub fn fade_enabled(current: Option<FadeParam>, enabled: bool) -> Option<FadeParam> {

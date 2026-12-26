@@ -70,8 +70,6 @@ pub struct NumberSpec {
     pub max: Option<f64>,
     pub step: f64,
     pub precision: usize,
-    /// Whether an empty field means `None` rather than being rejected.
-    pub accept_null: bool,
 }
 
 impl Default for NumberSpec {
@@ -81,7 +79,6 @@ impl Default for NumberSpec {
             max: None,
             step: 1.0,
             precision: 0,
-            accept_null: false,
         }
     }
 }
@@ -346,11 +343,9 @@ mod tests {
 
     #[test]
     fn an_empty_number_is_null_only_when_allowed() {
-        let mut spec = spec(None, None, 0);
+        let spec = spec(None, None, 0);
         assert_eq!(commit_number("", Some(5.0), &spec), None);
 
-        spec.accept_null = true;
-        assert_eq!(commit_number("", Some(5.0), &spec), None);
         // Already empty: nothing to do.
         assert_eq!(commit_number::<f64>("", None, &spec), None);
     }

@@ -343,7 +343,6 @@ pub fn panning_fader<'a>(
                 max: Some(1.0),
                 step: 1.0 / 8.0,
                 precision: 3,
-                accept_null: false,
             },
             show_buttons: false,
             enabled,
