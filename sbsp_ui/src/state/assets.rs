@@ -92,12 +92,16 @@ impl AssetResults {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use sbsp_backend::model::cue::audio::Decibels;
+
     use super::*;
 
     fn metadata(path: &Path) -> AssetMetadata {
         AssetMetadata {
             path: path.to_path_buf(),
-            duration: Some(10.0),
+            duration: Some(Duration::from_secs(10)),
             channel_count: Some(2),
             sample_rate: 48000,
         }
@@ -108,7 +112,7 @@ mod tests {
             metadata: metadata(path),
             waveform: Vec::new(),
             integrated_lufs: None,
-            peak: 0.0,
+            peak: Decibels::IDENTITY,
             start_time: None,
             end_time: None,
         }

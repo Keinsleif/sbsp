@@ -2,9 +2,11 @@
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::{
     BackendSettings,
+    controller::SeekByDirection,
     event::{BackendEvent, CueStatusEventParam},
     executor::{ExecutorCommand, ExecutorEvent, StopMode},
     manager::ShowModelManager,
@@ -24,6 +26,10 @@ use super::{
 
 use tokio::sync::{broadcast, mpsc, watch};
 use uuid::Uuid;
+
+const fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
 
 async fn setup_controller(
     cue_ids: &[Uuid],
@@ -55,21 +61,21 @@ async fn setup_controller(
                     name: None,
                     notes: "".to_string(),
                     color: CueColor::None,
-                    pre_wait: 0.0,
+                    pre_wait: Duration::ZERO,
                     chain: model::cue::CueChain::DoNotChain,
                     treat_stop_as_completed: false,
                     cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
                     parent_id: None,
                     params: model::cue::CueParam::Audio(AudioCueParam {
                         target: PathBuf::from("./I.G.Y.flac"),
-                        start_time: Some(5.0),
+                        start_time: Some(secs(5)),
                         fade_in_param: Some(FadeParam {
-                            duration: 2.0,
+                            duration: secs(2),
                             easing: Easing::Linear,
                         }),
-                        end_time: Some(50.0),
+                        end_time: Some(secs(50)),
                         fade_out_param: Some(FadeParam {
-                            duration: 5.0,
+                            duration: secs(5),
                             easing: Easing::InPow(2.0),
                         }),
                         volume: Decibels::IDENTITY,
@@ -113,8 +119,8 @@ async fn bring_to_status(
             playback_event_tx
                 .send(ExecutorEvent::Loaded {
                     cue_id,
-                    position: 0.0,
-                    duration: 0.0,
+                    position: secs(0),
+                    duration: secs(0),
                 })
                 .await
                 .unwrap();
@@ -123,8 +129,8 @@ async fn bring_to_status(
             playback_event_tx
                 .send(ExecutorEvent::Started {
                     cue_id,
-                    position: 0.0,
-                    duration: 50.0,
+                    position: secs(0),
+                    duration: secs(0),
                     initial_params: StateParam::None,
                 })
                 .await
@@ -134,8 +140,8 @@ async fn bring_to_status(
             playback_event_tx
                 .send(ExecutorEvent::Started {
                     cue_id,
-                    position: 0.0,
-                    duration: 50.0,
+                    position: secs(0),
+                    duration: secs(50),
                     initial_params: StateParam::None,
                 })
                 .await
@@ -144,8 +150,8 @@ async fn bring_to_status(
             playback_event_tx
                 .send(ExecutorEvent::Paused {
                     cue_id,
-                    position: 10.0,
-                    duration: 50.0,
+                    position: secs(10),
+                    duration: secs(50),
                 })
                 .await
                 .unwrap();
@@ -154,7 +160,7 @@ async fn bring_to_status(
             playback_event_tx
                 .send(ExecutorEvent::PreWaitStarted {
                     cue_id,
-                    duration: 5.0,
+                    duration: secs(5),
                 })
                 .await
                 .unwrap();
@@ -163,7 +169,7 @@ async fn bring_to_status(
             playback_event_tx
                 .send(ExecutorEvent::PreWaitStarted {
                     cue_id,
-                    duration: 5.0,
+                    duration: secs(5),
                 })
                 .await
                 .unwrap();
@@ -171,8 +177,8 @@ async fn bring_to_status(
             playback_event_tx
                 .send(ExecutorEvent::PreWaitPaused {
                     cue_id,
-                    position: 1.0,
-                    duration: 5.0,
+                    position: secs(1),
+                    duration: secs(5),
                 })
                 .await
                 .unwrap();
@@ -181,8 +187,8 @@ async fn bring_to_status(
             playback_event_tx
                 .send(ExecutorEvent::Started {
                     cue_id,
-                    position: 0.0,
-                    duration: 50.0,
+                    position: secs(0),
+                    duration: secs(50),
                     initial_params: StateParam::None,
                 })
                 .await
@@ -191,8 +197,8 @@ async fn bring_to_status(
             playback_event_tx
                 .send(ExecutorEvent::Stopping {
                     cue_id,
-                    position: 40.0,
-                    duration: 50.0,
+                    position: secs(40),
+                    duration: secs(50),
                 })
                 .await
                 .unwrap();
@@ -223,8 +229,8 @@ async fn started_event() {
     playback_event_tx
         .send(ExecutorEvent::Started {
             cue_id,
-            position: 0.0,
-            duration: 43.0,
+            position: secs(0),
+            duration: secs(43),
             initial_params: StateParam::None,
         })
         .await
@@ -234,16 +240,16 @@ async fn started_event() {
     assert!(
         event.eq(&BackendEvent::CueStatus(CueStatusEventParam::Started {
             cue_id,
-            position: 0.0,
-            duration: 43.0,
+            position: secs(0),
+            duration: secs(43),
             params: StateParam::None
         }))
     );
     if let Some(active_cue) = state_rx.borrow().active_cues.get(&cue_id) {
         assert_eq!(active_cue.cue_id, cue_id);
         assert_eq!(active_cue.status, PlaybackStatus::Playing);
-        assert_eq!(active_cue.duration, 43.0);
-        assert_eq!(active_cue.position, 0.0);
+        assert_eq!(active_cue.duration, secs(43));
+        assert_eq!(active_cue.position, secs(0));
         assert_eq!(active_cue.params, StateParam::None);
     } else {
         unreachable!();
@@ -260,8 +266,8 @@ async fn progress_event() {
     playback_event_tx
         .send(ExecutorEvent::Started {
             cue_id,
-            position: 0.0,
-            duration: 50.0,
+            position: secs(0),
+            duration: secs(50),
             initial_params: StateParam::None,
         })
         .await
@@ -272,8 +278,8 @@ async fn progress_event() {
         event_rx.recv().await.unwrap(),
         BackendEvent::CueStatus(CueStatusEventParam::Started {
             cue_id,
-            position: 0.0,
-            duration: 50.0,
+            position: secs(0),
+            duration: secs(50),
             params: StateParam::None
         })
     );
@@ -281,8 +287,8 @@ async fn progress_event() {
     playback_event_tx
         .send(ExecutorEvent::Progress {
             cue_id,
-            position: 20.0,
-            duration: 50.0,
+            position: secs(20),
+            duration: secs(50),
         })
         .await
         .unwrap();
@@ -291,8 +297,8 @@ async fn progress_event() {
     if let Some(active_cue) = state_rx.borrow().active_cues.get(&cue_id) {
         assert_eq!(active_cue.cue_id, cue_id);
         assert_eq!(active_cue.status, PlaybackStatus::Playing);
-        assert_eq!(active_cue.position, 20.0);
-        assert_eq!(active_cue.duration, 50.0);
+        assert_eq!(active_cue.position, secs(20));
+        assert_eq!(active_cue.duration, secs(50));
     } else {
         unreachable!();
     }
@@ -309,8 +315,8 @@ async fn pause_n_resume_event() {
     playback_event_tx
         .send(ExecutorEvent::Started {
             cue_id,
-            position: 0.0,
-            duration: 50.0,
+            position: secs(0),
+            duration: secs(50),
             initial_params: StateParam::None,
         })
         .await
@@ -322,8 +328,8 @@ async fn pause_n_resume_event() {
         event,
         BackendEvent::CueStatus(CueStatusEventParam::Started {
             cue_id,
-            position: 0.0,
-            duration: 50.0,
+            position: secs(0),
+            duration: secs(50),
             params: StateParam::None
         })
     );
@@ -331,8 +337,8 @@ async fn pause_n_resume_event() {
     playback_event_tx
         .send(ExecutorEvent::Paused {
             cue_id,
-            position: 21.0,
-            duration: 50.0,
+            position: secs(21),
+            duration: secs(50),
         })
         .await
         .unwrap();
@@ -342,14 +348,14 @@ async fn pause_n_resume_event() {
         event,
         BackendEvent::CueStatus(CueStatusEventParam::Paused {
             cue_id,
-            position: 21.0
+            position: secs(21),
         })
     );
     if let Some(active_cue) = state_rx.borrow().active_cues.get(&cue_id) {
         assert_eq!(active_cue.cue_id, cue_id);
         assert_eq!(active_cue.status, PlaybackStatus::Paused);
-        assert_eq!(active_cue.position, 21.0);
-        assert_eq!(active_cue.duration, 50.0);
+        assert_eq!(active_cue.position, secs(21));
+        assert_eq!(active_cue.duration, secs(50));
     } else {
         unreachable!();
     }
@@ -368,8 +374,8 @@ async fn pause_n_resume_event() {
     if let Some(active_cue) = state_rx.borrow().active_cues.get(&cue_id) {
         assert_eq!(active_cue.cue_id, cue_id);
         assert_eq!(active_cue.status, PlaybackStatus::Playing);
-        assert_eq!(active_cue.position, 21.0);
-        assert_eq!(active_cue.duration, 50.0);
+        assert_eq!(active_cue.position, secs(21));
+        assert_eq!(active_cue.duration, secs(50));
     } else {
         unreachable!();
     }
@@ -385,8 +391,8 @@ async fn completed_event() {
     playback_event_tx
         .send(ExecutorEvent::Started {
             cue_id,
-            position: 0.0,
-            duration: 50.0,
+            position: secs(0),
+            duration: secs(50),
             initial_params: StateParam::None,
         })
         .await
@@ -398,9 +404,9 @@ async fn completed_event() {
         event,
         BackendEvent::CueStatus(CueStatusEventParam::Started {
             cue_id,
-            position: 0.0,
-            duration: 50.0,
-            params: StateParam::None
+            position: secs(0),
+            duration: secs(50),
+            params: StateParam::None,
         })
     );
 
@@ -532,11 +538,13 @@ async fn seek_to_command_sends_seek_for_active_cue() {
     )
     .await;
 
-    controller_handle.seek_to(cue_id, 12.5).await.unwrap();
+    let target_pos = Duration::from_secs_f64(12.5);
+
+    controller_handle.seek_to(cue_id, target_pos).await.unwrap();
 
     assert!(matches!(
         exec_rx.recv().await.unwrap(),
-        ExecutorCommand::SeekTo(id, position) if id == cue_id && position == 12.5
+        ExecutorCommand::SeekTo(id, position) if id == cue_id && position == target_pos
     ));
 }
 
@@ -546,7 +554,10 @@ async fn seek_to_command_is_noop_when_cue_not_active() {
     let (controller_handle, mut exec_rx, _playback_event_tx, _state_rx, _event_rx) =
         setup_controller(&[cue_id]).await;
 
-    controller_handle.seek_to(cue_id, 12.5).await.unwrap();
+    controller_handle
+        .seek_to(cue_id, Duration::from_secs_f64(12.5))
+        .await
+        .unwrap();
 
     assert!(exec_rx.try_recv().is_err());
 }
@@ -565,11 +576,14 @@ async fn seek_by_command_sends_seek_for_active_cue() {
     )
     .await;
 
-    controller_handle.seek_by(cue_id, -3.0).await.unwrap();
+    controller_handle
+        .seek_by(cue_id, Duration::from_secs(3), SeekByDirection::Backward)
+        .await
+        .unwrap();
 
     assert!(matches!(
         exec_rx.recv().await.unwrap(),
-        ExecutorCommand::SeekBy(id, amount) if id == cue_id && amount == -3.0
+        ExecutorCommand::SeekBy(id, amount, direction) if id == cue_id && amount == Duration::from_secs(3) && !direction
     ));
 }
 
@@ -580,7 +594,10 @@ async fn seek_by_command_is_noop_when_cue_not_found() {
     let (controller_handle, mut exec_rx, _playback_event_tx, _state_rx, _event_rx) =
         setup_controller(&[existing_id]).await;
 
-    controller_handle.seek_by(unknown_id, 1.0).await.unwrap();
+    controller_handle
+        .seek_by(unknown_id, Duration::from_secs(1), SeekByDirection::Forward)
+        .await
+        .unwrap();
 
     assert!(exec_rx.try_recv().is_err());
 }
@@ -788,8 +805,8 @@ async fn stopping_event_sets_status_and_is_sent_once() {
     playback_event_tx
         .send(ExecutorEvent::Started {
             cue_id,
-            position: 0.0,
-            duration: 50.0,
+            position: secs(0),
+            duration: secs(50),
             initial_params: StateParam::None,
         })
         .await
@@ -802,8 +819,8 @@ async fn stopping_event_sets_status_and_is_sent_once() {
     playback_event_tx
         .send(ExecutorEvent::Stopping {
             cue_id,
-            position: 40.0,
-            duration: 50.0,
+            position: secs(40),
+            duration: secs(50),
         })
         .await
         .unwrap();
@@ -811,7 +828,7 @@ async fn stopping_event_sets_status_and_is_sent_once() {
     let _ = state_rx.changed().await;
     if let Some(active_cue) = state_rx.borrow().active_cues.get(&cue_id) {
         assert_eq!(active_cue.status, PlaybackStatus::Stopping);
-        assert_eq!(active_cue.position, 40.0);
+        assert_eq!(active_cue.position, secs(40));
     } else {
         unreachable!();
     }
@@ -825,8 +842,8 @@ async fn stopping_event_sets_status_and_is_sent_once() {
     playback_event_tx
         .send(ExecutorEvent::Stopping {
             cue_id,
-            position: 45.0,
-            duration: 50.0,
+            position: secs(45),
+            duration: secs(50),
         })
         .await
         .unwrap();
@@ -834,7 +851,7 @@ async fn stopping_event_sets_status_and_is_sent_once() {
     let _ = state_rx.changed().await;
     assert_eq!(
         state_rx.borrow().active_cues.get(&cue_id).unwrap().position,
-        45.0
+        secs(45)
     );
     assert!(
         event_rx.try_recv().is_err(),
@@ -853,8 +870,8 @@ async fn stopping_event_for_unknown_cue_is_ignored() {
     playback_event_tx
         .send(ExecutorEvent::Stopping {
             cue_id: unknown_id,
-            position: 1.0,
-            duration: 2.0,
+            position: secs(1),
+            duration: secs(2),
         })
         .await
         .unwrap();
@@ -862,8 +879,8 @@ async fn stopping_event_for_unknown_cue_is_ignored() {
     playback_event_tx
         .send(ExecutorEvent::Started {
             cue_id: known_id,
-            position: 0.0,
-            duration: 50.0,
+            position: secs(0),
+            duration: secs(50),
             initial_params: StateParam::None,
         })
         .await
@@ -874,10 +891,10 @@ async fn stopping_event_for_unknown_cue_is_ignored() {
         event_rx.recv().await.unwrap(),
         BackendEvent::CueStatus(CueStatusEventParam::Started {
             cue_id,
-            position: 0.0,
-            duration: 50.0,
+            position,
+            duration,
             params: StateParam::None,
-        }) if cue_id == known_id
+        }) if cue_id == known_id && position == secs(0) && duration == secs(50)
     ));
     assert!(!state_rx.has_changed().unwrap());
     assert!(event_rx.try_recv().is_err());
@@ -891,8 +908,8 @@ async fn error_event_removes_active_cue_and_notifies() {
     playback_event_tx
         .send(ExecutorEvent::Started {
             cue_id,
-            position: 0.0,
-            duration: 50.0,
+            position: secs(0),
+            duration: secs(50),
             initial_params: StateParam::None,
         })
         .await
@@ -926,8 +943,8 @@ async fn seeked_event_updates_position_for_active_cue() {
     playback_event_tx
         .send(ExecutorEvent::Started {
             cue_id,
-            position: 0.0,
-            duration: 50.0,
+            position: secs(0),
+            duration: secs(50),
             initial_params: StateParam::None,
         })
         .await
@@ -938,7 +955,7 @@ async fn seeked_event_updates_position_for_active_cue() {
     playback_event_tx
         .send(ExecutorEvent::Seeked {
             cue_id,
-            position: 33.0,
+            position: secs(33),
         })
         .await
         .unwrap();
@@ -946,13 +963,13 @@ async fn seeked_event_updates_position_for_active_cue() {
     state_rx.changed().await.unwrap();
     assert_eq!(
         state_rx.borrow().active_cues.get(&cue_id).unwrap().position,
-        33.0
+        secs(33)
     );
 
     let event = event_rx.recv().await.unwrap();
     assert!(matches!(
         event,
-        BackendEvent::CueStatus(CueStatusEventParam::Seeked { cue_id: id, position }) if id == cue_id && position == 33.0
+        BackendEvent::CueStatus(CueStatusEventParam::Seeked { cue_id: id, position }) if id == cue_id && position == secs(33)
     ));
 }
 
@@ -967,7 +984,7 @@ async fn seeked_event_for_unknown_cue_is_ignored() {
     playback_event_tx
         .send(ExecutorEvent::Seeked {
             cue_id: unknown_id,
-            position: 5.0,
+            position: secs(5),
         })
         .await
         .unwrap();
@@ -975,8 +992,8 @@ async fn seeked_event_for_unknown_cue_is_ignored() {
     playback_event_tx
         .send(ExecutorEvent::Started {
             cue_id: known_id,
-            position: 0.0,
-            duration: 50.0,
+            position: secs(0),
+            duration: secs(50),
             initial_params: StateParam::None,
         })
         .await
@@ -987,10 +1004,10 @@ async fn seeked_event_for_unknown_cue_is_ignored() {
         event_rx.recv().await.unwrap(),
         BackendEvent::CueStatus(CueStatusEventParam::Started {
             cue_id,
-            position: 0.0,
-            duration: 50.0,
+            position,
+            duration,
             params: StateParam::None,
-        }) if cue_id == known_id
+        }) if cue_id == known_id && position == secs(0) && duration == secs(50)
     ));
     assert!(!state_rx.has_changed().unwrap());
     assert!(event_rx.try_recv().is_err());

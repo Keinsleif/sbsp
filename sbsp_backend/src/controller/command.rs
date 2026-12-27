@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use uuid::Uuid;
 
 use crate::{
@@ -24,8 +25,8 @@ pub enum ControllerCommand {
     Stop(Uuid),
     SoftStop(Uuid),
     HardStop(Uuid),
-    SeekTo(Uuid, f64),
-    SeekBy(Uuid, f64),
+    SeekTo(Uuid, Duration),
+    SeekBy(Uuid, Duration, SeekByDirection),
     PauseAll,
     ResumeAll,
     StopAll,
@@ -40,5 +41,18 @@ impl ControllerCommand {
     }
     pub fn set_volume(cue_id: Uuid, volume: Decibels) -> Self {
         Self::PerformAction(cue_id, CueAction::Audio(AudioAction::SetVolume(volume)))
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum SeekByDirection {
+    Forward,
+    Backward,
+}
+
+impl SeekByDirection {
+    pub fn is_forward(self) -> bool {
+        self == Self::Forward
     }
 }

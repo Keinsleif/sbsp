@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
+use std::time::Duration;
+
 use indexmap::map::IndexMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -41,8 +43,8 @@ pub struct AudioStateParam {
 #[serde(rename_all = "camelCase")]
 pub struct ActiveCue {
     pub cue_id: Uuid,
-    pub position: f64,
-    pub duration: f64,
+    pub position: Duration,
+    pub duration: Duration,
     pub status: PlaybackStatus,
     pub params: StateParam,
 }

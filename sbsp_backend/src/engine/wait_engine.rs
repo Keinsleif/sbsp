@@ -84,8 +84,8 @@ impl WaitEngine {
                 Some(command) = self.command_rx.recv() => {
                     let result: Result<()> = match command {
                         WaitCommand::Load { wait_type, instance_id, duration } => {
-                            self.loaded_instances.insert((wait_type, instance_id), LoadedInstance { total_duration: Duration::from_secs_f64(duration), remaining_duration: Duration::from_secs_f64(duration) });
-                            if let Err(e) = self.event_tx.send(EngineEvent::Wait(WaitEvent::Loaded { instance_id, position: 0.0 , duration })).await {
+                            self.loaded_instances.insert((wait_type, instance_id), LoadedInstance { total_duration: duration, remaining_duration: duration });
+                            if let Err(e) = self.event_tx.send(EngineEvent::Wait(WaitEvent::Loaded { instance_id, position: Duration::ZERO , duration })).await {
                                 Err(anyhow::anyhow!("Error sending Wait event: {:?}", e))
                             } else {
                                 Ok(())
@@ -97,12 +97,12 @@ impl WaitEngine {
                             } else {
                                 self.waiting_instances.insert((wait_type, instance_id), WaitingInstance {
                                     status: WaitingStatus::Waiting,
-                                    total_duration: Duration::from_secs_f64(duration),
+                                    total_duration: duration,
                                     start_time: Instant::now(),
-                                    remaining_duration: Duration::from_secs_f64(duration),
+                                    remaining_duration: duration,
                                 });
                             }
-                            let wait_event = WaitEvent::Started { instance_id, position: 0.0, duration };
+                            let wait_event = WaitEvent::Started { instance_id, position: Duration::ZERO, duration };
                             let event = Self::wrap_wait_event(wait_type, wait_event);
                             if let Err(e) = self.event_tx.send(event).await {
                                 Err(anyhow::anyhow!("Error sending Wait event: {:?}", e))
@@ -116,7 +116,7 @@ impl WaitEngine {
                                     let elapsed = waiting_instance.start_time.elapsed();
                                     waiting_instance.status = WaitingStatus::Paused;
                                     waiting_instance.remaining_duration = waiting_instance.remaining_duration.saturating_sub(elapsed);
-                                    let wait_event = WaitEvent::Paused { instance_id, position: (waiting_instance.total_duration - waiting_instance.remaining_duration).as_secs_f64(), duration: waiting_instance.total_duration.as_secs_f64() };
+                                    let wait_event = WaitEvent::Paused { instance_id, position: waiting_instance.total_duration - waiting_instance.remaining_duration, duration: waiting_instance.total_duration };
                                     let event = Self::wrap_wait_event(wait_type, wait_event);
                                     if let Err(e) = self.event_tx.send(event).await {
                                         Err(anyhow::anyhow!("Error polling Wait event: {:?}", e))
@@ -151,8 +151,8 @@ impl WaitEngine {
                         },
                         WaitCommand::SeekTo {wait_type, instance_id, position} => {
                             if let Some(waiting_instance) = self.waiting_instances.get_mut(&(wait_type, instance_id)) {
-                                let new_duration = (waiting_instance.total_duration.as_secs_f64() - position).clamp(0.0, waiting_instance.total_duration.as_secs_f64());
-                                waiting_instance.remaining_duration = Duration::from_secs_f64(new_duration);
+                                let position = position.min(waiting_instance.total_duration);
+                                waiting_instance.remaining_duration = waiting_instance.total_duration - position;
                                 waiting_instance.start_time = Instant::now();
                                 let wait_event = WaitEvent::Seeked { instance_id, position };
                                 let event = Self::wrap_wait_event(wait_type, wait_event);
@@ -165,7 +165,7 @@ impl WaitEngine {
                                 Err(anyhow::anyhow!("Instance with ID {} with {:?} not found for seek to.", instance_id, wait_type))
                             }
                         },
-                        WaitCommand::SeekBy {wait_type, instance_id, amount} => {
+                        WaitCommand::SeekBy {wait_type, instance_id, amount, is_forward} => {
                             if let Some(waiting_instance) = self.waiting_instances.get_mut(&(wait_type, instance_id)) {
                                 let elapsed = if waiting_instance.status == WaitingStatus::Waiting {
                                     waiting_instance.start_time.elapsed()
@@ -173,10 +173,14 @@ impl WaitEngine {
                                     Duration::ZERO
                                 };
                                 let current_remaining = waiting_instance.remaining_duration.saturating_sub(elapsed);
-                                let new_remaining = (current_remaining.as_secs_f64() - amount).clamp(0.0, waiting_instance.total_duration.as_secs_f64());
-                                waiting_instance.remaining_duration = Duration::from_secs_f64(new_remaining);
+                                let new_remaining = if is_forward {
+                                    current_remaining.saturating_sub(amount)
+                                } else {
+                                    current_remaining.saturating_add(amount).min(waiting_instance.total_duration)
+                                };
+                                waiting_instance.remaining_duration = new_remaining;
                                 waiting_instance.start_time = Instant::now();
-                                let position = (waiting_instance.total_duration - waiting_instance.remaining_duration).as_secs_f64();
+                                let position = waiting_instance.total_duration - waiting_instance.remaining_duration;
                                 let wait_event = WaitEvent::Seeked { instance_id, position };
                                 let event = Self::wrap_wait_event(wait_type, wait_event);
                                 if let Err(e) = self.event_tx.send(event).await {
@@ -223,7 +227,11 @@ impl WaitEngine {
                             if waiting_instance.status.ne(&WaitingStatus::Waiting) {
                                 continue;
                             }
-                            wait_event = WaitEvent::Progress { instance_id: instance_key.1, position: (waiting_instance.total_duration - waiting_instance.remaining_duration + elapsed).as_secs_f64(), duration: waiting_instance.total_duration.as_secs_f64() };
+                            wait_event = WaitEvent::Progress {
+                                instance_id: instance_key.1,
+                                position: waiting_instance.total_duration - waiting_instance.remaining_duration + elapsed,
+                                duration: waiting_instance.total_duration,
+                            };
                             let event = Self::wrap_wait_event(instance_key.0, wait_event);
                             if let Err(e) = self.event_tx.try_send(event) {
                                 log::warn!("EngineEvent dropped: {:?}", e);
@@ -247,5 +255,46 @@ impl WaitEngine {
             WaitType::Wait => EngineEvent::Wait(wait_event),
             WaitType::FadeWait => EngineEvent::Fade(wait_event),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn seeking_past_the_end_reports_the_end() {
+        let (command_tx, command_rx) = mpsc::channel(8);
+        let (event_tx, mut event_rx) = mpsc::channel(8);
+        let engine = tokio::spawn(WaitEngine::new(command_rx, event_tx).run());
+        let instance_id = Uuid::new_v4();
+        let duration = Duration::from_secs(10);
+
+        command_tx
+            .send(WaitCommand::Start {
+                wait_type: WaitType::Wait,
+                instance_id,
+                duration,
+            })
+            .await
+            .unwrap();
+        command_tx
+            .send(WaitCommand::SeekTo {
+                wait_type: WaitType::Wait,
+                instance_id,
+                position: Duration::MAX,
+            })
+            .await
+            .unwrap();
+
+        let mut seeked = None;
+        while let Some(event) = event_rx.recv().await {
+            if let EngineEvent::Wait(WaitEvent::Seeked { position, .. }) = event {
+                seeked = Some(position);
+                break;
+            }
+        }
+        assert_eq!(seeked, Some(duration));
+        engine.abort();
     }
 }

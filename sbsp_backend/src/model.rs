@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::{cue::CueList, settings::ShowSettings};
 
 pub mod cue;
+pub mod de_compat;
 pub mod settings;
 
 #[derive(Serialize, Deserialize, PartialEq, Debug, Clone)]

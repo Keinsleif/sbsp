@@ -21,19 +21,20 @@ use std::path::PathBuf;
 
 use iced::mouse;
 use iced::widget::canvas::{self, Cache, Canvas, LineDash, Path, Stroke};
+use sbsp_backend::model::cue::audio::{Decibels, EnvelopeSegment};
 
 use crate::widgets::clip::clip;
 use crate::widgets::held_size::HeldSize;
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, touch};
 
-use crate::domain::envelope::{self, Segment};
+use crate::domain::envelope;
 use crate::features::viewer::{self, TimeRange};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     /// The envelope and range as they are while dragging.
     Changed {
-        segments: Vec<Segment>,
+        segments: Vec<EnvelopeSegment>,
         range: TimeRange,
     },
     /// The drag ended: save what `Changed` showed.
@@ -45,7 +46,7 @@ pub enum Message {
     /// A double click, at this position within the played part (0..1).
     Split(f64),
     /// A click while playing: seek to this many seconds.
-    Seek(f64),
+    Seek(Duration),
 }
 
 /// The waveform geometry, kept between frames; rebuilt only when what it
@@ -61,7 +62,7 @@ pub struct Surface {
 struct Key {
     path: PathBuf,
     samples: usize,
-    gain_bits: Option<u32>,
+    gain_bits: Option<Decibels>,
 }
 
 pub struct Props<'a> {
@@ -69,18 +70,18 @@ pub struct Props<'a> {
     pub path: PathBuf,
     pub waveform: Option<&'a [f32]>,
     /// dB the waveform is scaled by (`None`: as it is).
-    pub gain: Option<f32>,
-    pub segments: Vec<Segment>,
+    pub gain: Option<Decibels>,
+    pub segments: Vec<EnvelopeSegment>,
     pub range: TimeRange,
     pub envelope_visible: bool,
     pub selected: Option<usize>,
     /// The file's duration, for the tooltip.
-    pub duration: Option<f64>,
+    pub duration: Option<Duration>,
     /// How far through the played part a playing cue is (0..1).
     pub playhead: Option<f64>,
     /// The playing cue's duration: set while it plays, when a click seeks
     /// and nothing can be edited.
-    pub seek_duration: Option<f64>,
+    pub seek_duration: Option<Duration>,
     pub height: f32,
     /// Keep the waveform as drawn (the window is being resized).
     pub frozen: bool,
@@ -150,14 +151,14 @@ fn end_marker(range: TimeRange, width: f32) -> f32 {
 fn hit(
     point: Point,
     size: Size,
-    segments: &[Segment],
+    segments: &[EnvelopeSegment],
     range: TimeRange,
     envelope_visible: bool,
 ) -> Option<Hit> {
     if envelope_visible {
         let last = segments.len().saturating_sub(1);
         for (i, segment) in segments.iter().enumerate().rev() {
-            let y = envelope::volume_to_y(segment.volume, f64::from(size.height)) as f32;
+            let y = envelope::volume_to_y(segment.volume, size.height);
             let start = px(range, size.width, segment.start);
             let end = px(range, size.width, segment.end);
             let near = |x: f32, radius: f32| {
@@ -200,13 +201,13 @@ fn dragged(
     index: usize,
     point: Point,
     size: Size,
-    segments: &[Segment],
+    segments: &[EnvelopeSegment],
     range: TimeRange,
-) -> Option<(Vec<Segment>, TimeRange)> {
+) -> Option<(Vec<EnvelopeSegment>, TimeRange)> {
     let width = f64::from(size.width);
     match kind {
         Kind::Volume => {
-            let volume = envelope::y_to_volume(f64::from(point.y), f64::from(size.height));
+            let volume = envelope::y_to_volume(point.y, size.height);
             Some((envelope::set_volume(segments, index, volume), range))
         }
         Kind::Start => {
@@ -283,7 +284,7 @@ impl Editor<'_> {
         Key {
             path: self.props.path.clone(),
             samples: self.props.waveform.map_or(0, <[f32]>::len),
-            gain_bits: self.props.gain.map(f32::to_bits),
+            gain_bits: self.props.gain,
         }
     }
 
@@ -302,8 +303,7 @@ impl Editor<'_> {
         let primary = palette.primary.base.color;
         let orange = Color::from_rgb8(249, 115, 22);
         let editable = self.editable();
-        let height = f64::from(size.height);
-        let y = |segment: &Segment| envelope::volume_to_y(segment.volume, height) as f32;
+        let y = |segment: &EnvelopeSegment| envelope::volume_to_y(segment.volume, size.height);
         let x = |value: f64| px(*range, size.width, value);
 
         // The area under the envelope.
@@ -499,7 +499,8 @@ impl canvas::Program<Message> for Editor<'_> {
                 if let Some(duration) = self.props.seek_duration {
                     let position = within_range(self.props.range, size.width, point.x)?;
                     return (position > 0.0 && position < 1.0).then(|| {
-                        canvas::Action::publish(Message::Seek(position * duration)).and_capture()
+                        canvas::Action::publish(Message::Seek(duration.mul_f64(position)))
+                            .and_capture()
                     });
                 }
 
@@ -636,6 +637,8 @@ fn interaction(kind: Kind) -> mouse::Interaction {
 
 #[cfg(test)]
 mod tests {
+    use sbsp_backend::model::cue::audio::Decibels;
+
     use super::*;
 
     const SIZE: Size = Size {
@@ -647,12 +650,15 @@ mod tests {
         end: 1.0,
     };
 
-    fn seg(start: f64, end: f64, volume: f64) -> Segment {
-        Segment { start, end, volume }
+    fn seg(start: f64, end: f64, volume: Decibels) -> EnvelopeSegment {
+        EnvelopeSegment { start, end, volume }
     }
 
-    fn two() -> Vec<Segment> {
-        vec![seg(0.0, 0.4, 0.0), seg(0.6, 1.0, -6.0)]
+    fn two() -> Vec<EnvelopeSegment> {
+        vec![
+            seg(0.0, 0.4, Decibels::IDENTITY),
+            seg(0.6, 1.0, Decibels::new(-6.0).unwrap()),
+        ]
     }
 
     #[test]
@@ -689,7 +695,7 @@ mod tests {
         // The first segment's end handle, round, at the end of the bar.
         assert_eq!(at(160.0, 2.0), Some(Hit::Drag(Kind::End, 0)));
         // The second segment's start handle.
-        let y = envelope::volume_to_y(-6.0, 100.0) as f32;
+        let y = envelope::volume_to_y(Decibels::new(-6.0).unwrap(), 100.0);
         assert_eq!(at(240.0, y), Some(Hit::Drag(Kind::Start, 1)));
         // The second bar, between its handles.
         assert_eq!(at(320.0, y + 3.0), Some(Hit::Drag(Kind::Volume, 1)));
@@ -731,7 +737,7 @@ mod tests {
             FULL,
         )
         .unwrap();
-        assert_eq!(louder[1].volume, 0.0);
+        assert_eq!(louder[1].volume, Decibels::IDENTITY);
 
         let (moved, _) =
             dragged(Kind::End, 0, Point::new(100.0, 0.0), SIZE, &segments, FULL).unwrap();

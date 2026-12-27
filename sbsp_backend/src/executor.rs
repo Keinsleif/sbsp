@@ -7,8 +7,7 @@ mod event;
 #[cfg(test)]
 mod tests;
 
-pub use command::ExecutorCommand;
-pub use command::StopMode;
+pub use command::{ExecutorCommand, StopMode};
 pub use event::ExecutorEvent;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -197,8 +196,8 @@ impl Executor {
                         self.executor_event_tx
                             .send(ExecutorEvent::Started {
                                 cue_id: parent.id,
-                                position: 0.0,
-                                duration: 0.0,
+                                position: Duration::ZERO,
+                                duration: Duration::ZERO,
                                 initial_params: StateParam::None,
                             })
                             .await
@@ -277,8 +276,8 @@ impl Executor {
                         self.executor_event_tx
                             .send(ExecutorEvent::Started {
                                 cue_id,
-                                position: 0.0,
-                                duration: 0.0,
+                                position: Duration::ZERO,
+                                duration: Duration::ZERO,
                                 initial_params: StateParam::None,
                             })
                             .await
@@ -290,8 +289,8 @@ impl Executor {
                         self.executor_event_tx
                             .send(ExecutorEvent::Stopping {
                                 cue_id,
-                                position: 0.0,
-                                duration: 0.0,
+                                position: Duration::ZERO,
+                                duration: Duration::ZERO,
                             })
                             .await
                             .ok();
@@ -310,8 +309,8 @@ impl Executor {
                         self.executor_event_tx
                             .send(ExecutorEvent::Started {
                                 cue_id,
-                                position: 0.0,
-                                duration: 0.0,
+                                position: Duration::ZERO,
+                                duration: Duration::ZERO,
                                 initial_params: StateParam::None,
                             })
                             .await
@@ -333,8 +332,8 @@ impl Executor {
                                 self.executor_event_tx
                                     .send(ExecutorEvent::Loaded {
                                         cue_id,
-                                        position: 0.0,
-                                        duration: 0.0,
+                                        position: Duration::ZERO,
+                                        duration: Duration::ZERO,
                                     })
                                     .await
                                     .ok();
@@ -353,8 +352,8 @@ impl Executor {
                                 self.executor_event_tx
                                     .send(ExecutorEvent::Loaded {
                                         cue_id,
-                                        position: 0.0,
-                                        duration: 0.0,
+                                        position: Duration::ZERO,
+                                        duration: Duration::ZERO,
                                     })
                                     .await
                                     .ok();
@@ -385,8 +384,8 @@ impl Executor {
                         self.executor_event_tx
                             .send(ExecutorEvent::Paused {
                                 cue_id,
-                                position: 0.0,
-                                duration: 0.0,
+                                position: Duration::ZERO,
+                                duration: Duration::ZERO,
                             })
                             .await
                             .ok();
@@ -442,7 +441,7 @@ impl Executor {
                     self.executor_event_tx
                         .send(ExecutorEvent::Triggered { cue_id })
                         .await?;
-                    if cue.pre_wait > 0.0 {
+                    if !cue.pre_wait.is_zero() {
                         if !self.active_instances.contains_key(&cue_id) {
                             self.load_cue(&cue).await?;
                         }
@@ -471,7 +470,9 @@ impl Executor {
                 self.stop_cue(cue_id, stop_mode, origin).await?
             }
             ExecutorCommand::SeekTo(cue_id, position) => self.seek_to_cue(cue_id, position).await?,
-            ExecutorCommand::SeekBy(cue_id, amount) => self.seek_by_cue(cue_id, amount).await?,
+            ExecutorCommand::SeekBy(cue_id, amount, is_forward) => {
+                self.seek_by_cue(cue_id, amount, is_forward).await?
+            }
             ExecutorCommand::PerformAction(cue_id, action) => {
                 if let Some(active_instance) = self.active_instances.get(&cue_id) {
                     match (action, active_instance.engine_type) {
@@ -1175,7 +1176,7 @@ impl Executor {
         Ok(())
     }
 
-    async fn seek_to_cue(&self, cue_id: Uuid, position: f64) -> Result<(), anyhow::Error> {
+    async fn seek_to_cue(&self, cue_id: Uuid, position: Duration) -> Result<(), anyhow::Error> {
         if let Some(active_instance) = self.active_instances.get(&cue_id) {
             if active_instance.is_prewaiting {
                 self.wait_tx
@@ -1219,7 +1220,12 @@ impl Executor {
         Ok(())
     }
 
-    async fn seek_by_cue(&self, cue_id: Uuid, amount: f64) -> Result<(), anyhow::Error> {
+    async fn seek_by_cue(
+        &self,
+        cue_id: Uuid,
+        amount: Duration,
+        is_forward: bool,
+    ) -> Result<(), anyhow::Error> {
         if let Some(active_instance) = self.active_instances.get(&cue_id) {
             if active_instance.is_prewaiting {
                 self.wait_tx
@@ -1227,6 +1233,7 @@ impl Executor {
                         wait_type: WaitType::PreWait,
                         instance_id: cue_id,
                         amount,
+                        is_forward,
                     })
                     .await?;
                 return Ok(());
@@ -1234,7 +1241,11 @@ impl Executor {
             match active_instance.engine_type {
                 EngineType::Audio => {
                     self.audio_tx
-                        .send(AudioCommand::SeekBy { id: cue_id, amount })
+                        .send(AudioCommand::SeekBy {
+                            id: cue_id,
+                            amount,
+                            is_forward,
+                        })
                         .await?;
                 }
                 EngineType::Wait => {
@@ -1243,6 +1254,7 @@ impl Executor {
                             wait_type: WaitType::Wait,
                             instance_id: cue_id,
                             amount,
+                            is_forward,
                         })
                         .await?;
                 }

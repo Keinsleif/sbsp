@@ -3,7 +3,7 @@
 
 #[cfg(feature = "backend")]
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -20,6 +20,7 @@ use crate::model::{
         PauseCueParam, StartCueParam, StopCueParam, WaitCueParam, audio::AudioCueParam,
         group::GroupCueParamBase,
     },
+    de_compat::de_duration_or_f64_secs,
     settings::ShowSettings,
 };
 
@@ -117,8 +118,8 @@ pub struct ProjectCue {
     pub notes: String,
     #[serde(default)]
     pub color: CueColor,
-    #[serde(default)]
-    pub pre_wait: f64,
+    #[serde(default, deserialize_with = "de_duration_or_f64_secs")]
+    pub pre_wait: Duration,
     #[serde(default)]
     pub chain: CueChain,
     #[serde(default)]

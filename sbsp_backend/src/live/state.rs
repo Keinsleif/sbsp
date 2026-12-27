@@ -98,6 +98,10 @@ mod tests {
         },
     };
 
+    const fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
+    }
+
     fn cue(id: Uuid) -> Cue {
         Cue {
             id,
@@ -105,12 +109,12 @@ mod tests {
             name: None,
             notes: String::new(),
             color: CueColor::default(),
-            pre_wait: 0.0,
+            pre_wait: Duration::ZERO,
             chain: CueChain::default(),
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::default(),
             parent_id: None,
-            params: CueParam::Wait(WaitCueParam { duration: 1.0 }),
+            params: CueParam::Wait(WaitCueParam { duration: secs(1) }),
         }
     }
 
@@ -129,11 +133,11 @@ mod tests {
         }
     }
 
-    fn active(cue_id: Uuid, position: f64, status: PlaybackStatus) -> ActiveCue {
+    fn active(cue_id: Uuid, position: u64, status: PlaybackStatus) -> ActiveCue {
         ActiveCue {
             cue_id,
-            position,
-            duration: 10.0,
+            position: secs(position),
+            duration: secs(10),
             status,
             params: StateParam::None,
         }
@@ -159,7 +163,7 @@ mod tests {
         live.apply_snapshot(
             snapshot(
                 model_of("old", &[old]),
-                vec![active(old, 1.0, PlaybackStatus::Playing)],
+                vec![active(old, 1, PlaybackStatus::Playing)],
             ),
             Timestamp::ZERO,
             true,
@@ -168,7 +172,7 @@ mod tests {
         live.apply_snapshot(
             snapshot(
                 model_of("new", &[new]),
-                vec![active(new, 2.0, PlaybackStatus::Paused)],
+                vec![active(new, 2, PlaybackStatus::Paused)],
             ),
             Timestamp::ZERO,
             true,
@@ -273,7 +277,7 @@ mod tests {
         live.apply_snapshot(
             snapshot(
                 model_of("show", &[a]),
-                vec![active(a, 1.0, PlaybackStatus::Playing)],
+                vec![active(a, 1, PlaybackStatus::Playing)],
             ),
             Timestamp::ZERO,
             true,
@@ -309,8 +313,8 @@ mod tests {
         live.apply_event(
             &BackendEvent::CueStatus(CueStatusEventParam::Started {
                 cue_id: a,
-                position: 0.0,
-                duration: 10.0,
+                position: secs(0),
+                duration: secs(10),
                 params: StateParam::None,
             }),
             Timestamp::ZERO,
@@ -335,8 +339,8 @@ mod tests {
             snapshot(
                 model_of("show", &[kept, gone]),
                 vec![
-                    active(kept, 1.0, PlaybackStatus::Playing),
-                    active(gone, 1.0, PlaybackStatus::Playing),
+                    active(kept, 1, PlaybackStatus::Playing),
+                    active(gone, 1, PlaybackStatus::Playing),
                 ],
             ),
             Timestamp::ZERO,
@@ -345,10 +349,10 @@ mod tests {
 
         live.apply_event(
             &BackendEvent::SyncState(SyncData {
-                latency: 0.0,
-                cues: vec![active(kept, 1.0, PlaybackStatus::Playing)],
+                latency: secs(0),
+                cues: vec![active(kept, 1, PlaybackStatus::Playing)],
             }),
-            Timestamp::ZERO + Duration::from_secs(5),
+            Timestamp::ZERO + secs(5),
         );
 
         assert!(live.playback().active_cues.contains_key(&kept));

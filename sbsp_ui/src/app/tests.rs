@@ -29,6 +29,10 @@ fn new_state() -> State {
     State::new("test", &crate::persist::Saved::default()).0
 }
 
+const fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+
 #[test]
 #[serial]
 fn menu_about_shows_a_toast() {
@@ -86,13 +90,13 @@ fn populated_state() -> (State, [sbsp_backend::model::cue::Uuid; 3]) {
                 name: None,
                 notes: String::new(),
                 color: CueColor::default(),
-                pre_wait: 0.0,
+                pre_wait: Duration::ZERO,
                 chain: CueChain::default(),
                 treat_stop_as_completed: false,
                 cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::default(),
                 parent_id: None,
                 params: CueParam::Wait(WaitCueParam {
-                    duration: (i + 1) as f64,
+                    duration: Duration::from_secs(i as u64 + 1),
                 }),
             },
         );
@@ -425,7 +429,7 @@ fn a_seek_from_the_viewer_is_ignored_in_view_mode() {
     // (and that a seek with no backend cannot panic).
     let _ = state.update(Message::Viewer(viewer::Message::Seek(
         sbsp_backend::model::cue::Uuid::nil(),
-        1.0,
+        Duration::from_secs(1),
     )));
 }
 
@@ -439,11 +443,11 @@ fn a_seek_drag_stays_with_the_cue_it_started_on() {
     );
     state.ui.playback_cursor = Some(a);
 
-    let _ = state.update(Message::Mobile(mobile::Message::Seek(3.0)));
+    let _ = state.update(Message::Mobile(mobile::Message::Seek(secs(3))));
     // The cursor moves on to another cue while the thumb is held.
     state.ui.playback_cursor = Some(b);
-    let _ = state.update(Message::Mobile(mobile::Message::Seek(4.0)));
-    assert_eq!(state.mobile_seek, Some((a, 4.0)));
+    let _ = state.update(Message::Mobile(mobile::Message::Seek(secs(4))));
+    assert_eq!(state.mobile_seek, Some((a, secs(4))));
     assert_eq!(
         state.mobile_controls().dragging,
         None,
@@ -466,8 +470,8 @@ fn a_seek_is_released_only_on_the_cue_it_started_on() {
             id,
             ActiveCue {
                 cue_id: id,
-                position: 0.0,
-                duration: 10.0,
+                position: Duration::ZERO,
+                duration: secs(10),
                 status: PlaybackStatus::Playing,
                 params: StateParam::None,
             },
@@ -478,16 +482,16 @@ fn a_seek_is_released_only_on_the_cue_it_started_on() {
 
     // The cursor is still on the cue the drag began on.
     assert!(matches!(
-        released_seek(Some((a, 3.0)), Some(a), &both),
-        Some(ControllerCommand::SeekTo(id, position)) if id == a && position == 3.0
+        released_seek(Some((a, secs(3))), Some(a), &both),
+        Some(ControllerCommand::SeekTo(id, position)) if id == a && position == secs(3)
     ));
     // The cursor moved to B, which is active too: nothing is sent.
-    assert!(released_seek(Some((a, 3.0)), Some(b), &both).is_none());
+    assert!(released_seek(Some((a, secs(3))), Some(b), &both).is_none());
     // The cue stopped meanwhile.
-    assert!(released_seek(Some((a, 3.0)), Some(a), &only_b).is_none());
+    assert!(released_seek(Some((a, secs(3))), Some(a), &only_b).is_none());
     // No drag, no cursor.
     assert!(released_seek(None, Some(a), &both).is_none());
-    assert!(released_seek(Some((a, 3.0)), None, &both).is_none());
+    assert!(released_seek(Some((a, secs(3))), None, &both).is_none());
 }
 
 #[test]
@@ -1168,7 +1172,7 @@ fn loaded_settings_reach_the_ui() {
     let mut state = new_state();
     let mut loaded = Preferences::default();
     loaded.general.lock_cursor_to_selection.toggle();
-    loaded.general.seek_amount = 7.5;
+    loaded.general.seek_amount = secs(7);
     loaded.appearance.dark_mode = ThemeMode::Light;
     loaded.appearance.lang = Some(Language::Ja);
     loaded.appearance.hide_controls.toggle();
@@ -1181,7 +1185,7 @@ fn loaded_settings_reach_the_ui() {
         state.preferences.general.lock_cursor_to_selection,
         loaded.general.lock_cursor_to_selection
     );
-    assert_eq!(state.preferences.general.seek_amount, 7.5);
+    assert_eq!(state.preferences.general.seek_amount, secs(7));
     assert_eq!(state.preferences.appearance.dark_mode, ThemeMode::Light);
     assert_eq!(state.preferences.appearance.lang, Some(Language::Ja));
     assert_eq!(
@@ -1293,7 +1297,7 @@ fn done_takes_the_field_being_edited() {
     let _ = state.update(Message::Field(field::Message::Input(id, "7".to_owned())));
     let _ = state.update(Message::Settings(settings_dialog::Message::Done));
 
-    assert_eq!(state.preferences.general.seek_amount, 7.0);
+    assert_eq!(state.preferences.general.seek_amount, secs(7));
 }
 
 #[test]
@@ -1644,7 +1648,7 @@ mod remote {
         let _ = state.update(Message::StatusBar(status_bar::Message::OpenSettings));
         state.renumber_open = true;
         state.audio_warning = true;
-        state.mobile_seek = Some((sbsp_backend::model::cue::Uuid::nil(), 1.0));
+        state.mobile_seek = Some((sbsp_backend::model::cue::Uuid::nil(), secs(1)));
         let _ = state.update(Message::Field(field::Message::Input(
             field::FieldId("renumber.start"),
             "7".to_owned(),

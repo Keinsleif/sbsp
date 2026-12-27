@@ -403,6 +403,8 @@ impl UiState {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -442,12 +444,14 @@ mod tests {
             name: None,
             notes: String::new(),
             color: CueColor::default(),
-            pre_wait: 0.0,
+            pre_wait: Duration::ZERO,
             chain: CueChain::default(),
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::default(),
             parent_id,
-            params: CueParam::Wait(WaitCueParam { duration: 1.0 }),
+            params: CueParam::Wait(WaitCueParam {
+                duration: Duration::from_secs(1),
+            }),
         }
     }
 

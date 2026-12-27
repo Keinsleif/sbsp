@@ -10,7 +10,7 @@ pub mod state;
 #[cfg(all(feature = "backend", test))]
 mod tests;
 
-pub use command::ControllerCommand;
+pub use command::{ControllerCommand, SeekByDirection};
 
 #[cfg(feature = "backend")]
 pub use self::core::*;

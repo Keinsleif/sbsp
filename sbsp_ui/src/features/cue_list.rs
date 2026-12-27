@@ -20,6 +20,7 @@ use iced::widget::{
 use iced::{Alignment, Border, Color, Element, Length, Padding, Point, Theme, mouse};
 use iced_aw::ContextMenu as AwContextMenu;
 use std::collections::HashMap;
+use std::time::Duration;
 
 use crate::settings::NameFormatSettings;
 use sbsp_backend::controller::state::{ActiveCue, PlaybackStatus};
@@ -822,12 +823,12 @@ fn row_view<'a>(
             PlaybackStatus::Playing | PlaybackStatus::Paused | PlaybackStatus::Stopping
         )
     });
-    let live = active.filter(|a| a.duration > 0.0);
+    let live = active.filter(|a| !a.duration.is_zero());
 
     let pre_wait = match live.filter(|_| in_pre_wait) {
         Some(a) => live_time(a.position, a.duration, ui.pre_wait_display_mode),
         None => (
-            format_seconds((cue.pre_wait != 0.0).then_some(cue.pre_wait)),
+            format_seconds((!cue.pre_wait.is_zero()).then_some(cue.pre_wait)),
             0.0,
         ),
     };
@@ -1076,14 +1077,14 @@ fn context_menu_view<'a>(can_paste: bool) -> Element<'a, Message> {
 
 /// Label and progress (0..=1) for a running cue's time cell: the elapsed
 /// or the remaining time, per the column's display mode.
-fn live_time(position: f64, duration: f64, mode: DisplayMode) -> (String, f32) {
+fn live_time(position: Duration, duration: Duration, mode: DisplayMode) -> (String, f32) {
     let shown = match mode {
         DisplayMode::Elapsed => position,
-        DisplayMode::Remain => duration - position,
+        DisplayMode::Remain => duration.saturating_sub(position),
     };
     (
         format_seconds(Some(shown)),
-        (position / duration).clamp(0.0, 1.0) as f32,
+        position.div_duration_f32(duration).clamp(0.0, 1.0),
     )
 }
 
@@ -1091,10 +1092,13 @@ fn live_time(position: f64, duration: f64, mode: DisplayMode) -> (String, f32) {
 /// progress a phone draws across the row. `None` while the phase has no
 /// length to measure.
 fn row_progress(active: Option<&ActiveCue>) -> Option<(PlaybackStatus, f32)> {
-    let active = active.filter(|a| a.duration > 0.0)?;
+    let active = active.filter(|a| !a.duration.is_zero())?;
     Some((
         active.status,
-        (active.position / active.duration).clamp(0.0, 1.0) as f32,
+        active
+            .position
+            .div_duration_f32(active.duration)
+            .clamp(0.0, 1.0),
     ))
 }
 
@@ -1116,7 +1120,7 @@ fn row_progress_color(theme: &Theme, status: PlaybackStatus) -> Color {
 
 /// An audio cue's duration comes from its analyzed asset, if that has
 /// arrived yet.
-pub(crate) fn asset_duration(cue: &Cue, assets: &AssetResults) -> Option<f64> {
+pub(crate) fn asset_duration(cue: &Cue, assets: &AssetResults) -> Option<Duration> {
     match &cue.params {
         CueParam::Audio(audio) => assets
             .get_metadata(&audio.target)
@@ -1266,6 +1270,10 @@ fn status_icon(status: PlaybackStatus) -> Option<(Icon, Tone)> {
 mod tests {
     use super::*;
 
+    const fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
+    }
+
     #[test]
     fn the_default_widths_give_the_usual_minimum_width() {
         assert_eq!(min_width(&ColumnWidths::default()), 640.0);
@@ -1276,7 +1284,7 @@ mod tests {
         assert_eq!(min_width(&wider), 686.0);
     }
 
-    fn active(status: PlaybackStatus, position: f64, duration: f64) -> ActiveCue {
+    fn active(status: PlaybackStatus, position: Duration, duration: Duration) -> ActiveCue {
         ActiveCue {
             cue_id: Uuid::new_v4(),
             position,
@@ -1288,17 +1296,17 @@ mod tests {
 
     #[test]
     fn a_running_phase_has_its_progress() {
-        let pre_wait = active(PlaybackStatus::PreWaiting, 1.0, 4.0);
+        let pre_wait = active(PlaybackStatus::PreWaiting, secs(1), secs(4));
         assert_eq!(
             row_progress(Some(&pre_wait)),
             Some((PlaybackStatus::PreWaiting, 0.25))
         );
-        let playing = active(PlaybackStatus::Playing, 9.0, 3.0);
+        let playing = active(PlaybackStatus::Playing, secs(9), secs(3));
         assert_eq!(
             row_progress(Some(&playing)),
             Some((PlaybackStatus::Playing, 1.0))
         );
-        let loaded = active(PlaybackStatus::Loaded, 0.0, 5.0);
+        let loaded = active(PlaybackStatus::Loaded, secs(0), secs(5));
         assert_eq!(
             row_progress(Some(&loaded)),
             Some((PlaybackStatus::Loaded, 0.0))
@@ -1308,7 +1316,7 @@ mod tests {
     #[test]
     fn a_phase_without_length_has_no_progress() {
         assert_eq!(row_progress(None), None);
-        let empty = active(PlaybackStatus::Playing, 0.0, 0.0);
+        let empty = active(PlaybackStatus::Playing, secs(0), secs(0));
         assert_eq!(row_progress(Some(&empty)), None);
     }
 
@@ -1331,12 +1339,12 @@ mod tests {
             name: None,
             notes: String::new(),
             color: CueColor::default(),
-            pre_wait: 0.0,
+            pre_wait: secs(0),
             chain: CueChain::default(),
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::default(),
             parent_id,
-            params: CueParam::Wait(WaitCueParam { duration: 1.0 }),
+            params: CueParam::Wait(WaitCueParam { duration: secs(1) }),
         }
     }
 
@@ -1519,19 +1527,19 @@ mod tests {
 
     #[test]
     fn live_time_shows_elapsed_or_remaining_with_progress() {
-        let (label, progress) = live_time(15.0, 60.0, DisplayMode::Elapsed);
+        let (label, progress) = live_time(secs(15), secs(60), DisplayMode::Elapsed);
         assert_eq!(label, "00:15.00");
         assert_eq!(progress, 0.25);
 
-        let (label, progress) = live_time(15.0, 60.0, DisplayMode::Remain);
+        let (label, progress) = live_time(secs(15), secs(60), DisplayMode::Remain);
         assert_eq!(label, "00:45.00");
         assert_eq!(progress, 0.25);
     }
 
     #[test]
     fn live_time_progress_stays_within_the_bar() {
-        assert_eq!(live_time(90.0, 60.0, DisplayMode::Elapsed).1, 1.0);
-        assert_eq!(live_time(-1.0, 60.0, DisplayMode::Elapsed).1, 0.0);
+        assert_eq!(live_time(secs(90), secs(60), DisplayMode::Elapsed).1, 1.0);
+        assert_eq!(live_time(secs(0), secs(60), DisplayMode::Elapsed).1, 0.0);
     }
 
     #[test]

@@ -132,7 +132,7 @@ fn step_button<'a>(
 pub fn time_input<'a>(
     id: FieldId,
     label: Option<&str>,
-    value: Option<f64>,
+    value: Option<Duration>,
     spec: &TimeSpec,
     drafts: &Drafts,
     enabled: bool,
@@ -198,12 +198,12 @@ pub enum FaderMessage<T> {
 /// first when the track is too short to keep them apart.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Tick {
-    position: f64,
+    position: f32,
     label: &'static str,
     rank: u8,
 }
 
-const fn tick(position: f64, label: &'static str, rank: u8) -> Tick {
+const fn tick(position: f32, label: &'static str, rank: u8) -> Tick {
     Tick {
         position,
         label,
@@ -233,7 +233,7 @@ const MIN_TICK_GAP: f32 = 32.0;
 /// The labels to draw on a track `span` pixels long: as many ranks as keep
 /// every neighbour at least [`MIN_TICK_GAP`] apart, and always the rank 0
 /// ones.
-fn visible_ticks(ticks: &[Tick], min: f64, max: f64, span: f32) -> Vec<Tick> {
+fn visible_ticks(ticks: &[Tick], min: f32, max: f32, span: f32) -> Vec<Tick> {
     let top = ticks.iter().map(|tick| tick.rank).max().unwrap_or(0);
     for limit in (0..=top).rev() {
         let mut shown: Vec<Tick> = ticks
@@ -243,8 +243,8 @@ fn visible_ticks(ticks: &[Tick], min: f64, max: f64, span: f32) -> Vec<Tick> {
             .collect();
         shown.sort_by(|a, b| a.position.total_cmp(&b.position));
         let apart = shown.windows(2).all(|pair| {
-            let gap = (pair[1].position - pair[0].position) / (max - min) * f64::from(span);
-            gap >= f64::from(MIN_TICK_GAP)
+            let gap = (pair[1].position - pair[0].position) / (max - min) * span;
+            gap >= MIN_TICK_GAP
         });
         if apart || limit == 0 {
             return shown;
@@ -253,9 +253,9 @@ fn visible_ticks(ticks: &[Tick], min: f64, max: f64, span: f32) -> Vec<Tick> {
     Vec::new()
 }
 
-const FADER_MIN: f64 = -30.0;
-const FADER_MAX: f64 = 10.0;
-const PANNING_RANGE: f64 = 64.0;
+const FADER_MIN: f32 = -30.0;
+const FADER_MAX: f32 = 10.0;
+const PANNING_RANGE: f32 = 64.0;
 
 pub struct VolumeFader<'a> {
     pub id: FieldId,
@@ -282,17 +282,19 @@ pub fn volume_fader<'a>(
     ]
     .align_y(Alignment::Center);
 
-    let position = decibels_to_fader(volume).clamp(FADER_MIN, FADER_MAX) as f32;
+    let position = decibels_to_fader(volume).clamp(FADER_MIN, FADER_MAX);
     let track = if enabled {
-        slider(FADER_MIN as f32..=FADER_MAX as f32, position, |position| {
-            FaderMessage::Moved(fader_to_decibels(f64::from(position)))
+        slider(FADER_MIN..=FADER_MAX, position, |position| {
+            if let Some(db) = fader_to_decibels(position) {
+                FaderMessage::Moved(db)
+            } else {
+                FaderMessage::Nothing
+            }
         })
         .step(0.05_f32)
         .on_release(FaderMessage::Released)
     } else {
-        slider(FADER_MIN as f32..=FADER_MAX as f32, position, |_| {
-            FaderMessage::Nothing
-        })
+        slider(FADER_MIN..=FADER_MAX, position, |_| FaderMessage::Nothing)
     };
 
     column![
@@ -307,14 +309,14 @@ pub fn volume_fader<'a>(
 pub struct PanningFader<'a> {
     pub id: FieldId,
     pub label: &'a str,
-    pub panning: f64,
+    pub panning: f32,
     pub enabled: bool,
 }
 
 pub fn panning_fader<'a>(
     fader: PanningFader<'_>,
     drafts: &Drafts,
-) -> Element<'a, FaderMessage<f64>> {
+) -> Element<'a, FaderMessage<f32>> {
     let PanningFader {
         id,
         label,
@@ -335,13 +337,12 @@ pub fn panning_fader<'a>(
             label: None,
             prefix: Some(prefix.to_string()),
             suffix: None,
-            value: Some(panning),
+            value: Some(panning as f64),
             spec: NumberSpec {
                 min: Some(-1.0),
                 max: Some(1.0),
                 step: 1.0 / 8.0,
                 precision: 3,
-                accept_null: false,
             },
             show_buttons: false,
             enabled,
@@ -357,11 +358,11 @@ pub fn panning_fader<'a>(
     ]
     .align_y(Alignment::Center);
 
-    let position = (panning * PANNING_RANGE).clamp(-PANNING_RANGE, PANNING_RANGE) as f32;
-    let range = -(PANNING_RANGE as f32)..=(PANNING_RANGE as f32);
+    let position = (panning * PANNING_RANGE).clamp(-PANNING_RANGE, PANNING_RANGE);
+    let range = -PANNING_RANGE..=PANNING_RANGE;
     let track = if enabled {
         slider(range, position, |position| {
-            FaderMessage::Moved(f64::from(position) / PANNING_RANGE)
+            FaderMessage::Moved(position / PANNING_RANGE)
         })
         .step(1.0_f32)
         .on_release(FaderMessage::Released)
@@ -371,7 +372,7 @@ pub fn panning_fader<'a>(
 
     column![
         header,
-        ticks::<f64>(&PANNING_TICKS, -PANNING_RANGE, PANNING_RANGE),
+        ticks::<f32>(&PANNING_TICKS, -PANNING_RANGE, PANNING_RANGE),
         track
     ]
     .spacing(2)
@@ -408,7 +409,7 @@ impl DoubleRelease {
 const HANDLE_INSET: f32 = 8.0;
 const TICKS_HEIGHT: f32 = 14.0;
 
-fn ticks<T>(ticks: &[Tick], min: f64, max: f64) -> canvas::Canvas<Ticks, FaderMessage<T>> {
+fn ticks<T>(ticks: &[Tick], min: f32, max: f32) -> canvas::Canvas<Ticks, FaderMessage<T>> {
     canvas::Canvas::new(Ticks {
         ticks: ticks.to_vec(),
         min,
@@ -420,8 +421,8 @@ fn ticks<T>(ticks: &[Tick], min: f64, max: f64) -> canvas::Canvas<Ticks, FaderMe
 
 struct Ticks {
     ticks: Vec<Tick>,
-    min: f64,
-    max: f64,
+    min: f32,
+    max: f32,
 }
 
 impl<Message> canvas::Program<Message> for Ticks {
@@ -445,7 +446,7 @@ impl<Message> canvas::Program<Message> for Ticks {
         let span = (bounds.width - HANDLE_INSET * 2.0).max(0.0);
 
         for tick in visible_ticks(&self.ticks, self.min, self.max, span) {
-            let fraction = ((tick.position - self.min) / (self.max - self.min)) as f32;
+            let fraction = (tick.position - self.min) / (self.max - self.min);
             frame.fill_text(canvas::Text {
                 content: tick.label.to_string(),
                 position: Point::new(HANDLE_INSET + span * fraction, 0.0),
@@ -523,10 +524,10 @@ mod tests {
     #[test]
     fn the_tick_labels_name_the_decibels_of_their_position() {
         for tick in VOLUME_TICKS {
-            let decibels = fader_to_decibels(tick.position);
-            let expected: f32 = tick.label.parse().unwrap();
+            let decibels = fader_to_decibels(tick.position).unwrap();
+            let expected: Decibels = Decibels::new(tick.label.parse().unwrap()).unwrap();
             assert!(
-                (decibels - Decibels(expected)).0.abs() < 1e-9,
+                (decibels - expected).as_db_f32().abs() < 1e-9,
                 "{}: {decibels} vs {}",
                 tick.position,
                 tick.label

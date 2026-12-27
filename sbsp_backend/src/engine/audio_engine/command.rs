@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use uuid::Uuid;
 
@@ -37,11 +37,12 @@ pub enum AudioCommand {
     },
     SeekTo {
         id: Uuid,
-        position: f64,
+        position: Duration,
     },
     SeekBy {
         id: Uuid,
-        amount: f64,
+        amount: Duration,
+        is_forward: bool,
     },
     FadeVolume {
         id: Uuid,
@@ -80,9 +81,9 @@ pub struct AudioCommandData {
     pub filepath: PathBuf,
     pub volume: Decibels,
     pub pan: f32,
-    pub start_time: Option<f64>,
+    pub start_time: Option<Duration>,
     pub fade_in_param: Option<FadeParam>,
-    pub end_time: Option<f64>,
+    pub end_time: Option<Duration>,
     pub fade_out_param: Option<FadeParam>,
     pub repeat: bool,
     pub envelope: Vec<EnvelopeSegment>,

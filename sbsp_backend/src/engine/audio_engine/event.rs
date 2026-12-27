@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
+use std::time::Duration;
 use uuid::Uuid;
 
 use crate::controller::state::AudioStateParam;
@@ -9,36 +10,36 @@ use crate::controller::state::AudioStateParam;
 pub enum AudioEngineEvent {
     Loaded {
         instance_id: Uuid,
-        position: f64,
-        duration: f64,
+        position: Duration,
+        duration: Duration,
     },
     Started {
         instance_id: Uuid,
-        position: f64,
-        duration: f64,
+        position: Duration,
+        duration: Duration,
         initial_params: AudioStateParam,
     },
     Progress {
         instance_id: Uuid,
-        position: f64,
-        duration: f64,
+        position: Duration,
+        duration: Duration,
     },
     Paused {
         instance_id: Uuid,
-        position: f64,
-        duration: f64,
+        position: Duration,
+        duration: Duration,
     },
     Resumed {
         instance_id: Uuid,
     },
     Seeked {
         instance_id: Uuid,
-        position: f64,
+        position: Duration,
     },
     Stopping {
         instance_id: Uuid,
-        position: f64,
-        duration: f64,
+        position: Duration,
+        duration: Duration,
     },
     Stopped {
         instance_id: Uuid,

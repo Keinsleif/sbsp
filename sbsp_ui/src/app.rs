@@ -41,9 +41,8 @@ use iced::{Alignment, Theme};
 use iced::{Element, Length, Subscription, Task, event, keyboard, mouse};
 #[cfg(feature = "host")]
 use sbsp_backend::BackendSettings;
-use sbsp_backend::controller::ControllerCommand;
+use sbsp_backend::controller::{ControllerCommand, SeekByDirection};
 use sbsp_backend::manager::ModelCommand;
-use sbsp_backend::model::cue::audio::Decibels;
 #[cfg(backend)]
 use sbsp_backend::{
     FullShowState, api::client::ClientEvent, event::BackendEvent, manager::project::ProjectStatus,
@@ -318,7 +317,7 @@ pub struct State {
     /// The phone layout: the screen shown, and the seek bar while dragged.
     mobile_tab: mobile::Tab,
     /// The cue the drag started on and the position dragged to.
-    mobile_seek: Option<(Uuid, f64)>,
+    mobile_seek: Option<(Uuid, Duration)>,
     /// The remote's connect screen (shown while there is no connection).
     #[cfg(client)]
     connect: connect::Screen,
@@ -786,7 +785,7 @@ impl State {
         editor::FileInfo {
             duration: cue_list::asset_duration(cue, &self.assets),
             integrated_lufs: data.and_then(|data| data.integrated_lufs),
-            peak: data.map(|data| f64::from(data.peak)),
+            peak: data.map(|data| data.peak),
             sound_start: data.and_then(|data| data.start_time),
             sound_end: data.and_then(|data| data.end_time),
         }
@@ -1629,11 +1628,23 @@ impl State {
             A::FadeAllOut => vec![ControllerCommand::SoftStopAll],
             A::HardStopAll => vec![ControllerCommand::HardStopAll],
             A::SeekForward => selected_active
-                .map(|(id, _)| ControllerCommand::SeekBy(id, self.preferences.general.seek_amount))
+                .map(|(id, _)| {
+                    ControllerCommand::SeekBy(
+                        id,
+                        self.preferences.general.seek_amount,
+                        sbsp_backend::controller::SeekByDirection::Forward,
+                    )
+                })
                 .into_iter()
                 .collect(),
             A::SeekBackward => selected_active
-                .map(|(id, _)| ControllerCommand::SeekBy(id, -self.preferences.general.seek_amount))
+                .map(|(id, _)| {
+                    ControllerCommand::SeekBy(
+                        id,
+                        self.preferences.general.seek_amount,
+                        sbsp_backend::controller::SeekByDirection::Backward,
+                    )
+                })
                 .into_iter()
                 .collect(),
             // Handled above.
@@ -2797,9 +2808,7 @@ impl State {
                     }),
                     editor::Match::Peak => info.peak.map(cue_edit::volume_for_peak),
                 };
-                match volume
-                    .and_then(|volume| cue_edit::set_level(&before, Decibels(volume as f32)))
-                {
+                match volume.and_then(|volume| cue_edit::set_level(&before, volume)) {
                     Some(edited) => self.send_cue_edit(&before, edited),
                     None => Task::none(),
                 }
@@ -4098,12 +4107,16 @@ impl State {
             }
             mobile::Message::Rewind | mobile::Message::FastForward => match cursor {
                 Some(id) if running => {
-                    let amount = if message == mobile::Message::Rewind {
-                        -self.preferences.general.seek_amount
+                    let direction = if message == mobile::Message::Rewind {
+                        SeekByDirection::Backward
                     } else {
-                        self.preferences.general.seek_amount
+                        SeekByDirection::Forward
                     };
-                    self.send(vec![ControllerCommand::SeekBy(id, amount)])
+                    self.send(vec![ControllerCommand::SeekBy(
+                        id,
+                        self.preferences.general.seek_amount,
+                        direction,
+                    )])
                 }
                 _ => Task::none(),
             },
@@ -4128,6 +4141,7 @@ impl State {
                     None => Task::none(),
                 }
             }
+            mobile::Message::Nothing => Task::none(),
         }
     }
 
@@ -4398,7 +4412,7 @@ fn remove_dialog<'a>(count: usize) -> Element<'a, Message> {
 /// dragged on is still the one under the cursor and still active.
 /// Otherwise the seek is dropped rather than landing on another cue.
 fn released_seek(
-    seek: Option<(Uuid, f64)>,
+    seek: Option<(Uuid, Duration)>,
     cursor: Option<Uuid>,
     active: &std::collections::HashMap<Uuid, sbsp_backend::controller::state::ActiveCue>,
 ) -> Option<ControllerCommand> {

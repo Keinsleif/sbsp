@@ -3,17 +3,20 @@
 
 //! Utilities related to conversion of time-display text
 
+use std::time::Duration;
+
+const NANOS_PER_CENTISECOND: u128 = 10_000_000;
+
 /// Formats seconds as `MM:SS.CC` (or `HH:MM:SS.CC` once an hour is
 /// reached), for display next to a cue (time fields, the transport bar).
 ///
-/// `None` (the original's `NaN`/`null` case -- unknown duration) renders as
-/// `--:--.--`.
-pub fn format_seconds(source_seconds: Option<f64>) -> String {
-    let Some(seconds) = source_seconds.filter(|s| !s.is_nan()) else {
+/// `None` renders as `--:--.--`.
+pub fn format_seconds(duration: Option<Duration>) -> String {
+    let Some(duration) = duration else {
         return "--:--.--".to_string();
     };
 
-    let (hour, minute, second, centisecond) = split(seconds);
+    let (hour, minute, second, centisecond) = split(duration);
 
     if hour > 0 {
         format!("{hour:02}:{minute:02}:{second:02}.{centisecond:02}")
@@ -25,8 +28,8 @@ pub fn format_seconds(source_seconds: Option<f64>) -> String {
 /// Formats seconds in a human-readable, variable-precision form, used for
 /// things like the default `{duration}` wait-cue name (`buildCueName`'s
 /// `secondsToHMR` helper): `1h 02m 03s`, `2m 03.5s`, `3s`, `3.5s`.
-pub fn format_human(source_seconds: f64) -> String {
-    let (hour, minute, second, centisecond) = split(source_seconds);
+pub fn format_human(duration: Duration) -> String {
+    let (hour, minute, second, centisecond) = split(duration);
 
     if hour > 0 {
         format!("{hour:02}h {minute:02}m {second:02}s")
@@ -42,47 +45,40 @@ pub fn format_human(source_seconds: f64) -> String {
     }
 }
 
-/// Parses a `[[HH:]MM:]SS[.cc]` string back into seconds. A leading `-` is
-/// honored only when `accept_minus` is true, otherwise a negative input
-/// parses as `0.0`.
+/// Parses a `[[HH:]MM:]SS[.cc]` string. A negative input parses as zero.
 ///
-/// Returns `0.0` for an empty string or a token that doesn't parse as a
-/// non-negative number.
-pub fn parse_seconds(source: &str, accept_minus: bool) -> f64 {
+/// Stops at the first token that is not a non-negative number fitting a
+/// `Duration`, and returns the sum of the tokens before it.
+pub fn parse_seconds(source: &str) -> Duration {
     let source = source.trim();
-    let (is_minus, source) = match source.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, source),
-    };
+    if source.starts_with('-') {
+        return Duration::ZERO;
+    }
 
     let tokens: Vec<&str> = source.split(':').collect();
-    let mut result = 0.0;
+    let mut result = Duration::ZERO;
 
     for (i, token) in tokens.iter().enumerate() {
-        let Ok(value) = token.parse::<f64>() else {
+        let place = (tokens.len() - i - 1) as i32;
+        let Some(part) = token
+            .parse::<f64>()
+            .ok()
+            .and_then(|value| Duration::try_from_secs_f64(value * 60f64.powi(place)).ok())
+        else {
             break;
         };
-        if value < 0.0 {
-            break;
-        }
-        let place = (tokens.len() - i - 1) as i32;
-        result += 60f64.powi(place) * value;
+        result = result.saturating_add(part);
     }
 
-    if is_minus {
-        if accept_minus { -result } else { 0.0 }
-    } else {
-        result
-    }
+    result
 }
 
-/// Splits seconds into (hour, minute, second, centisecond), truncating
-/// rather than rounding (e.g. 59.996s displays as `59.99`,
-/// not as `60.00`/`1:00.00`).
-fn split(source_seconds: f64) -> (u64, u64, u64, u64) {
-    // The epsilon absorbs binary-representation error (2.3 -> 229.99..)
-    // while still truncating real sub-centisecond parts (59.996 -> 5999).
-    let total_cs = (source_seconds.max(0.0) * 100.0 + 1e-6).floor() as u64;
+/// Splits seconds into (hour, minute, second, centisecond)
+fn split(duration: Duration) -> (u64, u64, u64, u64) {
+    // Truncates toward zero at centisecond resolution.
+    let total_cs = duration.as_nanos() / NANOS_PER_CENTISECOND;
+    let total_cs = u64::try_from(total_cs).unwrap_or(u64::MAX);
+
     let hour = total_cs / 360_000;
     let minute = (total_cs / 6_000) % 60;
     let second = (total_cs / 100) % 60;
@@ -109,62 +105,59 @@ fn trim_trailing_zero(second: u64, centisecond: u64, pad_second: bool) -> String
 mod tests {
     use super::*;
 
+    const fn ms(t: u64) -> Duration {
+        Duration::from_millis(t)
+    }
+
     #[test]
     fn format_seconds_handles_missing_value() {
         assert_eq!(format_seconds(None), "--:--.--");
-        assert_eq!(format_seconds(Some(f64::NAN)), "--:--.--");
     }
 
     #[test]
     fn format_seconds_without_hour() {
-        assert_eq!(format_seconds(Some(0.0)), "00:00.00");
-        assert_eq!(format_seconds(Some(65.5)), "01:05.50");
+        assert_eq!(format_seconds(Some(ms(0))), "00:00.00");
+        assert_eq!(format_seconds(Some(ms(65_500))), "01:05.50");
     }
 
     #[test]
     fn format_seconds_with_hour() {
-        assert_eq!(format_seconds(Some(3661.25)), "01:01:01.25");
+        assert_eq!(format_seconds(Some(ms(3_661_250))), "01:01:01.25");
     }
 
     #[test]
     fn format_seconds_truncates_not_rounds() {
-        assert_eq!(format_seconds(Some(59.996)), "00:59.99");
+        assert_eq!(format_seconds(Some(ms(59_996))), "00:59.99");
     }
 
     #[test]
     fn format_human_variants() {
-        assert_eq!(format_human(3723.0), "01h 02m 03s");
-        assert_eq!(format_human(123.5), "02m 03.5s");
-        assert_eq!(format_human(3.0), "3s");
-        assert_eq!(format_human(3.5), "3.5s");
+        assert_eq!(format_human(ms(3_723_000)), "01h 02m 03s");
+        assert_eq!(format_human(ms(123_500)), "02m 03.5s");
+        assert_eq!(format_human(ms(3000)), "3s");
+        assert_eq!(format_human(ms(3500)), "3.5s");
     }
 
     #[test]
     fn parse_seconds_roundtrips_plain_numbers() {
-        assert_eq!(parse_seconds("12.5", true), 12.5);
+        assert_eq!(parse_seconds("12.5"), ms(12_500));
     }
 
     #[test]
     fn parse_seconds_handles_colons() {
-        assert_eq!(parse_seconds("1:30", true), 90.0);
-        assert_eq!(parse_seconds("1:01:01.25", true), 3661.25);
-    }
-
-    #[test]
-    fn parse_seconds_minus_sign() {
-        assert_eq!(parse_seconds("-5", true), -5.0);
-        assert_eq!(parse_seconds("-5", false), 0.0);
+        assert_eq!(parse_seconds("1:30"), ms(90_000));
+        assert_eq!(parse_seconds("1:01:01.25"), ms(3_661_250));
     }
 
     #[test]
     fn parse_seconds_stops_at_first_bad_token() {
         // Matches the original: a malformed token breaks the loop and
         // whatever accumulated so far is returned, rather than erroring.
-        assert_eq!(parse_seconds("1:xx", true), 60.0);
+        assert_eq!(parse_seconds("1:xx"), ms(60_000));
     }
 
     #[test]
     fn parse_seconds_empty_is_zero() {
-        assert_eq!(parse_seconds("", true), 0.0);
+        assert_eq!(parse_seconds(""), ms(0));
     }
 }

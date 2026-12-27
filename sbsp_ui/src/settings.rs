@@ -12,17 +12,20 @@ pub mod manager {
 }
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 use unic_langid::LanguageIdentifier;
 
 use hotkey::HotkeySettings;
 use sbsp_backend::{
     BackendAudioSettings, BackendSettings,
-    model::cue::{
-        Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, FadeCueParam,
-        LoadCueParam, PauseCueParam, StartCueParam, StopCueParam, Uuid, WaitCueParam,
-        audio::{AudioCueParam, Decibels, Easing, FadeParam, SoundType},
-        group::{GroupCueParamBase, GroupMode},
+    model::{
+        cue::{
+            Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, FadeCueParam,
+            LoadCueParam, PauseCueParam, StartCueParam, StopCueParam, Uuid, WaitCueParam,
+            audio::{AudioCueParam, Decibels, Easing, FadeParam, SoundType},
+            group::{GroupCueParamBase, GroupMode},
+        },
+        de_compat::de_duration_or_f64_secs,
     },
 };
 
@@ -69,7 +72,8 @@ pub struct GlobalRemoteSettings {
 pub struct GeneralSettings {
     pub lock_cursor_to_selection: bool,
     pub copy_assets_when_add: bool,
-    pub seek_amount: f64,
+    #[serde(deserialize_with = "de_duration_or_f64_secs")]
+    pub seek_amount: Duration,
 }
 
 impl Default for GeneralSettings {
@@ -77,7 +81,7 @@ impl Default for GeneralSettings {
         Self {
             lock_cursor_to_selection: true,
             copy_assets_when_add: false,
-            seek_amount: 5.0,
+            seek_amount: Duration::from_secs(5),
         }
     }
 }
@@ -119,7 +123,7 @@ fn template_with_params(params: CueParam) -> Cue {
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: Duration::ZERO,
         chain: CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -143,12 +147,14 @@ impl Default for TemplateSettings {
                 sound_type: SoundType::Streaming,
                 envelope: Vec::new(),
             })),
-            wait: template_with_params(CueParam::Wait(WaitCueParam { duration: 5.0 })),
+            wait: template_with_params(CueParam::Wait(WaitCueParam {
+                duration: Duration::from_secs(5),
+            })),
             fade: template_with_params(CueParam::Fade(FadeCueParam {
                 target: Uuid::nil(),
                 volume: Decibels::IDENTITY,
                 fade_param: FadeParam {
-                    duration: 3.0,
+                    duration: Duration::from_secs(3),
                     easing: Easing::InOutPow(2.0),
                 },
                 stop_target_on_complete: false,
@@ -201,5 +207,16 @@ impl Default for NameFormatSettings {
             load: "Load {targetName}".into(),
             group: "Group".into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_numeric_seek_amount_is_read() {
+        let general: GeneralSettings = serde_json::from_str(r#"{"seekAmount": 5.5}"#).unwrap();
+        assert_eq!(general.seek_amount, Duration::from_millis(5500));
     }
 }
