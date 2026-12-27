@@ -50,6 +50,8 @@ jobs:
   # The browser build, once; the host of every OS embeds it (sbsp_ui/dist).
   web:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       MISE_ENV: ci
     steps:
