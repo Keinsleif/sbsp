@@ -25,7 +25,10 @@ use tokio::sync::oneshot;
 
 use self::{envelope::Envelope, shared::AudioSourceShared, volume::Volume};
 use super::{AudioCommandData, lowcost_skip::SkipDuration};
-use crate::model::cue::audio::{Decibels, Easing, EnvelopeSegment, FadeParam};
+use crate::{
+    engine::audio_engine::NANOS_PER_SEC,
+    model::cue::audio::{Decibels, Easing, EnvelopeSegment, FadeParam},
+};
 
 const MAX_CHANNELS: u16 = 128;
 
@@ -511,7 +514,8 @@ where
                 }
             }
 
-            let dt = 1.0 / self.current_span_sample_rate.get() as f64;
+            let dt =
+                Duration::from_nanos(NANOS_PER_SEC / self.current_span_sample_rate.get() as u64);
             if self.transport_gain.update(dt) {
                 match state {
                     AudioPlaybackState::Pausing => {
