@@ -85,6 +85,7 @@ pub enum Message {
     /// The seek bar is being dragged to this position.
     Seek(Duration),
     SeekReleased,
+    Nothing,
 }
 
 /// Where the playback cursor goes for a skip button. `Previous` and `Next`
@@ -284,7 +285,11 @@ pub fn controls<'a>(c: Controls, landscape: bool) -> Element<'a, Message> {
 
     let bar: Element<'a, Message> = if running {
         slider(0.0..=duration.as_secs_f32(), shown.as_secs_f32(), |value| {
-            Message::Seek(Duration::from_secs_f32(value))
+            if let Ok(dur) = Duration::try_from_secs_f32(value) {
+                Message::Seek(dur)
+            } else {
+                Message::Nothing
+            }
         })
         .step(0.01_f32)
         .on_release(Message::SeekReleased)

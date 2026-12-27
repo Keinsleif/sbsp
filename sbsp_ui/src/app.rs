@@ -4141,6 +4141,7 @@ impl State {
                     None => Task::none(),
                 }
             }
+            mobile::Message::Nothing => Task::none(),
         }
     }
 
