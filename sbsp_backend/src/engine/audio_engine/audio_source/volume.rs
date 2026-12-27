@@ -10,7 +10,7 @@ type FadeCompleted = bool;
 struct VolumeFadeInfo {
     from: Decibels,
     to: Decibels,
-    elapsed: Duration,
+    elapsed: f64,
     fade_param: FadeParam,
 }
 
@@ -33,7 +33,7 @@ impl Volume {
             fade_info: Some(VolumeFadeInfo {
                 from: init,
                 to: target,
-                elapsed: Duration::ZERO,
+                elapsed: 0.0,
                 fade_param,
             }),
         }
@@ -44,13 +44,13 @@ impl Volume {
         if let Some(info) = self.fade_info.as_mut() {
             info.from = self.level;
             info.to = volume;
-            info.elapsed = Duration::ZERO;
+            info.elapsed = 0.0;
             info.fade_param = fade_param;
         } else {
             self.fade_info = Some(VolumeFadeInfo {
                 from: self.level,
                 to: volume,
-                elapsed: Duration::ZERO,
+                elapsed: 0.0,
                 fade_param,
             });
         }
@@ -63,7 +63,8 @@ impl Volume {
             None => return false,
         };
 
-        if info.elapsed >= info.fade_param.duration {
+        let duration_f = info.fade_param.duration.as_secs_f64();
+        if info.elapsed >= duration_f {
             self.level = info.to;
             self.fade_info = None;
             true
@@ -71,13 +72,11 @@ impl Volume {
             let progress = info
                 .fade_param
                 .easing
-                .get_factor(info.elapsed.div_duration_f64(info.fade_param.duration))
+                .get_factor(info.elapsed / duration_f)
                 as f32;
 
             self.level = info.from + (info.to - info.from) * progress;
-            if let Ok(dtd) = Duration::try_from_secs_f64(dt) {
-                info.elapsed = info.elapsed.saturating_add(dtd);
-            }
+            info.elapsed += dt;
             false
         }
     }
