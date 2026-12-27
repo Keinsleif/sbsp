@@ -457,7 +457,7 @@ The license text is `sbsp_ui/assets/fonts/OFL.txt`.
     - [multiversion 0.8.1]( https://github.com/calebzulawski/multiversion )
     - [mundy 0.2.3]( https://github.com/tautropfli/mundy )
     - [qrcode 0.13.0]( https://github.com/kennytm/qrcode-rust )
-    - [siphasher 1.0.5]( https://github.com/jedisct1/rust-siphash )
+    - [siphasher 1.0.6]( https://github.com/jedisct1/rust-siphash )
     - [static_assertions 1.1.0]( https://github.com/nvzqz/static-assertions-rs )
     - [target-features 0.1.6]( https://github.com/calebzulawski/target-features )
     - [tinyvec 1.13.3]( https://github.com/Lokathor/tinyvec )
@@ -681,7 +681,7 @@ The license text is `sbsp_ui/assets/fonts/OFL.txt`.
     - [linux-raw-sys 0.12.1]( https://github.com/sunfishcode/linux-raw-sys )
     - [linux-raw-sys 0.4.15]( https://github.com/sunfishcode/linux-raw-sys )
     - [rustix 0.38.44]( https://github.com/bytecodealliance/rustix )
-    - [rustix 1.1.6]( https://github.com/bytecodealliance/rustix )
+    - [rustix 1.1.7]( https://github.com/bytecodealliance/rustix )
 
 ```text
 
@@ -913,7 +913,7 @@ Software.
 
 - Used by
 
-    - [rangemap 1.9.0]( https://github.com/jeffparsons/rangemap )
+    - [rangemap 1.10.0]( https://github.com/jeffparsons/rangemap )
 
 ```text
 
@@ -1782,7 +1782,7 @@ Software.
 - Used by
 
     - [moxcms 0.8.2]( https://github.com/awxkee/moxcms.git )
-    - [pxfm 0.2.2]( https://github.com/awxkee/pxfm )
+    - [pxfm 0.2.4]( https://github.com/awxkee/pxfm )
 
 ```text
                                  Apache License
@@ -2000,8 +2000,9 @@ Software.
     - [self_cell 1.3.0]( https://github.com/Voultapher/self_cell )
     - [sys-locale 0.3.2]( https://github.com/1Password/sys-locale )
     - [unicode-linebreak 0.1.5]( https://github.com/axelf4/unicode-linebreak )
-    - [zune-core 0.5.4]( https://github.com/etemesi254/zune-image )
-    - [zune-jpeg 0.5.15]( https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg )
+    - [zune-core 0.5.6]( https://github.com/etemesi254/zune-image )
+    - [zune-inflate 0.2.56]( https://github.com/etemesi254/zune-image/tree/dev/crates/zune-inflate )
+    - [zune-jpeg 0.5.19]( https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg )
 
 ```text
                                  Apache License
@@ -2641,7 +2642,7 @@ Software.
 - Used by
 
     - [toml_datetime 1.1.3+spec-1.1.0]( https://github.com/toml-rs/toml )
-    - [toml_edit 0.25.21+spec-1.1.0]( https://github.com/toml-rs/toml )
+    - [toml_edit 0.25.22+spec-1.1.0]( https://github.com/toml-rs/toml )
     - [toml_parser 1.1.7+spec-1.1.0]( https://github.com/toml-rs/toml )
 
 ```text
@@ -4352,7 +4353,7 @@ limitations under the License.
 
 - Used by
 
-    - [proc-macro-error-attr3 3.1.1]( https://github.com/gamma0987/proc-macro-error3 )
+    - [proc-macro-error-attr3 3.2.0]( https://github.com/gamma0987/proc-macro-error3 )
 
 ```text
                               Apache License
@@ -5638,7 +5639,7 @@ limitations under the License.
     - [as-slice 0.2.1]( https://github.com/japaric/as-slice )
     - [async-channel 2.5.0]( https://github.com/smol-rs/async-channel )
     - [async-executor 1.14.1]( https://github.com/smol-rs/async-executor )
-    - [async-io 2.6.0]( https://github.com/smol-rs/async-io )
+    - [async-io 2.7.0]( https://github.com/smol-rs/async-io )
     - [async-lock 3.5.0]( https://github.com/smol-rs/async-lock )
     - [async-process 2.6.0]( https://github.com/smol-rs/async-process )
     - [async-signal 0.2.15]( https://github.com/smol-rs/async-signal )
@@ -5683,7 +5684,7 @@ limitations under the License.
     - [idna_adapter 1.2.2]( https://github.com/hsivonen/idna_adapter )
     - [indexmap 2.15.0]( https://github.com/indexmap-rs/indexmap )
     - [itertools 0.14.0]( https://github.com/rust-itertools/itertools )
-    - [js-sys 0.3.107]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys )
+    - [js-sys 0.3.108]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys )
     - [khronos-egl 6.0.0]( https://github.com/timothee-haudebourg/khronos-egl )
     - [linux-raw-sys 0.12.1]( https://github.com/sunfishcode/linux-raw-sys )
     - [linux-raw-sys 0.4.15]( https://github.com/sunfishcode/linux-raw-sys )
@@ -5697,7 +5698,7 @@ limitations under the License.
     - [num-rational 0.4.2]( https://github.com/rust-num/num-rational )
     - [num-traits 0.2.19]( https://github.com/rust-num/num-traits )
     - [once_cell 1.21.4]( https://github.com/matklad/once_cell )
-    - [ordered-stream 0.2.0]( https://github.com/danieldg/ordered-stream )
+    - [ordered-stream 0.2.1]( https://github.com/z-galaxy/ordered-stream )
     - [parking 2.2.1]( https://github.com/smol-rs/parking )
     - [parking_lot 0.12.5]( https://github.com/Amanieu/parking_lot )
     - [parking_lot_core 0.9.12]( https://github.com/Amanieu/parking_lot )
@@ -5714,13 +5715,13 @@ limitations under the License.
     - [roxmltree 0.21.3]( https://github.com/RazrFalcon/roxmltree )
     - [rustc-hash 1.1.0]( https://github.com/rust-lang-nursery/rustc-hash )
     - [rustix 0.38.44]( https://github.com/bytecodealliance/rustix )
-    - [rustix 1.1.6]( https://github.com/bytecodealliance/rustix )
+    - [rustix 1.1.7]( https://github.com/bytecodealliance/rustix )
     - [scoped-tls 1.0.1]( https://github.com/alexcrichton/scoped-tls )
     - [scopeguard 1.2.0]( https://github.com/bluss/scopeguard )
     - [shellexpand 3.1.2]( https://gitlab.com/ijackson/rust-shellexpand )
     - [signal-hook-registry 1.4.9]( https://github.com/vorner/signal-hook )
     - [simplecss 0.2.2]( https://github.com/linebender/simplecss )
-    - [smallvec 1.16.6]( https://github.com/smallvec/smallvec )
+    - [smallvec 1.16.7]( https://github.com/smallvec/smallvec )
     - [smol_str 0.2.2]( https://github.com/rust-analyzer/smol_str )
     - [stable_deref_trait 1.2.1]( https://github.com/storyyeller/stable_deref_trait )
     - [svgtypes 0.15.3]( https://github.com/linebender/svgtypes )
@@ -5741,13 +5742,13 @@ limitations under the License.
     - [unicode-vo 0.1.0]( https://github.com/RazrFalcon/unicode-vo )
     - [unicode-width 0.2.3]( https://github.com/unicode-rs/unicode-width )
     - [url 2.5.9]( https://github.com/servo/rust-url )
-    - [uuid 1.29.3]( https://github.com/uuid-rs/uuid )
-    - [wasm-bindgen-futures 0.4.80]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/futures )
-    - [wasm-bindgen-macro-support 0.2.130]( https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support )
-    - [wasm-bindgen-macro 0.2.130]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro )
-    - [wasm-bindgen-shared 0.2.130]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared )
-    - [wasm-bindgen 0.2.130]( https://github.com/wasm-bindgen/wasm-bindgen )
-    - [web-sys 0.3.107]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys )
+    - [uuid 1.30.0]( https://github.com/uuid-rs/uuid )
+    - [wasm-bindgen-futures 0.4.81]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/futures )
+    - [wasm-bindgen-macro-support 0.2.131]( https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support )
+    - [wasm-bindgen-macro 0.2.131]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro )
+    - [wasm-bindgen-shared 0.2.131]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared )
+    - [wasm-bindgen 0.2.131]( https://github.com/wasm-bindgen/wasm-bindgen )
+    - [web-sys 0.3.108]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys )
 
 ```text
                               Apache License
@@ -6177,7 +6178,7 @@ limitations under the License.
 
 - Used by
 
-    - [block-buffer 0.12.2]( https://github.com/RustCrypto/utils )
+    - [block-buffer 0.12.3]( https://github.com/RustCrypto/utils )
     - [const-oid 0.10.3]( https://github.com/RustCrypto/formats )
     - [cpufeatures 0.3.2]( https://github.com/RustCrypto/utils )
     - [crypto-common 0.2.2]( https://github.com/RustCrypto/traits )
@@ -6823,7 +6824,7 @@ limitations under the License.
 
 - Used by
 
-    - [proc-macro-error3 3.1.1]( https://github.com/gamma0987/proc-macro-error3 )
+    - [proc-macro-error3 3.2.0]( https://github.com/gamma0987/proc-macro-error3 )
 
 ```text
                               Apache License
@@ -8797,7 +8798,7 @@ limitations under the License.
     - [ab_glyph 0.2.33]( https://github.com/alexheretic/ab-glyph )
     - [ab_glyph_rasterizer 0.1.10]( https://github.com/alexheretic/ab-glyph )
     - [anyhow 1.0.105]( https://github.com/dtolnay/anyhow )
-    - [async-trait 0.1.92]( https://github.com/dtolnay/async-trait )
+    - [async-trait 0.1.95]( https://github.com/dtolnay/async-trait )
     - [basic-toml 0.1.10]( https://github.com/dtolnay/basic-toml )
     - [dark-light 3.0.0]( https://github.com/rust-dark-light/rust-dark-light )
     - [dirs-sys 0.5.0]( https://github.com/dirs-dev/dirs-sys-rs )
@@ -8821,7 +8822,7 @@ limitations under the License.
     - [image 0.25.10]( https://github.com/image-rs/image )
     - [intl_pluralrules 7.0.2]( https://github.com/zbraniecki/pluralrules )
     - [itoa 1.0.19]( https://github.com/dtolnay/itoa )
-    - [libc 0.2.191]( https://github.com/rust-lang/libc )
+    - [libc 0.2.192]( https://github.com/rust-lang/libc )
     - [linebender_resource_handle 0.1.1]( https://github.com/linebender/raw_resource_handle )
     - [litrs 1.1.0]( https://github.com/LukasKalbertodt/litrs )
     - [lyon 1.0.19]( https://github.com/nical/lyon )
@@ -8848,14 +8849,14 @@ limitations under the License.
     - [pin-project-internal 1.2.0]( https://github.com/taiki-e/pin-project )
     - [pin-project-lite 0.2.19]( https://github.com/taiki-e/pin-project-lite )
     - [pin-project 1.2.0]( https://github.com/taiki-e/pin-project )
-    - [proc-macro2 1.0.107]( https://github.com/dtolnay/proc-macro2 )
+    - [proc-macro2 1.0.112]( https://github.com/dtolnay/proc-macro2 )
     - [profiling-procmacros 1.0.18]( https://github.com/aclysma/profiling )
     - [profiling 1.0.18]( https://github.com/aclysma/profiling )
     - [quote 1.0.47]( https://github.com/dtolnay/quote )
     - [range-alloc 0.1.5]( https://github.com/gfx-rs/range-alloc )
     - [raw-window-handle 0.6.2]( https://github.com/rust-windowing/raw-window-handle )
     - [resvg 0.45.1]( https://github.com/linebender/resvg )
-    - [rustc-hash 2.1.4]( https://github.com/rust-lang/rustc-hash )
+    - [rustc-hash 2.1.5]( https://github.com/rust-lang/rustc-hash )
     - [rustversion 1.0.23]( https://github.com/dtolnay/rustversion )
     - [serde 1.0.230]( https://github.com/serde-rs/serde )
     - [serde_core 1.0.230]( https://github.com/serde-rs/serde )
@@ -8867,13 +8868,14 @@ limitations under the License.
     - [syn 2.0.119]( https://github.com/dtolnay/syn )
     - [syn 3.0.10]( https://github.com/dtolnay/syn )
     - [thiserror-impl 1.0.69]( https://github.com/dtolnay/thiserror )
-    - [thiserror-impl 2.0.21]( https://github.com/dtolnay/thiserror )
+    - [thiserror-impl 2.0.24]( https://github.com/dtolnay/thiserror )
     - [thiserror 1.0.69]( https://github.com/dtolnay/thiserror )
-    - [thiserror 2.0.21]( https://github.com/dtolnay/thiserror )
+    - [thiserror 2.0.24]( https://github.com/dtolnay/thiserror )
     - [tiny-xlib 0.2.5]( https://github.com/rust-windowing/tiny-xlib )
     - [type-map 0.5.1]( https://github.com/kardeiz/type-map )
     - [unicode-ident 1.0.27]( https://github.com/dtolnay/unicode-ident )
     - [usvg 0.45.1]( https://github.com/linebender/resvg )
+    - [uuid-rng-internal 1.30.0]( https://github.com/uuid-rs/uuid )
     - [wgpu-core-deps-apple 27.0.0]( https://github.com/gfx-rs/wgpu )
     - [wgpu-core-deps-windows-linux-android 27.0.0]( https://github.com/gfx-rs/wgpu )
     - [wgpu-core 27.0.3]( https://github.com/gfx-rs/wgpu )
@@ -8881,7 +8883,6 @@ limitations under the License.
     - [wgpu-types 27.0.1]( https://github.com/gfx-rs/wgpu )
     - [wgpu 27.0.1]( https://github.com/gfx-rs/wgpu )
     - [zune-core 0.4.12]( https://crates.io/crates/zune-core )
-    - [zune-inflate 0.2.54]( https://crates.io/crates/zune-inflate )
     - [zune-jpeg 0.4.21]( https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg )
 
 ```text
@@ -9882,7 +9883,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS &quot;AS IS&
 
 - Used by
 
-    - [error-code 3.4.0]( https://github.com/DoumanAsh/error-code )
+    - [error-code 3.4.1]( https://github.com/DoumanAsh/error-code )
 
 ```text
 Boost Software License - Version 1.0 - August 17th, 2003
@@ -9917,7 +9918,7 @@ DEALINGS IN THE SOFTWARE.
 
 - Used by
 
-    - [clipboard-win 5.5.0]( https://github.com/DoumanAsh/clipboard-win )
+    - [clipboard-win 5.5.1]( https://github.com/DoumanAsh/clipboard-win )
 
 ```text
 Boost Software License - Version 1.0 - August 17th, 2003
@@ -11140,6 +11141,40 @@ SOFTWARE.
 
 - Used by
 
+    - [rmp-serde 1.3.1]( https://github.com/3Hren/msgpack-rust )
+    - [rmp 0.8.15]( https://github.com/3Hren/msgpack-rust )
+
+```text
+MIT License
+
+Copyright (c) 2017 Evgeny Safronov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+```
+
+---
+
+### MIT License
+
+- Used by
+
     - [arg_enum_proc_macro 0.3.4]( https://github.com/lu-zero/arg_enum_proc_macro )
 
 ```text
@@ -11726,7 +11761,7 @@ SOFTWARE.
 
 - Used by
 
-    - [tokio 1.54.2]( https://github.com/tokio-rs/tokio )
+    - [tokio 1.55.0]( https://github.com/tokio-rs/tokio )
 
 ```text
 MIT License
