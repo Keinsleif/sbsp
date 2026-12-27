@@ -355,7 +355,7 @@ impl PlaybackState {
                 if let Some(target) = self.synced_data.get_mut(cue_id) {
                     target.status = PlaybackStatus::Playing;
                     if has_duration {
-                        target.position += latency / 2;
+                        target.position = target.position.saturating_add(latency / 2);
                     }
                     target.last_synced_at = now;
                 }
@@ -534,6 +534,8 @@ fn resolve_position(
                 period - remaining
             };
             Duration::from_nanos_u128((position.as_nanos() + shift) % period)
+        } else if is_ahead {
+            position.saturating_add(remaining).min(active.duration)
         } else {
             position.saturating_sub(remaining).min(active.duration)
         }
