@@ -701,8 +701,8 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                         break;
                     }
                     Message::Pong(bytes) => {
-                        if let Ok(time_bytes) = bytes.to_vec().try_into() {
-                            let start = Duration::from_secs_f64(f64::from_le_bytes(time_bytes));
+                        if let Ok(time_bytes) = bytes.to_vec().try_into()
+                        && let Ok(start) = Duration::try_from_secs_f64(f64::from_le_bytes(time_bytes)) {
                             let now = base_time.elapsed();
                             let current_latency = now - start;
                             latency = (current_latency.mul_f64(SMOOTH_FACTOR)) + (latency.mul_f64(1.0 - SMOOTH_FACTOR));
