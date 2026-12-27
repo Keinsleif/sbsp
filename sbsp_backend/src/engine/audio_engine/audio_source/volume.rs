@@ -57,7 +57,7 @@ impl Volume {
     }
 
     #[inline]
-    pub fn update(&mut self, dt: Duration) -> FadeCompleted {
+    pub fn update(&mut self, dt: f64) -> FadeCompleted {
         let info = match self.fade_info.as_mut() {
             Some(i) => i,
             None => return false,
@@ -75,7 +75,9 @@ impl Volume {
                 as f32;
 
             self.level = info.from + (info.to - info.from) * progress;
-            info.elapsed = info.elapsed.saturating_add(dt);
+            if let Ok(dtd) = Duration::try_from_secs_f64(dt) {
+                info.elapsed = info.elapsed.saturating_add(dtd);
+            }
             false
         }
     }
