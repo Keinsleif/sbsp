@@ -151,8 +151,8 @@ impl WaitEngine {
                         },
                         WaitCommand::SeekTo {wait_type, instance_id, position} => {
                             if let Some(waiting_instance) = self.waiting_instances.get_mut(&(wait_type, instance_id)) {
-                                let new_duration = waiting_instance.total_duration.saturating_sub(position).min(waiting_instance.total_duration);
-                                waiting_instance.remaining_duration = new_duration;
+                                let position = position.min(waiting_instance.total_duration);
+                                waiting_instance.remaining_duration = waiting_instance.total_duration - position;
                                 waiting_instance.start_time = Instant::now();
                                 let wait_event = WaitEvent::Seeked { instance_id, position };
                                 let event = Self::wrap_wait_event(wait_type, wait_event);
@@ -255,5 +255,46 @@ impl WaitEngine {
             WaitType::Wait => EngineEvent::Wait(wait_event),
             WaitType::FadeWait => EngineEvent::Fade(wait_event),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn seeking_past_the_end_reports_the_end() {
+        let (command_tx, command_rx) = mpsc::channel(8);
+        let (event_tx, mut event_rx) = mpsc::channel(8);
+        let engine = tokio::spawn(WaitEngine::new(command_rx, event_tx).run());
+        let instance_id = Uuid::new_v4();
+        let duration = Duration::from_secs(10);
+
+        command_tx
+            .send(WaitCommand::Start {
+                wait_type: WaitType::Wait,
+                instance_id,
+                duration,
+            })
+            .await
+            .unwrap();
+        command_tx
+            .send(WaitCommand::SeekTo {
+                wait_type: WaitType::Wait,
+                instance_id,
+                position: Duration::MAX,
+            })
+            .await
+            .unwrap();
+
+        let mut seeked = None;
+        while let Some(event) = event_rx.recv().await {
+            if let EngineEvent::Wait(WaitEvent::Seeked { position, .. }) = event {
+                seeked = Some(position);
+                break;
+            }
+        }
+        assert_eq!(seeked, Some(duration));
+        engine.abort();
     }
 }
