@@ -121,11 +121,7 @@ impl PlaybackState {
         self.corrections.retain(|id, _| ids.contains(id));
 
         for cue in &data.cues {
-            let target = if is_in_flight(cue.status) && !cue.duration.is_zero() {
-                cue.position.saturating_add(data.latency / 2)
-            } else {
-                cue.position
-            };
+            let target = target_position(cue, data.latency);
             let plan = match (
                 self.synced_data.get(&cue.cue_id),
                 self.active_cues.get(&cue.cue_id),
@@ -185,7 +181,9 @@ impl PlaybackState {
         self.latency = Duration::ZERO;
     }
 
-    /// A full replace from a freshly (re)connected `ShowState` snapshot.
+    /// A full replace from a `ShowState` snapshot, taken on connecting or
+    /// on a resync of the same connection. `latency` must be that of the
+    /// connection the snapshot came from (see `reset_latency`).
     pub fn update(&mut self, state: &ShowState, now: Timestamp) {
         let mut new_synced = HashMap::with_capacity(state.active_cues.len());
         let mut new_active = HashMap::with_capacity(state.active_cues.len());
@@ -194,7 +192,7 @@ impl PlaybackState {
             new_synced.insert(
                 id,
                 SyncedCue {
-                    position: active_cue.position,
+                    position: target_position(active_cue, self.latency),
                     status: active_cue.status,
                     last_synced_at: now,
                 },
@@ -485,6 +483,15 @@ fn is_in_flight(status: PlaybackStatus) -> bool {
         status,
         PlaybackStatus::PreWaiting | PlaybackStatus::Playing | PlaybackStatus::Stopping
     )
+}
+
+/// Where the cue is by the time the host's position arrives.
+fn target_position(cue: &ActiveCue, latency: Duration) -> Duration {
+    if is_in_flight(cue.status) && !cue.duration.is_zero() {
+        cue.position.saturating_add(latency / 2)
+    } else {
+        cue.position
+    }
 }
 
 /// Shared by `calculate_position`/`get_position`: while a cue is in an

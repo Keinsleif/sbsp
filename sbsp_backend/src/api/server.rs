@@ -705,7 +705,11 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                         && let Ok(start) = Duration::try_from_secs_f64(f64::from_le_bytes(time_bytes)) {
                             let now = base_time.elapsed();
                             let current_latency = now - start;
-                            latency = (current_latency.mul_f64(SMOOTH_FACTOR)) + (latency.mul_f64(1.0 - SMOOTH_FACTOR));
+                            latency = if latency.is_zero() {
+                                current_latency
+                            } else {
+                                (current_latency.mul_f64(SMOOTH_FACTOR)) + (latency.mul_f64(1.0 - SMOOTH_FACTOR))
+                            };
                         }
                     }
                     Message::Close(_) => {

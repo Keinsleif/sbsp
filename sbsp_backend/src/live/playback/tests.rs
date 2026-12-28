@@ -733,3 +733,28 @@ fn an_extreme_position_does_not_overflow() {
     );
     assert_eq!(state.get_position(id, t0 + ms(1000)), Some(ms(10000)));
 }
+
+#[test]
+fn a_resync_snapshot_keeps_the_latency_offset() {
+    let (playing, paused, unknown) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let t0 = Timestamp::ZERO;
+    let mut state = PlaybackState::new();
+    state.latency = ms(200);
+
+    let mut show_state = ShowState::new();
+    for (id, duration, status) in [
+        (playing, 10000, PlaybackStatus::Playing),
+        (paused, 10000, PlaybackStatus::Paused),
+        (unknown, 0, PlaybackStatus::Playing),
+    ] {
+        show_state
+            .active_cues
+            .insert(id, active(id, 1000, duration, status, StateParam::None));
+    }
+
+    state.update(&show_state, t0);
+
+    assert_eq!(state.get_position(playing, t0), Some(ms(1100)));
+    assert_eq!(state.get_position(paused, t0), Some(ms(1000)));
+    assert_eq!(state.get_position(unknown, t0), Some(ms(1000)));
+}
