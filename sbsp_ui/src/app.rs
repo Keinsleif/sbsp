@@ -2156,12 +2156,11 @@ impl State {
             .replace(state.project_status.clone())
             .as_ref()
             != Some(&state.project_status);
-        if project_changed {
-            self.assets.clear();
-        }
+
+        self.assets.reset();
+        self.close_settings();
         self.live
             .apply_snapshot(state, time::stamp(Instant::now()), is_resync);
-        self.assets.forget_requests();
         self.assets_stale = true;
 
         let lock = self.preferences.general.lock_cursor_to_selection;
@@ -2609,6 +2608,16 @@ impl State {
             None => dialog,
         });
         self.load_hardware()
+    }
+
+    /// Closes the settings dialog and drops what is typed: both hold the
+    /// values of a show that was replaced.
+    #[cfg(backend)]
+    fn close_settings(&mut self) {
+        self.settings_dialog = None;
+        self.template_editor = editor::Editor::default();
+        self.audio_warning = false;
+        self.fields = field::Drafts::default();
     }
 
     /// The audio hardware settings as saved (the host has them).
@@ -3377,6 +3386,7 @@ impl State {
     /// goes to the first cue (a load) or nowhere (a reset).
     #[cfg(backend)]
     fn model_replaced(&mut self, cursor_to_first: bool) {
+        self.close_settings();
         self.assets.clear();
         self.assets_stale = true;
         self.ui.reset_selected();
