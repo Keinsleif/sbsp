@@ -2157,8 +2157,15 @@ impl State {
             .as_ref()
             != Some(&state.project_status);
 
+        // The settings dialog holds copies of the show's name and settings.
+        let show_changed = project_changed || {
+            let model = self.live.model();
+            model.name != state.show_model.name || model.settings != state.show_model.settings
+        };
+        if show_changed {
+            self.close_settings();
+        }
         self.assets.reset();
-        self.close_settings();
         self.live
             .apply_snapshot(state, time::stamp(Instant::now()), is_resync);
         self.assets_stale = true;
