@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-use sbsp_backend::api::WireFormat;
+use sbsp_backend::api::{WireFormat, WsError, client::ConnectError};
 
 #[cfg(feature = "remote")]
 pub mod backend;
@@ -24,6 +24,27 @@ pub enum Retry {
     RateLimited,
     /// Trying again would fail the same way (the password is wrong).
     GiveUp,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RemotePortConnectError {
+    #[error("Error while connecting to server: {0}")]
+    Connect(ConnectError),
+}
+
+impl From<&RemotePortConnectError> for Retry {
+    fn from(value: &RemotePortConnectError) -> Self {
+        let RemotePortConnectError::Connect(con_err) = value;
+        match con_err {
+            ConnectError::AuthRejected(WsError::AuthenticationFailed)
+            | ConnectError::AuthRejected(WsError::IncompatibleVersion { .. })
+            | ConnectError::IncompatibleVersion { .. } => Retry::GiveUp,
+            ConnectError::AuthRejected(WsError::AuthenticationRateLimitExceeded) => {
+                Retry::RateLimited
+            }
+            _ => Retry::Later,
+        }
+    }
 }
 
 #[cfg(feature = "remote")]

@@ -16,41 +16,17 @@ use sbsp_backend::{
     FullShowState,
     api::{
         FileList, Role,
-        client::{
-            ConnectError, FileListHandle, ServiceEntry, create_remote_backend, start_discovery,
-        },
+        client::{FileListHandle, ServiceEntry, create_remote_backend, start_discovery},
     },
 };
 use tokio::sync::mpsc;
 
-use super::{PREFERRED_FORMAT, Retry};
+use super::PREFERRED_FORMAT;
+pub use super::RemotePortConnectError;
 use crate::port::{EventSource, Link};
 
 /// Numbers the connections, so each has its own event subscription.
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
-
-#[derive(Debug, thiserror::Error)]
-pub enum RemotePortConnectError {
-    #[error("Error while connecting to server: {0}")]
-    Connect(ConnectError),
-}
-
-impl From<&RemotePortConnectError> for Retry {
-    fn from(value: &RemotePortConnectError) -> Self {
-        use sbsp_backend::api::{WsError, client::ConnectError};
-
-        let RemotePortConnectError::Connect(con_err) = value;
-        match con_err {
-            ConnectError::AuthRejected(WsError::AuthenticationFailed)
-            | ConnectError::AuthRejected(WsError::IncompatibleVersion { .. })
-            | ConnectError::IncompatibleVersion { .. } => Retry::GiveUp,
-            ConnectError::AuthRejected(WsError::AuthenticationRateLimitExceeded) => {
-                Retry::RateLimited
-            }
-            _ => Retry::Later,
-        }
-    }
-}
 
 pub struct RemotePort {
     link: Link,

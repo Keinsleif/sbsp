@@ -14,11 +14,12 @@ use crate::{
     controller::{CueController, CueControllerHandle},
     engine::{
         EngineEvent,
-        audio_engine::{AudioCommand, AudioEngine, level_meter::SharedLevel},
+        audio_engine::{AudioCommand, AudioEngine},
         wait_engine::{WaitCommand, WaitEngine},
     },
     event::BackendEvent,
     executor::{Executor, ExecutorCommand, ExecutorEvent},
+    level::SharedLevel,
     manager::{ShowModelHandle, ShowModelManager},
     model::settings::ShowAudioSettings,
 };
@@ -33,6 +34,7 @@ pub mod event;
 #[cfg(feature = "backend")]
 mod executor;
 pub mod helper;
+pub mod level;
 pub mod live;
 pub mod manager;
 pub mod model;

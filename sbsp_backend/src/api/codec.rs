@@ -77,6 +77,13 @@ pub fn decode_binary<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CodecError>
     Ok(rmp_serde::from_slice(bytes)?)
 }
 
+pub fn decode_payload<T: DeserializeOwned>(payload: &Payload) -> Result<T, CodecError> {
+    match payload {
+        Payload::Text(text) => decode_text(text),
+        Payload::Binary(items) => decode_binary(items),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{collections::HashMap, path::PathBuf, time::Duration};

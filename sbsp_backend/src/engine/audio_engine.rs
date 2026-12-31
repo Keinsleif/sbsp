@@ -45,9 +45,10 @@ use crate::{
         audio_source::{
             AudioPlaybackState, AudioSource, AudioSourceHandle, AudioSourceSettings, ChannelMapping,
         },
-        level_meter::{LevelMeter, SharedLevel},
+        level_meter::LevelMeter,
         static_source::StaticSource,
     },
+    level::SharedLevel,
     model::{
         cue::audio::{Decibels, FadeParam, SoundType},
         settings::ShowAudioSettings,

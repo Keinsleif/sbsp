@@ -11,8 +11,8 @@ publish.workspace = true
 
 [features]
 default = []
-host = ["iced/tokio", "dep:tokio", "sbsp_backend/server", "dep:keepawake", "dep:muda", "dep:rfd", "dep:axum", "dep:velopack"]
-remote = ["iced/tokio", "dep:tokio", "sbsp_backend/client", "dep:keepawake", "dep:muda", "dep:rfd", "dep:velopack"]
+host = ["iced/tokio", "tokio/rt-multi-thread", "tokio/time", "tokio/fs", "sbsp_backend/server", "dep:keepawake", "dep:muda", "dep:rfd", "dep:axum", "dep:velopack"]
+remote = ["iced/tokio", "tokio/rt-multi-thread", "tokio/time", "tokio/fs", "sbsp_backend/client", "dep:keepawake", "dep:muda", "dep:rfd", "dep:velopack"]
 web = ["sbsp_backend/protocol", "iced/webgl", "rust-embed/debug-embed"]
 
 [[bin]]
@@ -53,7 +53,8 @@ log = { workspace = true }
 # Keeps the machine awake while a show is run (host and remote).
 keepawake = { version = "0.6", optional = true }
 
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "fs"], optional = true }
+# `sync` is the channels the connection hands the UI; the rest is the native builds' runtime.
+tokio = { workspace = true, features = ["sync"] }
 rfd = { version = "0.18", optional = true }
 velopack = { version = "1", optional = true }
 axum = { workspace = true, default-features = false, optional = true }
