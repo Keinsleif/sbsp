@@ -900,7 +900,7 @@ mod tests {
         ));
         assert!(subscriptions.events.try_recv().is_err());
         assert_eq!(subscriptions.level.get(), (0.5, 0.25));
-        assert!(subscriptions.files.has_changed().unwrap());
+        assert!(subscriptions.files.changed().await.is_ok());
     }
 
     #[tokio::test(start_paused = true)]
@@ -954,11 +954,22 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_request_for_the_state_can_be_made_again_once_it_is_answered() {
-        let (established, sent) = connected(
-            vec![WsFeedback::FullShowState(Box::new(FullShowState::empty()))],
-            false,
-        )
-        .await;
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let answer = text(&WsFeedback::FullShowState(Box::new(FullShowState::empty())));
+        let incoming = stream::iter(connect_script().into_iter().map(Ok))
+            .chain(stream::once(async move {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                Ok(answer)
+            }))
+            .chain(stream::pending());
+        let socket = FakeSocket {
+            incoming: Box::pin(incoming),
+            sent: sent.clone(),
+        };
+        let established = establish(socket, TestClock, None, WireFormat::Json)
+            .await
+            .ok()
+            .unwrap();
         let (output, _subscriptions) = Output::channel();
         let input = Box::pin(
             stream::iter(vec![WsCommand::RequestFullShowState])
