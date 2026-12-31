@@ -17,9 +17,10 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use super::time::Timestamp;
+use crate::controller::state::SyncData;
 use crate::{
     controller::state::{ActiveCue, PlaybackStatus, ShowState, StateParam},
-    event::{CueStatusEventParam, SyncData},
+    event::CueStatusEventParam,
     model::cue::Uuid,
 };
 

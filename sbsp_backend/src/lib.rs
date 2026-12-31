@@ -1,27 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-#[cfg(feature = "backend")]
-use std::time::Duration;
-
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "backend")]
 use tokio::sync::{broadcast, mpsc, watch};
 
 #[cfg(feature = "backend")]
 use crate::{
-    asset_processor::{AssetProcessor, AssetProcessorHandle},
-    controller::{CueController, CueControllerHandle},
-    engine::{
+    asset_processor::{AssetProcessor, AssetProcessorHandle}, controller::{CueController, CueControllerHandle}, engine::{
         EngineEvent,
         audio_engine::{AudioCommand, AudioEngine},
         wait_engine::{WaitCommand, WaitEngine},
-    },
-    event::BackendEvent,
-    executor::{Executor, ExecutorCommand, ExecutorEvent},
-    level::SharedLevel,
-    manager::{ShowModelHandle, ShowModelManager},
-    model::settings::ShowAudioSettings,
+    }, event::BackendEvent, executor::{Executor, ExecutorCommand, ExecutorEvent}, level::SharedLevel, manager::{ShowModelHandle, ShowModelManager}, model::settings::ShowAudioSettings,
 };
 use crate::{controller::state::ShowState, manager::project::ProjectStatus, model::ShowModel};
 
@@ -88,7 +78,7 @@ pub struct BackendHandle {
     pub asset_processor_handle: AssetProcessorHandle,
     pub controller_handle: CueControllerHandle,
     pub level_meter: Option<SharedLevel>,
-    request_state_sync_tx: mpsc::Sender<()>,
+    request_state_sync_tx: Option<mpsc::Sender<()>>,
     /// The playback state, for the host's own handle to read its state
     /// with. A remote's handle has none.
     state_rx: Option<watch::Receiver<ShowState>>,
@@ -104,7 +94,7 @@ pub struct BackendHandle {
 #[cfg(feature = "backend")]
 impl BackendHandle {
     pub async fn request_state_sync(&self) {
-        if let Err(e) = self.request_state_sync_tx.send(()).await {
+        if let Some(tx) = &self.request_state_sync_tx && let Err(e) = tx.send(()).await {
             log::error!("Error when sending request state sync e={};", e);
         }
     }
@@ -223,15 +213,13 @@ pub fn start_backend(
     tokio::spawn(wait_engine.run());
     tokio::spawn(asset_processor.run());
 
-    let request_state_sync_tx = handle_state_sync(state_rx.clone(), event_tx.clone());
-
     Ok((
         BackendHandle {
             model_handle,
             asset_processor_handle,
             controller_handle,
             level_meter,
-            request_state_sync_tx,
+            request_state_sync_tx: None,
             state_rx: Some(state_rx.clone()),
             request_resync_tx: None,
             level_stream_tx: None,
@@ -240,38 +228,6 @@ pub fn start_backend(
         event_tx,
         event_rx,
     ))
-}
-
-#[cfg(feature = "backend")]
-fn handle_state_sync(
-    state_rx: watch::Receiver<ShowState>,
-    event_tx: broadcast::Sender<BackendEvent>,
-) -> mpsc::Sender<()> {
-    let (sender, mut receiver) = mpsc::channel(8);
-
-    tokio::spawn(async move {
-        loop {
-            if receiver.recv().await.is_some() {
-                use crate::event::SyncData;
-
-                // The state is held while the event is sent, so that
-                // `read_playback_state` does not take the event for later
-                // than the state it reads.
-                let state = state_rx.borrow();
-                let cues = state.active_cues.values().cloned().collect();
-                if let Err(e) = event_tx.send(BackendEvent::SyncState(SyncData {
-                    latency: Duration::ZERO,
-                    cues,
-                })) {
-                    log::trace!("No UI clients are listening to playback events. e={}", e);
-                }
-            } else {
-                break;
-            }
-        }
-    });
-
-    sender
 }
 
 /// The show as it is now, for a subscriber that follows it by events.
@@ -324,7 +280,7 @@ pub(crate) fn read_playback_state(
 
 #[cfg(all(test, feature = "backend"))]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::{sync::atomic::{AtomicBool, Ordering}, time::Duration};
 
     use uuid::Uuid;
 

@@ -19,6 +19,8 @@ use sbsp_backend::{
 };
 use tokio::sync::{broadcast, watch};
 
+use super::PortEvent;
+
 /// A receiving end that is handed to its subscription once, and comes back
 /// when the subscription ends.
 pub type Handoff<R> = Arc<Mutex<Option<R>>>;
@@ -118,7 +120,7 @@ impl Link {
     /// Every event the host sends, as they arrive, with the number of the
     /// connection it is from. When events were dropped on the way, the host
     /// is asked for its state again, and the answer comes among them.
-    pub fn events(&self) -> iced::Subscription<(u64, ClientEvent)> {
+    pub fn events(&self) -> iced::Subscription<(u64, PortEvent)> {
         struct Source(
             Handoff<broadcast::Receiver<ClientEvent>>,
             u64,
@@ -152,7 +154,7 @@ impl Link {
                         let received = guard.1.as_mut().unwrap().recv().await;
                         match received {
                             Ok(event) => {
-                                if output.send((id, event)).await.is_err() {
+                                if output.send((id, PortEvent::from_client_event(event))).await.is_err() {
                                     break;
                                 }
                             }

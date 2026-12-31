@@ -235,7 +235,8 @@ impl Output {
         match feedback {
             WsFeedback::Event(event) => self.publish(ClientEvent::Event(*event)),
             WsFeedback::Error(error) => self.publish(ClientEvent::Event(error_event(error))),
-            WsFeedback::FullShowState(state) => self.publish(ClientEvent::Snapshot(state)),
+            WsFeedback::FullShowState(state) => self.publish(ClientEvent::FullState(state)),
+            WsFeedback::SyncState(sync) => self.publish(ClientEvent::SyncState(sync)),
             WsFeedback::AssetList(list) => {
                 self.files.send_replace(list);
             }
@@ -890,7 +891,7 @@ mod tests {
         ));
         assert!(matches!(
             subscriptions.events.try_recv(),
-            Ok(ClientEvent::Snapshot(_))
+            Ok(ClientEvent::FullState(_))
         ));
         assert!(matches!(
             subscriptions.events.try_recv(),

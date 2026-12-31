@@ -19,7 +19,7 @@
 use std::sync::Arc;
 
 use sbsp_backend::api::{ApiServerOptions, server::start_apiserver_with};
-use sbsp_backend::controller::state::ShowState;
+use sbsp_backend::controller::state::{ActiveCue, ShowState};
 use sbsp_backend::event::BackendEvent;
 use sbsp_backend::{BackendSettings, FullShowState, start_backend};
 use tokio::sync::{broadcast, watch};
@@ -86,6 +86,11 @@ impl HostPort {
         };
 
         Ok((port, full_state))
+    }
+
+    /// The active cues as the host's state has them now.
+    pub fn active_cues(&self) -> Vec<ActiveCue> {
+        self.state_rx.borrow().active_cues.values().cloned().collect()
     }
 
     /// The server's options and whether it runs.

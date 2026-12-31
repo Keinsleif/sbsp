@@ -10,16 +10,23 @@
 use std::sync::{Arc, Mutex};
 
 use sbsp_backend::{
-    BackendHandle, api::client::ClientEvent, controller::ControllerCommand, event::BackendEvent,
-    manager::ModelCommand,
+    BackendHandle, controller::ControllerCommand, manager::ModelCommand,
 };
+#[cfg(feature = "host")]
+use sbsp_backend::event::BackendEvent;
+#[cfg(client)]
+use sbsp_backend::api::client::ClientEvent;
 use tokio::sync::broadcast;
+
+use super::PortEvent;
 
 /// Where a link's events come from. The host's are the backend's own; a
 /// remote's are what the connection passes on, which include the snapshots
 /// it asked the host for.
 pub enum EventSource {
+    #[cfg(feature = "host")]
     Host(broadcast::Receiver<BackendEvent>),
+    #[cfg(client)]
     Remote(broadcast::Receiver<ClientEvent>),
 }
 
@@ -132,7 +139,7 @@ impl Link {
     /// Each event comes with the number of the connection it is from, as
     /// what an earlier connection left on its way can still arrive after the
     /// next one is made.
-    pub fn events(&self) -> iced::Subscription<(u64, ClientEvent)> {
+    pub fn events(&self) -> iced::Subscription<(u64, PortEvent)> {
         struct Source(Arc<Mutex<Option<EventSource>>>, u64, BackendHandle);
 
         // Deliberately hashes the connection's number rather than the
@@ -160,16 +167,17 @@ impl Link {
                     };
 
                     match source {
+                        #[cfg(feature = "host")]
                         EventSource::Host(mut rx) => loop {
                             let event = match rx.recv().await {
-                                Ok(event) => ClientEvent::Event(event),
+                                Ok(event) => PortEvent::Event(event),
                                 Err(broadcast::error::RecvError::Closed) => break,
                                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
                                     log::warn!(
                                         "Backend event subscriber lagged, skipped {skipped} events"
                                     );
                                     match handle.get_full_state(&mut rx).await {
-                                        Ok(state) => ClientEvent::Snapshot(Box::new(state)),
+                                        Ok(state) => PortEvent::FullState(Box::new(state)),
                                         Err(e) => {
                                             log::warn!("Could not read the show after lag: {e}");
                                             break;
@@ -181,10 +189,11 @@ impl Link {
                                 break;
                             }
                         },
+                        #[cfg(client)]
                         EventSource::Remote(mut rx) => loop {
                             match rx.recv().await {
                                 Ok(event) => {
-                                    if output.send((id, event)).await.is_err() {
+                                    if output.send((id, PortEvent::from_client_event(event))).await.is_err() {
                                         break;
                                     }
                                 }

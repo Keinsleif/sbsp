@@ -16,8 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
 use crate::{
-    FullShowState, asset_processor::AssetProcessorCommand, controller::ControllerCommand,
-    event::BackendEvent, manager::ModelCommand,
+    FullShowState, asset_processor::AssetProcessorCommand, controller::{ControllerCommand, state::SyncData}, event::BackendEvent, manager::ModelCommand,
 };
 
 /// What a password allows. Every role can read; it may also control the
@@ -179,6 +178,7 @@ pub enum WsFeedback {
     Event(Box<BackendEvent>),
     AssetList(Vec<FileList>),
     FullShowState(Box<FullShowState>),
+    SyncState(SyncData),
     /// The peak output level of the host's audio engine, per channel. Sent
     /// only while the client has asked for it (`WsCommand::SubscribeLevel`).
     Level {

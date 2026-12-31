@@ -41,11 +41,13 @@ use iced::{Alignment, Theme};
 use iced::{Element, Length, Subscription, Task, event, keyboard, mouse};
 #[cfg(feature = "host")]
 use sbsp_backend::BackendSettings;
+#[cfg(backend)]
+use sbsp_backend::controller::state::SyncData;
 use sbsp_backend::controller::{ControllerCommand, SeekByDirection};
 use sbsp_backend::manager::ModelCommand;
 #[cfg(backend)]
 use sbsp_backend::{
-    FullShowState, api::client::ClientEvent, event::BackendEvent, manager::project::ProjectStatus,
+    FullShowState, event::BackendEvent, manager::project::ProjectStatus,
 };
 
 #[cfg(backend)]
@@ -76,7 +78,7 @@ use crate::features::dialog::update::Stage;
 #[cfg(feature = "host")]
 use crate::host::backend::HostPort;
 #[cfg(backend)]
-use crate::port::Port;
+use crate::port::{PortEvent, Port};
 #[cfg(client)]
 use crate::remote::backend::RemotePort;
 
@@ -489,6 +491,8 @@ pub enum Message {
     SyncTick,
     #[cfg(backend)]
     BackendEvent(u64, BackendEvent),
+    #[cfg(backend)]
+    BackendSync(u64, SyncData),
     /// The host's state, sent after events were dropped on the way to the
     /// UI (see `ClientEvent::Snapshot`).
     #[cfg(backend)]
@@ -1043,8 +1047,20 @@ impl State {
                     self.refresh_clipboard();
                 }
                 match &self.backend {
-                    Some(backend) => {
-                        Task::perform(backend.request_state_sync(), |()| Message::Nothing)
+                    #[cfg(feature = "host")]
+                    Some(Port::Host(host)) => {
+                        use sbsp_backend::controller::state::SyncData;
+
+                        let data = SyncData {
+                            latency: Duration::ZERO,
+                            cues: host.active_cues(),
+                        };
+                        self.live.apply_sync(&data, time::stamp(Instant::now()));
+                        Task::none()
+                    }
+                    #[cfg(client)]
+                    Some(Port::Remote(remote)) => {
+                        Task::perform(remote.request_state_sync(), |()| Message::Nothing)
                     }
                     None => Task::none(),
                 }
@@ -1245,6 +1261,12 @@ impl State {
             Message::BackendEvent(id, event) => {
                 if self.is_current_connection(id) {
                     self.handle_backend_event(event);
+                }
+            }
+            #[cfg(backend)]
+            Message::BackendSync(id, sync) => {
+                if self.is_current_connection(id) {
+                    self.live.apply_sync(&sync, time::stamp(Instant::now()));
                 }
             }
             #[cfg(backend)]
@@ -3455,7 +3477,6 @@ impl State {
 
         match event {
             BackendEvent::CueStatus(param) => self.on_cue_status(&param),
-            BackendEvent::SyncState(_) => {}
             BackendEvent::ShowModelLoaded {
                 project_type, path, ..
             } => {
@@ -3521,8 +3542,9 @@ impl State {
             .as_ref()
             .map(|backend| {
                 backend.events().map(|(id, event)| match event {
-                    ClientEvent::Event(event) => Message::BackendEvent(id, event),
-                    ClientEvent::Snapshot(state) => Message::BackendSnapshot(id, state),
+                    PortEvent::Event(event) => Message::BackendEvent(id, event),
+                    PortEvent::SyncState(sync) => Message::BackendSync(id, sync),
+                    PortEvent::FullState(state) => Message::BackendSnapshot(id, state),
                 })
             })
             .unwrap_or(Subscription::none());

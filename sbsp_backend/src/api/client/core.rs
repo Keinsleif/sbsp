@@ -123,7 +123,7 @@ pub async fn create_remote_backend(
                 command_tx: controller_tx,
             },
             level_meter: Some(subscriptions.level),
-            request_state_sync_tx,
+            request_state_sync_tx: Some(request_state_sync_tx),
             state_rx: None,
             request_resync_tx: Some(request_resync_tx),
             level_stream_tx: Some(level_stream_tx),
