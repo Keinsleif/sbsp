@@ -1732,7 +1732,7 @@ fn only_a_wrong_password_or_version_ends_reconnecting() {
     ));
     let refused1 =
         RemotePortConnectError::Connect(ConnectError::AuthRejected(WsError::PermissionDenied));
-    let refused2 = RemotePortConnectError::Connect(ConnectError::DisconnectedDuringAuth);
+    let refused2 = RemotePortConnectError::Connect(ConnectError::Disconnected);
     let incompatible =
         RemotePortConnectError::Connect(ConnectError::IncompatibleVersion { host: None });
     let incompatible_client =
