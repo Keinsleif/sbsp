@@ -22,11 +22,14 @@ use iced::widget::{Space, button, center, column, container, row, text, text_edi
 use iced::{Alignment, Element, Length, Theme};
 
 use crate::settings::NameFormatSettings;
-use sbsp_backend::model::cue::audio::{Decibels, EnvelopeSegment, Pan};
 use sbsp_backend::model::cue::{
     Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, Uuid,
 };
 use sbsp_backend::model::settings::CursorAdvanceTrigger;
+use sbsp_backend::model::{
+    cue::audio::EnvelopeSegment,
+    units::{Decibels, Pan},
+};
 
 use crate::domain::cue::display_name;
 use crate::domain::cue_edit::{self, ChainKind, FadeSlot, GroupModeKind};

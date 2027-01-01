@@ -3,8 +3,9 @@
 
 use super::*;
 use crate::widgets::field::Commit;
-use sbsp_backend::model::cue::{
-    CueCursorAdvanceTriggerOverride as Advance, CueParam, WaitCueParam,
+use sbsp_backend::model::{
+    cue::{CueCursorAdvanceTriggerOverride as Advance, CueParam, WaitCueParam},
+    units::{Decibels, DurationRange, EasingPower},
 };
 
 const fn secs(s: u64) -> Duration {
@@ -148,9 +149,12 @@ fn a_timestamp_needs_a_position() {
 }
 
 fn fade_cue() -> Cue {
-    use sbsp_backend::model::cue::{
-        FadeCueParam,
-        audio::{Decibels, Easing, FadeParam},
+    use sbsp_backend::model::{
+        cue::{
+            FadeCueParam,
+            audio::{Easing, FadeParam},
+        },
+        units::Decibels,
     };
     let mut cue = cue();
     cue.params = CueParam::Fade(FadeCueParam {
@@ -158,7 +162,7 @@ fn fade_cue() -> Cue {
         volume: Decibels::new(-6.0).unwrap(),
         fade_param: FadeParam {
             duration: secs(3),
-            easing: Easing::InOutPow(2.0),
+            easing: Easing::InOutPow(EasingPower::QUAD),
         },
         stop_target_on_complete: false,
     });
@@ -234,7 +238,8 @@ fn the_fade_volume_follows_the_drag_until_it_is_stored() {
 }
 
 fn audio_cue() -> Cue {
-    use sbsp_backend::model::cue::audio::{AudioCueParam, Decibels, SoundType};
+    use sbsp_backend::model::cue::audio::{AudioCueParam, SoundType};
+
     let mut cue = cue();
     cue.params = CueParam::Audio(AudioCueParam {
         target: PathBuf::from("/a.wav"),
@@ -336,7 +341,11 @@ fn repeat_and_volume_matching_are_requests() {
 }
 
 fn seg(start: f64, end: f64, volume: Decibels) -> EnvelopeSegment {
-    EnvelopeSegment { start, end, volume }
+    EnvelopeSegment {
+        start: DurationRange::new(start).unwrap(),
+        end: DurationRange::new(end).unwrap(),
+        volume,
+    }
 }
 
 fn analyzed() -> Editor {

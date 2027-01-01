@@ -7,7 +7,7 @@ use indexmap::map::IndexMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::model::cue::audio::Decibels;
+use crate::model::units::Decibels;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Copy)]
 #[serde(rename_all = "camelCase")]

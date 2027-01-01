@@ -35,7 +35,7 @@ use super::{
     handle::AssetProcessorHandle,
 };
 use crate::manager::ShowModelHandle;
-use crate::{event::BackendEvent, model::cue::audio::Decibels};
+use crate::{event::BackendEvent, model::units::Decibels};
 
 const WAVEFORM_THRESHOLD: usize = 2000;
 const AUDIO_THRESHOLD: f32 = 0.001_f32;

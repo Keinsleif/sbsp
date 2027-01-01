@@ -15,9 +15,10 @@ use crate::{
         ShowModel,
         cue::{
             Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueList, CueParam,
-            audio::{AudioCueParam, Decibels, Pan, SoundType},
+            audio::{AudioCueParam, SoundType},
         },
         settings::{CursorAdvanceTrigger, ShowSettings},
+        units::{Decibels, Pan},
     },
 };
 use tempfile::{NamedTempFile, tempdir};

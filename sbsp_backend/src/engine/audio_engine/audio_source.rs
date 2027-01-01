@@ -26,7 +26,10 @@ use self::{envelope::Envelope, shared::AudioSourceShared, volume::Volume};
 use super::{AudioCommandData, lowcost_skip::SkipDuration};
 use crate::{
     engine::audio_engine::NANOS_PER_SEC,
-    model::cue::audio::{Decibels, Easing, EnvelopeSegment, FadeParam, Pan},
+    model::{
+        cue::audio::{Easing, EnvelopeSegment, FadeParam},
+        units::{Decibels, Pan},
+    },
 };
 
 const MAX_CHANNELS: u16 = 128;

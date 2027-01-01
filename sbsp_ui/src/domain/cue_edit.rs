@@ -10,10 +10,13 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use sbsp_backend::model::cue::{
-    Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, Uuid,
-    audio::{AudioCueParam, Decibels, Easing, EnvelopeSegment, FadeParam, Pan, SoundType},
-    group::GroupMode,
+use sbsp_backend::model::{
+    cue::{
+        Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, Uuid,
+        audio::{AudioCueParam, Easing, EnvelopeSegment, FadeParam, SoundType},
+        group::GroupMode,
+    },
+    units::{Decibels, EasingPower, Pan},
 };
 
 use crate::domain::easing::{Curve, CurveKind};
@@ -366,7 +369,7 @@ pub fn set_fade_param(cue: &Cue, slot: FadeSlot, param: Option<FadeParam>) -> Op
 /// What a newly enabled fade starts as.
 pub const DEFAULT_FADE: FadeParam = FadeParam {
     duration: Duration::from_secs(3),
-    easing: Easing::InOutPow(2.0),
+    easing: Easing::InOutPow(EasingPower::QUAD),
 };
 
 /// How the intensity field behaves: at least 1, in steps of 1.
@@ -399,7 +402,7 @@ pub fn fade_with_kind(param: FadeParam, kind: CurveKind) -> Option<FadeParam> {
     }
     let power = match kind {
         CurveKind::Linear => None,
-        _ => Some(current.power.unwrap_or(2.0)),
+        _ => Some(current.power.unwrap_or(EasingPower::QUAD)),
     };
     Some(FadeParam {
         easing: Curve { kind, power }.into(),
@@ -584,6 +587,7 @@ mod tests {
     use super::*;
     use sbsp_backend::model::cue::{CueCursorAdvanceTriggerOverride as Advance, WaitCueParam};
     use sbsp_backend::model::settings::CursorAdvanceTrigger;
+    use sbsp_backend::model::units::DurationRange;
 
     const fn ms(t: u64) -> Duration {
         Duration::from_millis(t)
@@ -855,13 +859,13 @@ mod tests {
 
         let segments = [
             EnvelopeSegment {
-                start: 0.0,
-                end: 0.5,
+                start: DurationRange::START,
+                end: DurationRange::new(0.5).unwrap(),
                 volume: Decibels::new(-3.0).unwrap(),
             },
             EnvelopeSegment {
-                start: 0.6,
-                end: 1.0,
+                start: DurationRange::new(0.6).unwrap(),
+                end: DurationRange::END,
                 volume: Decibels::new(-9.0).unwrap(),
             },
         ];
@@ -957,13 +961,13 @@ mod tests {
         let back = fade_with_kind(linear, CurveKind::OutPow).unwrap();
         assert_eq!(
             back.easing,
-            Easing::OutPow(2.0),
+            Easing::OutPow(EasingPower::QUAD),
             "linear has none, so the default"
         );
 
         let steeper = fade_with_power(back, "3").unwrap();
         let in_pow = fade_with_kind(steeper, CurveKind::InPow).unwrap();
-        assert_eq!(in_pow.easing, Easing::InPow(3.0), "kept");
+        assert_eq!(in_pow.easing, Easing::InPow(EasingPower::CUBIC), "kept");
 
         assert!(fade_with_kind(in_pow, CurveKind::InPow).is_none());
     }
@@ -972,7 +976,7 @@ mod tests {
     fn the_intensity_is_at_least_one_and_linear_has_none() {
         assert_eq!(
             fade_with_power(DEFAULT_FADE, "0.2").unwrap().easing,
-            Easing::InOutPow(1.0)
+            Easing::InOutPow(EasingPower::LINEAR)
         );
         let linear = FadeParam {
             easing: Easing::Linear,
@@ -983,10 +987,10 @@ mod tests {
 
         assert_eq!(
             fade_step_power(DEFAULT_FADE, 1).unwrap().easing,
-            Easing::InOutPow(3.0)
+            Easing::InOutPow(EasingPower::CUBIC)
         );
         let one = FadeParam {
-            easing: Easing::InOutPow(1.0),
+            easing: Easing::InOutPow(EasingPower::LINEAR),
             ..DEFAULT_FADE
         };
         assert!(fade_step_power(one, -1).is_none(), "already at the floor");

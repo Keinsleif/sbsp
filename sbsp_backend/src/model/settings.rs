@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::cue::audio::Decibels;
+use crate::model::units::Decibels;
 
 const DEFAULT_LUFS: Decibels = Decibels::new(-14.0).unwrap();
 

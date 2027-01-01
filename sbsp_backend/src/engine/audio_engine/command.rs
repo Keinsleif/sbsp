@@ -8,8 +8,9 @@ use uuid::Uuid;
 use crate::{
     action::AudioAction,
     model::{
-        cue::audio::{Decibels, EnvelopeSegment, FadeParam, Pan, SoundType},
+        cue::audio::{EnvelopeSegment, FadeParam, SoundType},
         settings::ShowAudioSettings,
+        units::{Decibels, Pan},
     },
 };
 

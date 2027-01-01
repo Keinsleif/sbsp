@@ -50,8 +50,9 @@ use crate::{
     },
     level::SharedLevel,
     model::{
-        cue::audio::{Decibels, FadeParam, SoundType},
+        cue::audio::{FadeParam, SoundType},
         settings::ShowAudioSettings,
+        units::Decibels,
     },
 };
 

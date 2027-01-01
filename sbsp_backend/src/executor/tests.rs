@@ -23,9 +23,10 @@ use crate::{
         self,
         cue::{
             CueColor, CueCursorAdvanceTriggerOverride,
-            audio::{Decibels, Easing, EnvelopeSegment, FadeParam, Pan, SoundType},
+            audio::{Easing, EnvelopeSegment, FadeParam, SoundType},
         },
         settings::ShowSettings,
+        units::{Decibels, DurationRange, EasingPower, Pan},
     },
 };
 
@@ -79,7 +80,7 @@ async fn setup_executor(
                 end_time: Some(secs(50)),
                 fade_out_param: Some(FadeParam {
                     duration: secs(5),
-                    easing: Easing::InPow(2.0),
+                    easing: Easing::InPow(EasingPower::QUAD),
                 }),
                 volume: Decibels::IDENTITY,
                 pan: Pan::CENTER,
@@ -425,15 +426,15 @@ async fn play_command() {
             end_time: Some(secs(50)),
             fade_out_param: Some(FadeParam {
                 duration: secs(5),
-                easing: Easing::InPow(2.0),
+                easing: Easing::InPow(EasingPower::QUAD),
             }),
             volume: Decibels::new(-10.0).unwrap(),
             pan: Pan::RIGHT,
             repeat: false,
             sound_type: SoundType::Streaming,
             envelope: vec![EnvelopeSegment {
-                start: 0.2,
-                end: 5.0,
+                start: DurationRange::new(0.2).unwrap(),
+                end: DurationRange::new(1.0).unwrap(),
                 volume: Decibels::new(-2.0).unwrap(),
             }],
         }),
@@ -465,7 +466,7 @@ async fn play_command() {
             data.fade_out_param,
             Some(FadeParam {
                 duration: secs(5),
-                easing: Easing::InPow(2.0)
+                easing: Easing::InPow(EasingPower::QUAD)
             })
         );
         assert!(!data.repeat);
@@ -473,8 +474,8 @@ async fn play_command() {
         assert_eq!(
             data.envelope,
             vec![EnvelopeSegment {
-                start: 0.2,
-                end: 5.0,
+                start: DurationRange::new(0.2).unwrap(),
+                end: DurationRange::new(1.0).unwrap(),
                 volume: Decibels::new(-2.0).unwrap()
             }]
         );

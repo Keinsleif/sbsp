@@ -109,10 +109,11 @@ mod tests {
             cue::{
                 Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueList, CueParam,
                 FadeCueParam,
-                audio::{Decibels, FadeParam},
+                audio::FadeParam,
                 group::{GroupCueParamBase, GroupMode},
             },
             settings::{CursorAdvanceTrigger, ShowSettings},
+            units::Decibels,
         },
     };
 

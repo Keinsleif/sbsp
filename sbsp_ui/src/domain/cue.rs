@@ -180,10 +180,12 @@ pub fn get_duration(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sbsp_backend::model::cue::{
-        CueChain, CueColor, CueCursorAdvanceTriggerOverride, StartCueParam, WaitCueParam,
-        audio::{AudioCueParam, Pan},
-        group::GroupCueParamBase,
+    use sbsp_backend::model::{
+        cue::{
+            CueChain, CueColor, CueCursorAdvanceTriggerOverride, StartCueParam, WaitCueParam,
+            audio::AudioCueParam, group::GroupCueParamBase,
+        },
+        units::Pan,
     };
     use std::path::PathBuf;
 

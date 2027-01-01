@@ -12,11 +12,12 @@ pub use uuid::Uuid;
 
 use crate::model::{
     cue::{
-        audio::{AudioCueParam, Decibels, FadeParam},
+        audio::{AudioCueParam, FadeParam},
         group::GroupCueParamBase,
     },
     de_compat::de_duration_or_f64_secs,
     settings::CursorAdvanceTrigger,
+    units::Decibels,
 };
 
 #[derive(Serialize, Deserialize, PartialEq, Debug, Clone, Default)]

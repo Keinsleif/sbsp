@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     action::{AudioAction, CueAction},
-    model::cue::audio::Decibels,
+    model::units::Decibels,
 };
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]

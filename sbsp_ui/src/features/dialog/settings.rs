@@ -768,7 +768,7 @@ fn name_format_page<'a>(dialog: &SettingsDialog, drafts: &Drafts) -> Element<'a,
 mod tests {
     use std::time::Duration;
 
-    use sbsp_backend::model::cue::audio::Decibels;
+    use sbsp_backend::model::units::Decibels;
 
     use super::*;
     use crate::widgets::field::Commit as FieldCommit;

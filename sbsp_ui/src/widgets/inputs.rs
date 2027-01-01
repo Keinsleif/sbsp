@@ -15,7 +15,7 @@ use crate::platform::time::{Duration, Instant};
 
 use iced::widget::{Space, button, canvas, column, row, slider, text};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Renderer, Theme, mouse};
-use sbsp_backend::model::cue::audio::{Decibels, Pan};
+use sbsp_backend::model::units::{Decibels, Pan};
 
 use crate::domain::fader::{decibels_to_fader, fader_to_decibels};
 use crate::domain::field::{NumberSpec, TimeSpec, format_number, format_time, format_volume};
