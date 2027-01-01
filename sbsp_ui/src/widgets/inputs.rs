@@ -11,6 +11,8 @@
 //! updates its local value) and `Released` at the end (the owner sends the
 //! change to the backend once).
 
+use std::fmt::Display;
+
 use crate::platform::time::{Duration, Instant};
 
 use iced::widget::{Space, button, canvas, column, row, slider, text};
@@ -53,18 +55,24 @@ pub fn labeled<'a, Message: 'a>(
 // ---------------------------------------------------------------------
 // Number
 
-pub struct NumberInput<'a> {
+pub struct NumberInput<'a, T> {
     pub id: FieldId,
     pub label: Option<&'a str>,
     pub prefix: Option<String>,
     pub suffix: Option<String>,
-    pub value: Option<f64>,
-    pub spec: NumberSpec,
+    pub value: Option<T>,
+    pub spec: NumberSpec<T>,
     pub show_buttons: bool,
     pub enabled: bool,
 }
 
-pub fn number_input<'a>(input: NumberInput<'_>, drafts: &Drafts) -> Element<'a, field::Message> {
+pub fn number_input<'a, T>(
+    input: NumberInput<'_, T>,
+    drafts: &Drafts,
+) -> Element<'a, field::Message>
+where
+    T: Display + PartialOrd + From<f32>,
+{
     let NumberInput {
         id,
         label,
@@ -105,8 +113,8 @@ pub fn number_input<'a>(input: NumberInput<'_>, drafts: &Drafts) -> Element<'a, 
 
 /// The keyboard to type a number with. The decimal pad of iOS has no minus
 /// key, so a number that may be negative gets the full keyboard.
-fn number_input_mode(spec: &NumberSpec) -> InputMode {
-    if spec.min.is_some_and(|min| min >= 0.0) {
+fn number_input_mode<T: PartialOrd + From<f32>>(spec: &NumberSpec<T>) -> InputMode {
+    if spec.min.as_ref().is_some_and(|min| *min >= T::from(0.0)) {
         InputMode::Decimal
     } else {
         InputMode::Text

@@ -68,14 +68,14 @@ pub fn owns(id: FieldId) -> bool {
     ALL_FIELDS.contains(&id)
 }
 
-fn lufs_spec() -> NumberSpec {
+fn lufs_spec() -> NumberSpec<f32> {
     NumberSpec {
         precision: 2,
         ..NumberSpec::default()
     }
 }
 
-fn seek_spec() -> NumberSpec {
+fn seek_spec() -> NumberSpec<f64> {
     NumberSpec {
         min: Some(0.0),
         precision: 2,
@@ -612,7 +612,7 @@ fn audio_logic_page<'a>(dialog: &SettingsDialog, drafts: &Drafts) -> Element<'a,
                 label: Some(fl!("dialog-settings-show-audio-logic-target-lufs").as_str()),
                 prefix: None,
                 suffix: Some("LUFS".to_owned()),
-                value: Some(audio.lufs_target.as_db_f32() as f64),
+                value: Some(audio.lufs_target.as_db_f32()),
                 spec: lufs_spec(),
                 show_buttons: false,
                 enabled: true,

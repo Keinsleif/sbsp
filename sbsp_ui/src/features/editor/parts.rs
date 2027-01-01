@@ -226,7 +226,7 @@ pub(super) fn fade_param_input<'a>(input: FadeInput<'a>) -> Element<'a, Message>
             label: None,
             prefix: None,
             suffix: None,
-            value: curve.and_then(|curve| curve.power.map(|p| p.as_f32() as f64)),
+            value: curve.and_then(|curve| curve.power.map(|p| p.as_f32())),
             spec: FADE_POWER,
             show_buttons: true,
             enabled: fields_enabled && !linear,
