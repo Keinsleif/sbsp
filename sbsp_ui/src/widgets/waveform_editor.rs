@@ -21,7 +21,10 @@ use std::path::PathBuf;
 
 use iced::mouse;
 use iced::widget::canvas::{self, Cache, Canvas, LineDash, Path, Stroke};
-use sbsp_backend::model::cue::audio::{Decibels, EnvelopeSegment};
+use sbsp_backend::model::{
+    cue::audio::EnvelopeSegment,
+    units::{Decibels, DurationRange},
+};
 
 use crate::widgets::clip::clip;
 use crate::widgets::held_size::HeldSize;
@@ -159,8 +162,8 @@ fn hit(
         let last = segments.len().saturating_sub(1);
         for (i, segment) in segments.iter().enumerate().rev() {
             let y = envelope::volume_to_y(segment.volume, size.height);
-            let start = px(range, size.width, segment.start);
-            let end = px(range, size.width, segment.end);
+            let start = px(range, size.width, segment.start.as_f64());
+            let end = px(range, size.width, segment.end.as_f64());
             let near = |x: f32, radius: f32| {
                 (point.x - x).powi(2) + (point.y - y).powi(2) <= radius * radius
             };
@@ -304,7 +307,7 @@ impl Editor<'_> {
         let orange = Color::from_rgb8(249, 115, 22);
         let editable = self.editable();
         let y = |segment: &EnvelopeSegment| envelope::volume_to_y(segment.volume, size.height);
-        let x = |value: f64| px(*range, size.width, value);
+        let x = |value: DurationRange| px(*range, size.width, value.as_f64());
 
         // The area under the envelope.
         let area = Path::new(|builder| {
@@ -317,8 +320,8 @@ impl Editor<'_> {
                 }
                 builder.line_to(Point::new(x(segment.end), y(segment)));
             }
-            builder.line_to(Point::new(x(1.0), size.height));
-            builder.line_to(Point::new(x(0.0), size.height));
+            builder.line_to(Point::new(x(DurationRange::END), size.height));
+            builder.line_to(Point::new(x(DurationRange::START), size.height));
             builder.close();
         });
         frame.fill(&area, primary.scale_alpha(0.2));
@@ -637,7 +640,7 @@ fn interaction(kind: Kind) -> mouse::Interaction {
 
 #[cfg(test)]
 mod tests {
-    use sbsp_backend::model::cue::audio::Decibels;
+    use sbsp_backend::model::units::Decibels;
 
     use super::*;
 
@@ -651,7 +654,11 @@ mod tests {
     };
 
     fn seg(start: f64, end: f64, volume: Decibels) -> EnvelopeSegment {
-        EnvelopeSegment { start, end, volume }
+        EnvelopeSegment {
+            start: DurationRange::new(start).unwrap(),
+            end: DurationRange::new(end).unwrap(),
+            volume,
+        }
     }
 
     fn two() -> Vec<EnvelopeSegment> {
@@ -741,7 +748,7 @@ mod tests {
 
         let (moved, _) =
             dragged(Kind::End, 0, Point::new(100.0, 0.0), SIZE, &segments, FULL).unwrap();
-        assert!((moved[0].end - 0.25).abs() < 1e-9);
+        assert!((moved[0].end.as_f64() - 0.25).abs() < 1e-9);
 
         let (_, range) = dragged(
             Kind::RangeStart,

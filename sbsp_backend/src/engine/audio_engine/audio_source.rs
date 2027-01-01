@@ -9,7 +9,6 @@ mod volume;
 pub use self::state::AudioPlaybackState;
 
 use std::{
-    f32::consts::SQRT_2,
     num::NonZero,
     ops::{Deref, DerefMut},
     sync::Arc,
@@ -27,7 +26,10 @@ use self::{envelope::Envelope, shared::AudioSourceShared, volume::Volume};
 use super::{AudioCommandData, lowcost_skip::SkipDuration};
 use crate::{
     engine::audio_engine::NANOS_PER_SEC,
-    model::cue::audio::{Decibels, Easing, EnvelopeSegment, FadeParam},
+    model::{
+        cue::audio::{Easing, EnvelopeSegment, FadeParam},
+        units::{Decibels, Pan},
+    },
 };
 
 const MAX_CHANNELS: u16 = 128;
@@ -236,16 +238,12 @@ impl ChannelMapping {
     }
 
     /// generate channel mapping from pannig (-1.0..1.0 mapped to L..R). other channels are ignored.
-    pub fn from_pan(pan: f32) -> Self {
-        let mut map = vec![0.0; 4].into_boxed_slice();
-        let pan = pan.clamp(-1.0, 1.0);
-        let right_amount = (pan + 1.0) * 0.5;
-        map[0] = (1.0 - right_amount).sqrt() * SQRT_2;
-        map[3] = right_amount.sqrt() * SQRT_2;
+    pub fn from_pan(pan: Pan) -> Self {
+        let gain = pan.as_lr_gain();
         Self {
             input_channels: 2,
             output_channels: 2,
-            map,
+            map: Box::new([gain.0, 0.0, 0.0, gain.1]),
         }
     }
 

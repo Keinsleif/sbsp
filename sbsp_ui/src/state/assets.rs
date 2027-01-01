@@ -94,7 +94,7 @@ impl AssetResults {
 mod tests {
     use std::time::Duration;
 
-    use sbsp_backend::model::cue::audio::Decibels;
+    use sbsp_backend::model::units::Decibels;
 
     use super::*;
 

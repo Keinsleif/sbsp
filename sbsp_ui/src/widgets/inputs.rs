@@ -15,7 +15,7 @@ use crate::platform::time::{Duration, Instant};
 
 use iced::widget::{Space, button, canvas, column, row, slider, text};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Renderer, Theme, mouse};
-use sbsp_backend::model::cue::audio::Decibels;
+use sbsp_backend::model::units::{Decibels, Pan};
 
 use crate::domain::fader::{decibels_to_fader, fader_to_decibels};
 use crate::domain::field::{NumberSpec, TimeSpec, format_number, format_time, format_volume};
@@ -309,14 +309,14 @@ pub fn volume_fader<'a>(
 pub struct PanningFader<'a> {
     pub id: FieldId,
     pub label: &'a str,
-    pub panning: f32,
+    pub panning: Pan,
     pub enabled: bool,
 }
 
 pub fn panning_fader<'a>(
     fader: PanningFader<'_>,
     drafts: &Drafts,
-) -> Element<'a, FaderMessage<f32>> {
+) -> Element<'a, FaderMessage<Pan>> {
     let PanningFader {
         id,
         label,
@@ -324,9 +324,9 @@ pub fn panning_fader<'a>(
         enabled,
     } = fader;
 
-    let prefix = if panning < 0.0 {
+    let prefix = if panning < Pan::CENTER {
         "L "
-    } else if panning > 0.0 {
+    } else if panning > Pan::CENTER {
         "R "
     } else {
         "C "
@@ -337,7 +337,7 @@ pub fn panning_fader<'a>(
             label: None,
             prefix: Some(prefix.to_string()),
             suffix: None,
-            value: Some(panning as f64),
+            value: Some(panning.as_f32() as f64),
             spec: NumberSpec {
                 min: Some(-1.0),
                 max: Some(1.0),
@@ -358,11 +358,16 @@ pub fn panning_fader<'a>(
     ]
     .align_y(Alignment::Center);
 
-    let position = (panning * PANNING_RANGE).clamp(-PANNING_RANGE, PANNING_RANGE);
+    let position = (panning.as_f32() * PANNING_RANGE).clamp(-PANNING_RANGE, PANNING_RANGE);
     let range = -PANNING_RANGE..=PANNING_RANGE;
     let track = if enabled {
         slider(range, position, |position| {
-            FaderMessage::Moved(position / PANNING_RANGE)
+            let normalized_pan_f32 = (position / PANNING_RANGE).clamp(-1.0, 1.0);
+            if let Some(pan) = Pan::new(normalized_pan_f32) {
+                FaderMessage::Moved(pan)
+            } else {
+                FaderMessage::Nothing
+            }
         })
         .step(1.0_f32)
         .on_release(FaderMessage::Released)
@@ -372,7 +377,7 @@ pub fn panning_fader<'a>(
 
     column![
         header,
-        ticks::<f32>(&PANNING_TICKS, -PANNING_RANGE, PANNING_RANGE),
+        ticks::<Pan>(&PANNING_TICKS, -PANNING_RANGE, PANNING_RANGE),
         track
     ]
     .spacing(2)

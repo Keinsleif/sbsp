@@ -14,7 +14,7 @@
 //! and fader -25 / dB -40 -- line up, and each segment's formula inverts
 //! cleanly into the other direction's formula for that segment.
 
-use sbsp_backend::model::cue::audio::Decibels;
+use sbsp_backend::model::units::Decibels;
 
 /// Fader position -> dB.
 pub fn fader_to_decibels(fader: f32) -> Option<Decibels> {

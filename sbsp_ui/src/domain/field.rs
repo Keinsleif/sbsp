@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use sbsp_backend::model::cue::audio::Decibels;
+use sbsp_backend::model::units::{Decibels, EasingPower, Pan};
 
 use super::time::{format_seconds, parse_seconds};
 
@@ -51,6 +51,26 @@ impl NumberValue for Decibels {
 
     fn from_f64(value: f64) -> Option<Self> {
         f32::from_f64(value).and_then(Decibels::new)
+    }
+}
+
+impl NumberValue for Pan {
+    fn to_f64(self) -> f64 {
+        f64::from(self.as_f32())
+    }
+
+    fn from_f64(value: f64) -> Option<Self> {
+        f32::from_f64(value).and_then(Pan::new)
+    }
+}
+
+impl NumberValue for EasingPower {
+    fn to_f64(self) -> f64 {
+        f64::from(self.as_f32())
+    }
+
+    fn from_f64(value: f64) -> Option<Self> {
+        f32::from_f64(value).and_then(EasingPower::new)
     }
 }
 
@@ -291,7 +311,7 @@ pub fn commit_volume(text: &str, current: Decibels) -> Option<Decibels> {
 
 #[cfg(test)]
 mod tests {
-    use sbsp_backend::model::cue::audio::Decibels;
+    use sbsp_backend::model::units::Decibels;
 
     use super::*;
 

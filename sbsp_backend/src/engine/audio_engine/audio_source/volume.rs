@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-use crate::model::cue::audio::{Decibels, FadeParam};
+use crate::model::{cue::audio::FadeParam, units::Decibels};
 
 type FadeCompleted = bool;
 
@@ -67,7 +67,7 @@ impl Volume {
             self.fade_info = None;
             true
         } else {
-            let progress = info.fade_param.easing.get_factor(info.elapsed / duration_f) as f32;
+            let progress = info.fade_param.easing.get_factor(info.elapsed / duration_f);
 
             self.level = info.from + (info.to - info.from) * progress;
             info.elapsed += dt;

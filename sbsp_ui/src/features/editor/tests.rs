@@ -3,8 +3,9 @@
 
 use super::*;
 use crate::widgets::field::Commit;
-use sbsp_backend::model::cue::{
-    CueCursorAdvanceTriggerOverride as Advance, CueParam, WaitCueParam,
+use sbsp_backend::model::{
+    cue::{CueCursorAdvanceTriggerOverride as Advance, CueParam, WaitCueParam},
+    units::{Decibels, DurationRange, EasingPower},
 };
 
 const fn secs(s: u64) -> Duration {
@@ -148,9 +149,12 @@ fn a_timestamp_needs_a_position() {
 }
 
 fn fade_cue() -> Cue {
-    use sbsp_backend::model::cue::{
-        FadeCueParam,
-        audio::{Decibels, Easing, FadeParam},
+    use sbsp_backend::model::{
+        cue::{
+            FadeCueParam,
+            audio::{Easing, FadeParam},
+        },
+        units::Decibels,
     };
     let mut cue = cue();
     cue.params = CueParam::Fade(FadeCueParam {
@@ -158,7 +162,7 @@ fn fade_cue() -> Cue {
         volume: Decibels::new(-6.0).unwrap(),
         fade_param: FadeParam {
             duration: secs(3),
-            easing: Easing::InOutPow(2.0),
+            easing: Easing::InOutPow(EasingPower::QUAD),
         },
         stop_target_on_complete: false,
     });
@@ -234,7 +238,8 @@ fn the_fade_volume_follows_the_drag_until_it_is_stored() {
 }
 
 fn audio_cue() -> Cue {
-    use sbsp_backend::model::cue::audio::{AudioCueParam, Decibels, SoundType};
+    use sbsp_backend::model::cue::audio::{AudioCueParam, SoundType};
+
     let mut cue = cue();
     cue.params = CueParam::Audio(AudioCueParam {
         target: PathBuf::from("/a.wav"),
@@ -243,7 +248,7 @@ fn audio_cue() -> Cue {
         end_time: None,
         fade_out_param: None,
         volume: Decibels::IDENTITY,
-        pan: 0.0,
+        pan: Pan::CENTER,
         repeat: false,
         sound_type: SoundType::default(),
         envelope: Vec::new(),
@@ -280,7 +285,7 @@ fn time_fields_use_the_files_duration() {
     assert_eq!(cue_edit::audio_start(&started), Some(secs(1)));
     assert_eq!(
         cue_edit::pan(&editor.apply(&commit(PAN, "0.5"), &cue).unwrap()),
-        Some(0.5)
+        Some(Pan::new(0.5).unwrap())
     );
     assert_eq!(
         cue_edit::level(&editor.apply(&commit(VOLUME, "-6"), &cue).unwrap()),
@@ -292,23 +297,23 @@ fn time_fields_use_the_files_duration() {
 fn the_pan_follows_the_drag_and_a_double_click_centers_it() {
     let mut editor = Editor::default();
     let mut cue = audio_cue();
-    cue = cue_edit::set_pan(&cue, 0.5).unwrap();
+    cue = cue_edit::set_pan(&cue, Pan::new(0.5).unwrap()).unwrap();
     let now = Instant::now();
 
     let _ = editor.update(
-        Message::Pan(FaderMessage::Moved(-0.25)),
+        Message::Pan(FaderMessage::Moved(Pan::new(-0.25).unwrap())),
         Some(&cue),
         None,
         now,
     );
-    assert_eq!(editor.pan_for(&cue), -0.25);
+    assert_eq!(editor.pan_for(&cue), Pan::new(-0.25).unwrap());
     match editor.update(Message::Pan(FaderMessage::Released), Some(&cue), None, now) {
-        Update::Edit(edited) => assert_eq!(cue_edit::pan(&edited), Some(-0.25)),
+        Update::Edit(edited) => assert_eq!(cue_edit::pan(&edited), Some(Pan::new(-0.25).unwrap())),
         _ => panic!("expected an edit"),
     }
     // A quick second release resets to the center.
     match editor.update(Message::Pan(FaderMessage::Released), Some(&cue), None, now) {
-        Update::Edit(edited) => assert_eq!(cue_edit::pan(&edited), Some(0.0)),
+        Update::Edit(edited) => assert_eq!(cue_edit::pan(&edited), Some(Pan::CENTER)),
         _ => panic!("expected an edit"),
     }
 }
@@ -336,7 +341,11 @@ fn repeat_and_volume_matching_are_requests() {
 }
 
 fn seg(start: f64, end: f64, volume: Decibels) -> EnvelopeSegment {
-    EnvelopeSegment { start, end, volume }
+    EnvelopeSegment {
+        start: DurationRange::new(start).unwrap(),
+        end: DurationRange::new(end).unwrap(),
+        volume,
+    }
 }
 
 fn analyzed() -> Editor {

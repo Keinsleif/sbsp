@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use crate::model::cue::audio::{Decibels, EnvelopeSegment};
+use crate::model::{cue::audio::EnvelopeSegment, units::Decibels};
 
 pub struct Envelope {
     segments: Vec<EnvelopeSegment>,
@@ -34,27 +34,28 @@ impl Envelope {
             return self.segments[0].volume;
         }
 
-        while self.current_idx < n - 1 && pos >= self.segments[self.current_idx + 1].start {
+        while self.current_idx < n - 1 && pos >= self.segments[self.current_idx + 1].start.as_f64()
+        {
             self.current_idx += 1;
         }
 
         let seg = &self.segments[self.current_idx];
 
-        if pos >= seg.start && pos <= seg.end {
+        if pos >= seg.start.as_f64() && pos <= seg.end.as_f64() {
             return seg.volume;
         }
 
-        if self.current_idx == 0 && pos < seg.start {
+        if self.current_idx == 0 && pos < seg.start.as_f64() {
             return seg.volume;
         }
 
         if self.current_idx < n - 1 {
             let next = &self.segments[self.current_idx + 1];
 
-            if pos > seg.end {
+            if pos > seg.end.as_f64() {
                 let gap_duration = next.start - seg.end;
                 if gap_duration > 0.0 {
-                    let t = (pos - seg.end) / gap_duration;
+                    let t = (pos - seg.end.as_f64()) / gap_duration;
                     return seg.volume + (next.volume - seg.volume) * t as f32;
                 }
                 return next.volume;
@@ -72,7 +73,7 @@ impl Envelope {
 
         self.current_idx = match self
             .segments
-            .binary_search_by(|s| s.start.partial_cmp(&pos).unwrap())
+            .binary_search_by(|s| s.start.as_f64().partial_cmp(&pos).unwrap())
         {
             Ok(index) => index,
             Err(index) => index.saturating_sub(1),
@@ -86,7 +87,10 @@ mod tests {
 
     use crate::{
         engine::audio_engine::audio_source::envelope::Envelope,
-        model::cue::audio::{Decibels, EnvelopeSegment},
+        model::{
+            cue::audio::EnvelopeSegment,
+            units::{Decibels, DurationRange},
+        },
     };
 
     #[test]
@@ -94,18 +98,18 @@ mod tests {
         let mut envelope = Envelope::new(
             vec![
                 EnvelopeSegment {
-                    start: 0.0,
-                    end: 0.1,
+                    start: DurationRange::START,
+                    end: DurationRange::new(0.1).unwrap(),
                     volume: Decibels::IDENTITY,
                 },
                 EnvelopeSegment {
-                    start: 0.3,
-                    end: 0.5,
+                    start: DurationRange::new(0.3).unwrap(),
+                    end: DurationRange::new(0.5).unwrap(),
                     volume: Decibels::new(-10.0).unwrap(),
                 },
                 EnvelopeSegment {
-                    start: 0.8,
-                    end: 1.0,
+                    start: DurationRange::new(0.8).unwrap(),
+                    end: DurationRange::END,
                     volume: Decibels::IDENTITY,
                 },
             ],
@@ -138,18 +142,18 @@ mod tests {
         let mut envelope = Envelope::new(
             vec![
                 EnvelopeSegment {
-                    start: 0.0,
-                    end: 0.1,
+                    start: DurationRange::START,
+                    end: DurationRange::new(0.1).unwrap(),
                     volume: Decibels::IDENTITY,
                 },
                 EnvelopeSegment {
-                    start: 0.3,
-                    end: 0.5,
+                    start: DurationRange::new(0.3).unwrap(),
+                    end: DurationRange::new(0.5).unwrap(),
                     volume: Decibels::new(-10.0).unwrap(),
                 },
                 EnvelopeSegment {
-                    start: 0.8,
-                    end: 1.0,
+                    start: DurationRange::new(0.8).unwrap(),
+                    end: DurationRange::END,
                     volume: Decibels::IDENTITY,
                 },
             ],

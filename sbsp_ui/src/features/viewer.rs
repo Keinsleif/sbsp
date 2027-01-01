@@ -22,8 +22,8 @@ use iced::widget::canvas::{self, Cache, Canvas, Path as CanvasPath, Stroke};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, touch};
 
 use sbsp_backend::controller::state::{ActiveCue, PlaybackStatus};
-use sbsp_backend::model::cue::audio::Decibels;
 use sbsp_backend::model::cue::{CueParam, Uuid, audio::AudioCueParam};
+use sbsp_backend::model::units::Decibels;
 
 use crate::domain::time::format_seconds;
 use crate::state::assets::AssetResults;
