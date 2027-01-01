@@ -1705,7 +1705,7 @@ mod remote {
     }
 }
 
-#[cfg(backend)]
+#[cfg(client)]
 #[test]
 fn sync_is_asked_less_often_while_nothing_plays() {
     assert_eq!(sync_interval(true), Duration::from_secs(5));

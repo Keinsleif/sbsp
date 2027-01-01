@@ -11,7 +11,10 @@ mod service_entry;
 mod socket;
 
 use crate::{
-    FullShowState, api::{WsError, codec::CodecError}, controller::state::SyncData, event::BackendEvent,
+    FullShowState,
+    api::{WsError, codec::CodecError},
+    controller::state::SyncData,
+    event::BackendEvent,
 };
 
 /// What a connection hands the UI, in the order the host sent it. A

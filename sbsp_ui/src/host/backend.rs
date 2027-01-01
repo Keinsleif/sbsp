@@ -90,7 +90,12 @@ impl HostPort {
 
     /// The active cues as the host's state has them now.
     pub fn active_cues(&self) -> Vec<ActiveCue> {
-        self.state_rx.borrow().active_cues.values().cloned().collect()
+        self.state_rx
+            .borrow()
+            .active_cues
+            .values()
+            .cloned()
+            .collect()
     }
 
     /// The server's options and whether it runs.

@@ -154,7 +154,11 @@ impl Link {
                         let received = guard.1.as_mut().unwrap().recv().await;
                         match received {
                             Ok(event) => {
-                                if output.send((id, PortEvent::from_client_event(event))).await.is_err() {
+                                if output
+                                    .send((id, PortEvent::from_client_event(event)))
+                                    .await
+                                    .is_err()
+                                {
                                     break;
                                 }
                             }

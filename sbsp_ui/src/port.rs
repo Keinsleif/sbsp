@@ -17,12 +17,12 @@ mod link;
 #[path = "port/web_link.rs"]
 pub(crate) mod link;
 
-#[cfg(backend)]
-use std::sync::Arc;
-#[cfg(backend)]
-use sbsp_backend::{event::BackendEvent, controller::state::SyncData, FullShowState};
 #[cfg(client)]
 use sbsp_backend::api::client::ClientEvent;
+#[cfg(backend)]
+use sbsp_backend::{FullShowState, controller::state::SyncData, event::BackendEvent};
+#[cfg(backend)]
+use std::sync::Arc;
 
 #[cfg(any(feature = "host", feature = "remote"))]
 pub use link::EventSource;

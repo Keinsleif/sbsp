@@ -7,11 +7,21 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 #[cfg(feature = "backend")]
 use crate::{
-    asset_processor::{AssetProcessor, AssetProcessorHandle}, controller::{CueController, CueControllerHandle}, engine::{
+    asset_processor::{AssetProcessor, AssetProcessorHandle},
+    controller::{
+        CueController, CueControllerHandle,
+        state::{ActiveCue, SyncData},
+    },
+    engine::{
         EngineEvent,
         audio_engine::{AudioCommand, AudioEngine},
         wait_engine::{WaitCommand, WaitEngine},
-    }, event::BackendEvent, executor::{Executor, ExecutorCommand, ExecutorEvent}, level::SharedLevel, manager::{ShowModelHandle, ShowModelManager}, model::settings::ShowAudioSettings,
+    },
+    event::BackendEvent,
+    executor::{Executor, ExecutorCommand, ExecutorEvent},
+    level::SharedLevel,
+    manager::{ShowModelHandle, ShowModelManager},
+    model::settings::ShowAudioSettings,
 };
 use crate::{controller::state::ShowState, manager::project::ProjectStatus, model::ShowModel};
 
@@ -94,7 +104,9 @@ pub struct BackendHandle {
 #[cfg(feature = "backend")]
 impl BackendHandle {
     pub async fn request_state_sync(&self) {
-        if let Some(tx) = &self.request_state_sync_tx && let Err(e) = tx.send(()).await {
+        if let Some(tx) = &self.request_state_sync_tx
+            && let Err(e) = tx.send(()).await
+        {
             log::error!("Error when sending request state sync e={};", e);
         }
     }
@@ -123,6 +135,24 @@ impl BackendHandle {
             return Err(StateRequestError::NotLocal);
         };
         Ok(read_full_state(&self.model_handle, state_rx, events).await)
+    }
+
+    /// Where the active cues are, for the host's own UI, with the events to
+    /// apply before it. `None` when events were dropped.
+    pub fn read_sync(
+        &self,
+        events: &mut broadcast::Receiver<BackendEvent>,
+    ) -> Result<Option<(Vec<BackendEvent>, SyncData)>, StateRequestError> {
+        let Some(state_rx) = &self.state_rx else {
+            return Err(StateRequestError::NotLocal);
+        };
+        Ok(read_active_cues(state_rx, events).map(|(pending, cues)| {
+            let data = SyncData {
+                latency: std::time::Duration::ZERO,
+                cues,
+            };
+            (pending, data)
+        }))
     }
 
     /// Asks the host for its state again, after events were dropped on the
@@ -262,6 +292,25 @@ pub(crate) async fn read_full_state(
     }
 }
 
+/// The active cues, with the events sent before they were read.
+/// `None` when events were dropped.
+#[cfg(feature = "backend")]
+pub(crate) fn read_active_cues(
+    state_rx: &watch::Receiver<ShowState>,
+    events: &mut broadcast::Receiver<BackendEvent>,
+) -> Option<(Vec<BackendEvent>, Vec<ActiveCue>)> {
+    let state = state_rx.borrow();
+    let mut pending = Vec::new();
+    for _ in 0..events.len() {
+        match events.try_recv() {
+            Ok(event) => pending.push(event),
+            Err(broadcast::error::TryRecvError::Lagged(_)) => return None,
+            Err(_) => break,
+        }
+    }
+    Some((pending, state.active_cues.values().cloned().collect()))
+}
+
 /// The playback state, with what `events` has gathered up to it dropped, as
 /// the state has it.
 ///
@@ -280,7 +329,10 @@ pub(crate) fn read_playback_state(
 
 #[cfg(all(test, feature = "backend"))]
 mod tests {
-    use std::{sync::atomic::{AtomicBool, Ordering}, time::Duration};
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
 
     use uuid::Uuid;
 

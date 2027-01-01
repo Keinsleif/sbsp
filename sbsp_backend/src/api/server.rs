@@ -28,15 +28,21 @@ use tokio::{
 
 use super::{WsCommand, WsFeedback};
 use crate::{
-    BackendHandle, FullShowState, api::{
+    BackendHandle, FullShowState,
+    api::{
         ApiServerOptions, AuthInfo, FileList, Role, VERSION, WireFormat, WsError,
         auth::{check_authentication_string, generate_salt, generate_secret},
         codec::{self, Payload},
         is_compatible,
-    }, asset_processor::AssetProcessorCommand, controller::state::{ShowState, SyncData}, event::BackendEvent, manager::{
+    },
+    asset_processor::AssetProcessorCommand,
+    controller::state::{ShowState, SyncData},
+    event::BackendEvent,
+    manager::{
         ModelCommand,
         project::{ProjectStatus, ProjectType},
-    }, read_full_state,
+    },
+    read_full_state,
 };
 
 const SMOOTH_FACTOR: f64 = 0.2;
@@ -616,10 +622,23 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                     level_silent = false;
                                 }
                                 WsCommand::RequestSyncState => {
-                                    let cues = state_rx.borrow().active_cues.values().cloned().collect();
-
-                                    let ws_message = WsFeedback::SyncState(SyncData { latency, cues});
-                                    if send_feedback(&mut socket, format, &ws_message).await.is_err() {
+                                    let Some((pending, cues)) = crate::read_active_cues(&state_rx, &mut event_rx) else {
+                                        log::warn!("Event serving receiver lagged; closing the connection.");
+                                        break;
+                                    };
+                                    // What was sent before the state was read goes first.
+                                    let messages = pending
+                                        .into_iter()
+                                        .map(|event| WsFeedback::Event(Box::new(event)))
+                                        .chain([WsFeedback::SyncState(SyncData { latency, cues })]);
+                                    let mut sent = true;
+                                    for message in messages {
+                                        if send_feedback(&mut socket, format, &message).await.is_err() {
+                                            sent = false;
+                                            break;
+                                        }
+                                    }
+                                    if !sent {
                                         log::info!("WebSocket client disconnected (send error).");
                                         break;
                                     }

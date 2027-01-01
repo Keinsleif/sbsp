@@ -16,7 +16,11 @@ use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
 use crate::{
-    FullShowState, asset_processor::AssetProcessorCommand, controller::{ControllerCommand, state::SyncData}, event::BackendEvent, manager::ModelCommand,
+    FullShowState,
+    asset_processor::AssetProcessorCommand,
+    controller::{ControllerCommand, state::SyncData},
+    event::BackendEvent,
+    manager::ModelCommand,
 };
 
 /// What a password allows. Every role can read; it may also control the
