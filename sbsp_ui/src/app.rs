@@ -2171,6 +2171,8 @@ impl State {
         if show_changed {
             self.close_settings();
         }
+        self.pending_remove = None;
+        self.renumber_open = false;
         self.assets.reset();
         self.live
             .apply_snapshot(state, time::stamp(Instant::now()), is_resync);
@@ -3399,6 +3401,8 @@ impl State {
     /// goes to the first cue (a load) or nowhere (a reset).
     #[cfg(backend)]
     fn model_replaced(&mut self, cursor_to_first: bool) {
+        self.pending_remove = None;
+        self.renumber_open = false;
         self.close_settings();
         self.assets.clear();
         self.assets_stale = true;
