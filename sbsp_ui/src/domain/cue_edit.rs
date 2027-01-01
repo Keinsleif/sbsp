@@ -12,7 +12,7 @@ use std::{path::PathBuf, time::Duration};
 
 use sbsp_backend::model::cue::{
     Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, Uuid,
-    audio::{AudioCueParam, Decibels, Easing, EnvelopeSegment, FadeParam, SoundType},
+    audio::{AudioCueParam, Decibels, Easing, EnvelopeSegment, FadeParam, Pan, SoundType},
     group::GroupMode,
 };
 
@@ -252,15 +252,15 @@ pub fn volume_for_peak(peak: Decibels) -> Decibels {
     -peak
 }
 
-pub fn pan(cue: &Cue) -> Option<f32> {
+pub fn pan(cue: &Cue) -> Option<Pan> {
     match &cue.params {
         CueParam::Audio(audio) => Some(audio.pan),
         _ => None,
     }
 }
 
-pub fn set_pan(cue: &Cue, pan: f32) -> Option<Cue> {
-    with_audio(cue, |audio| audio.pan = pan.clamp(-1.0, 1.0))
+pub fn set_pan(cue: &Cue, pan: Pan) -> Option<Cue> {
+    with_audio(cue, |audio| audio.pan = pan)
 }
 
 /// The pan field: -1 (left) to 1 (right).
@@ -735,7 +735,7 @@ mod tests {
             end_time: None,
             fade_out_param: None,
             volume: Decibels::default(),
-            pan: 0.0,
+            pan: Pan::CENTER,
             repeat: false,
             sound_type: SoundType::default(),
             envelope: Vec::new(),
@@ -832,12 +832,14 @@ mod tests {
     #[test]
     fn pan_and_repeat_edit_audio_cues() {
         let cue = audio();
-        assert_eq!(pan(&cue), Some(0.0));
-        let right = set_pan(&cue, 0.5).unwrap();
-        assert_eq!(pan(&right), Some(0.5));
-        assert_eq!(pan(&set_pan(&cue, 3.0).unwrap()), Some(1.0), "clamped");
-        assert!(set_pan(&right, 0.5).is_none());
-        assert_eq!(pan(&set_pan_text(&cue, "-0.25").unwrap()), Some(-0.25));
+        assert_eq!(pan(&cue), Some(Pan::CENTER));
+        let right = set_pan(&cue, Pan::new(0.5).unwrap()).unwrap();
+        assert_eq!(pan(&right), Some(Pan::new(0.5).unwrap()));
+        assert!(set_pan(&right, Pan::new(0.5).unwrap()).is_none());
+        assert_eq!(
+            pan(&set_pan_text(&cue, "-0.25").unwrap()),
+            Some(Pan::new(-0.25).unwrap())
+        );
         assert!(set_pan_text(&cue, "abc").is_none());
 
         let repeated = set_repeat(&cue, true).unwrap();

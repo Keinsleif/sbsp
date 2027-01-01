@@ -182,7 +182,8 @@ mod tests {
     use super::*;
     use sbsp_backend::model::cue::{
         CueChain, CueColor, CueCursorAdvanceTriggerOverride, StartCueParam, WaitCueParam,
-        audio::AudioCueParam, group::GroupCueParamBase,
+        audio::{AudioCueParam, Pan},
+        group::GroupCueParamBase,
     };
     use std::path::PathBuf;
 
@@ -224,7 +225,7 @@ mod tests {
                 end_time: None,
                 fade_out_param: None,
                 volume: Default::default(),
-                pan: 0.0,
+                pan: Pan::CENTER,
                 repeat: false,
                 sound_type: Default::default(),
                 envelope: Vec::new(),
@@ -320,7 +321,7 @@ mod tests {
             end_time: Some(Duration::from_secs(8)),
             fade_out_param: None,
             volume: Default::default(),
-            pan: 0.0,
+            pan: Pan::CENTER,
             repeat: false,
             sound_type: Default::default(),
             envelope: Vec::new(),
@@ -341,7 +342,7 @@ mod tests {
             end_time: None,
             fade_out_param: None,
             volume: Default::default(),
-            pan: 0.0,
+            pan: Pan::CENTER,
             repeat: false,
             sound_type: Default::default(),
             envelope: Vec::new(),

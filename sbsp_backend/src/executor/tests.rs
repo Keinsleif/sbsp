@@ -23,7 +23,7 @@ use crate::{
         self,
         cue::{
             CueColor, CueCursorAdvanceTriggerOverride,
-            audio::{Decibels, Easing, EnvelopeSegment, FadeParam, SoundType},
+            audio::{Decibels, Easing, EnvelopeSegment, FadeParam, Pan, SoundType},
         },
         settings::ShowSettings,
     },
@@ -82,7 +82,7 @@ async fn setup_executor(
                     easing: Easing::InPow(2.0),
                 }),
                 volume: Decibels::IDENTITY,
-                pan: 0.0,
+                pan: Pan::CENTER,
                 repeat: false,
                 sound_type: SoundType::Streaming,
                 envelope: Vec::new(),
@@ -225,7 +225,7 @@ fn make_audio_cue(id: Uuid, parent_id: Option<Uuid>, path: PathBuf) -> Cue {
             end_time: None,
             fade_out_param: None,
             volume: Decibels::IDENTITY,
-            pan: 0.0,
+            pan: Pan::CENTER,
             repeat: false,
             sound_type: SoundType::Streaming,
             envelope: Vec::new(),
@@ -428,7 +428,7 @@ async fn play_command() {
                 easing: Easing::InPow(2.0),
             }),
             volume: Decibels::new(-10.0).unwrap(),
-            pan: 0.5,
+            pan: Pan::RIGHT,
             repeat: false,
             sound_type: SoundType::Streaming,
             envelope: vec![EnvelopeSegment {
@@ -451,7 +451,7 @@ async fn play_command() {
         assert_eq!(id, cue_id);
         assert_eq!(data.filepath, temp_target.path().to_path_buf());
         assert_eq!(data.volume, Decibels::new(-10.0).unwrap());
-        assert_eq!(data.pan, 0.5);
+        assert_eq!(data.pan, Pan::RIGHT);
         assert_eq!(data.start_time, Some(secs(5)));
         assert_eq!(
             data.fade_in_param,

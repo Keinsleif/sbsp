@@ -22,7 +22,7 @@ use sbsp_backend::{
         cue::{
             Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, FadeCueParam,
             LoadCueParam, PauseCueParam, StartCueParam, StopCueParam, Uuid, WaitCueParam,
-            audio::{AudioCueParam, Decibels, Easing, FadeParam, SoundType},
+            audio::{AudioCueParam, Decibels, Easing, FadeParam, Pan, SoundType},
             group::{GroupCueParamBase, GroupMode},
         },
         de_compat::de_duration_or_f64_secs,
@@ -142,7 +142,7 @@ impl Default for TemplateSettings {
                 end_time: None,
                 fade_out_param: None,
                 volume: Decibels::IDENTITY,
-                pan: 0.0,
+                pan: Pan::CENTER,
                 repeat: false,
                 sound_type: SoundType::Streaming,
                 envelope: Vec::new(),

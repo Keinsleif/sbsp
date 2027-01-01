@@ -14,7 +14,7 @@ use crate::{
         self,
         cue::{
             Cue, CueColor, CueCursorAdvanceTriggerOverride,
-            audio::{AudioCueParam, Decibels, Easing, FadeParam, SoundType},
+            audio::{AudioCueParam, Decibels, Easing, FadeParam, Pan, SoundType},
         },
     },
 };
@@ -79,7 +79,7 @@ async fn setup_controller(
                             easing: Easing::InPow(2.0),
                         }),
                         volume: Decibels::IDENTITY,
-                        pan: 0.0,
+                        pan: Pan::CENTER,
                         repeat: false,
                         sound_type: SoundType::Streaming,
                         envelope: Vec::new(),

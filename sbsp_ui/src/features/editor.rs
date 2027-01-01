@@ -22,7 +22,7 @@ use iced::widget::{Space, button, center, column, container, row, text, text_edi
 use iced::{Alignment, Element, Length, Theme};
 
 use crate::settings::NameFormatSettings;
-use sbsp_backend::model::cue::audio::{Decibels, EnvelopeSegment};
+use sbsp_backend::model::cue::audio::{Decibels, EnvelopeSegment, Pan};
 use sbsp_backend::model::cue::{
     Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueParam, Uuid,
 };
@@ -169,7 +169,7 @@ pub enum Message {
     FadeStopOnComplete(bool),
     /// The volume fader of an audio or fade cue.
     Volume(FaderMessage<Decibels>),
-    Pan(FaderMessage<f32>),
+    Pan(FaderMessage<Pan>),
     Repeat(bool),
     /// Set the volume from the file's loudness / peak.
     VolumeToLufs,
@@ -225,7 +225,7 @@ pub struct Editor {
     drag_volume: Option<(Uuid, Decibels)>,
     volume_release: DoubleRelease,
     /// The same for the panning fader.
-    drag_pan: Option<(Uuid, f32)>,
+    drag_pan: Option<(Uuid, Pan)>,
     pan_release: DoubleRelease,
     /// What the analysis of the selected audio cue's file says (the app
     /// keeps it current): an end time at the duration is no end time.
@@ -341,7 +341,7 @@ impl Editor {
                     return Update::None;
                 };
                 let value = if self.pan_release.released(now) {
-                    Some(0.0)
+                    Some(Pan::CENTER)
                 } else {
                     self.drag_pan
                         .filter(|(id, _)| *id == cue.id)
@@ -614,10 +614,10 @@ impl Editor {
         (id == cue.id && index < cue_edit::envelope(cue).len()).then_some(index)
     }
 
-    fn pan_for(&self, cue: &Cue) -> f32 {
+    fn pan_for(&self, cue: &Cue) -> Pan {
         match self.drag_pan {
             Some((id, value)) if id == cue.id => value,
-            _ => cue_edit::pan(cue).unwrap_or(0.0),
+            _ => cue_edit::pan(cue).unwrap_or(Pan::CENTER),
         }
     }
 
@@ -651,7 +651,7 @@ impl Editor {
         }
         if let Some((id, value)) = self.drag_pan {
             let stored = cue.filter(|cue| cue.id == id).and_then(cue_edit::pan);
-            if stored.is_none_or(|stored| (stored - value).abs() < 1e-3) {
+            if stored.is_none_or(|stored| stored.abs_diff_f32(value) < 1e-3) {
                 self.drag_pan = None;
             }
         }

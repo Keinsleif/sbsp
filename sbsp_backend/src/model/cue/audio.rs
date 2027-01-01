@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
+use std::f32::consts::SQRT_2;
 use std::ops::{Add, Mul, Neg, Sub};
 use std::{fmt::Display, path::PathBuf, time::Duration};
 
@@ -147,6 +148,58 @@ impl Neg for Decibels {
     }
 }
 
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct Pan(f32);
+
+impl Pan {
+    pub const LEFT: Self = Pan(-1.0);
+    pub const CENTER: Self = Pan(0.0);
+    pub const RIGHT: Self = Pan(1.0);
+
+    #[inline]
+    pub fn new(value: f32) -> Option<Self> {
+        if value.is_finite() && value.abs() <= 1.0 {
+            Some(Self(value))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn as_f32(self) -> f32 {
+        self.0
+    }
+
+    #[inline]
+    pub fn as_lr_gain(self) -> (f32, f32) {
+        let right_amount = (self.0 + 1.0) * 0.5;
+        (
+            (1.0 - right_amount).sqrt() * SQRT_2,
+            right_amount.sqrt() * SQRT_2,
+        )
+    }
+
+    pub fn abs_diff_f32(self, other: Self) -> f32 {
+        (self.0 - other.0).abs()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidPan;
+
+impl<'de> Deserialize<'de> for Pan {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = f32::deserialize(deserializer)?;
+        Self::new(value).ok_or(serde::de::Error::custom("invalid pan value"))
+    }
+}
+
+impl Display for Pan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioCueParam {
@@ -158,7 +211,7 @@ pub struct AudioCueParam {
     pub end_time: Option<Duration>,
     pub fade_out_param: Option<FadeParam>,
     pub volume: Decibels,
-    pub pan: f32,
+    pub pan: Pan,
     pub repeat: bool,
     pub sound_type: SoundType,
     #[serde(default)]

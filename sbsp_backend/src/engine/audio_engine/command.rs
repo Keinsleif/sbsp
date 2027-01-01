@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::{
     action::AudioAction,
     model::{
-        cue::audio::{Decibels, EnvelopeSegment, FadeParam, SoundType},
+        cue::audio::{Decibels, EnvelopeSegment, FadeParam, Pan, SoundType},
         settings::ShowAudioSettings,
     },
 };
@@ -80,7 +80,7 @@ pub struct AudioCommandData {
     pub sound_type: SoundType,
     pub filepath: PathBuf,
     pub volume: Decibels,
-    pub pan: f32,
+    pub pan: Pan,
     pub start_time: Option<Duration>,
     pub fade_in_param: Option<FadeParam>,
     pub end_time: Option<Duration>,
