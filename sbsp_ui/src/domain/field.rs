@@ -8,12 +8,7 @@
 //! it gets the text and the current value and says what should happen, so
 //! the widgets stay dumb and the rules are testable without a window.
 
-use std::{
-    fmt::Display,
-    ops::{Add, Sub},
-    str::FromStr,
-    time::Duration,
-};
+use std::time::Duration;
 
 use sbsp_backend::model::units::{Decibels, EasingPower, Pan};
 
@@ -23,114 +18,98 @@ use super::time::{format_seconds, parse_seconds};
 // Numbers
 /// A value a number field edits.
 pub trait NumberValue: Copy + PartialEq {
-    type Inner: Display
-        + FromStr
-        + PartialOrd
-        + Copy
-        + Add<Output = Self::Inner>
-        + Sub<Output = Self::Inner>
-        + Default;
-
-    fn to_inner(self) -> Self::Inner;
+    fn to_f64(self) -> f64;
     /// `None` if the type cannot hold `value`.
-    fn from_inner(value: Self::Inner) -> Option<Self>;
+    fn from_f64(value: f64) -> Option<Self>;
 }
 
 impl NumberValue for f64 {
-    type Inner = f64;
-
-    fn to_inner(self) -> Self::Inner {
+    fn to_f64(self) -> f64 {
         self
     }
 
-    fn from_inner(value: Self::Inner) -> Option<Self> {
+    fn from_f64(value: f64) -> Option<Self> {
         value.is_finite().then_some(value)
     }
 }
 
 impl NumberValue for f32 {
-    type Inner = f32;
-    fn to_inner(self) -> Self::Inner {
-        self
+    fn to_f64(self) -> f64 {
+        f64::from(self)
     }
 
-    fn from_inner(value: Self::Inner) -> Option<Self> {
+    fn from_f64(value: f64) -> Option<Self> {
+        let value = value as f32;
         value.is_finite().then_some(value)
     }
 }
 
 impl NumberValue for Decibels {
-    type Inner = f32;
-
-    fn to_inner(self) -> Self::Inner {
-        self.as_db_f32()
+    fn to_f64(self) -> f64 {
+        f64::from(self.as_db_f32())
     }
 
-    fn from_inner(value: Self::Inner) -> Option<Self> {
-        Decibels::new(value)
+    fn from_f64(value: f64) -> Option<Self> {
+        f32::from_f64(value).and_then(Decibels::new)
     }
 }
 
 impl NumberValue for Pan {
-    type Inner = f32;
-
-    fn to_inner(self) -> Self::Inner {
-        self.as_f32()
+    fn to_f64(self) -> f64 {
+        f64::from(self.as_f32())
     }
 
-    fn from_inner(value: Self::Inner) -> Option<Self> {
-        Pan::new(value)
+    fn from_f64(value: f64) -> Option<Self> {
+        f32::from_f64(value).and_then(Pan::new)
     }
 }
 
 impl NumberValue for EasingPower {
-    type Inner = f32;
-    fn to_inner(self) -> Self::Inner {
-        self.as_f32()
+    fn to_f64(self) -> f64 {
+        f64::from(self.as_f32())
     }
 
-    fn from_inner(value: Self::Inner) -> Option<Self> {
-        EasingPower::new(value)
+    fn from_f64(value: f64) -> Option<Self> {
+        f32::from_f64(value).and_then(EasingPower::new)
     }
 }
 
 impl NumberValue for Duration {
-    type Inner = f64;
-    fn to_inner(self) -> Self::Inner {
+    fn to_f64(self) -> f64 {
         self.as_secs_f64()
     }
 
-    fn from_inner(value: Self::Inner) -> Option<Self> {
+    fn from_f64(value: f64) -> Option<Self> {
         Duration::try_from_secs_f64(value).ok()
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct NumberSpec<T> {
-    pub min: Option<T>,
-    pub max: Option<T>,
-    pub step: T,
+pub struct NumberSpec {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: f64,
     pub precision: usize,
 }
 
-impl<T: From<f32>> Default for NumberSpec<T> {
+impl Default for NumberSpec {
     fn default() -> Self {
         Self {
             min: None,
             max: None,
-            step: T::from(1.0),
+            step: 1.0,
             precision: 0,
         }
     }
 }
 
-pub fn format_number<T: Display>(value: Option<T>, precision: usize) -> String {
+pub fn format_number(value: Option<f64>, precision: usize) -> String {
     value.map_or_else(String::new, |value| format!("{value:.precision$}"))
 }
 
 /// JavaScript's `parseFloat`: the longest numeric prefix, so "12abc" is 12
 /// and "abc" is not a number. (Rust's `parse` would reject the former.)
-pub fn parse_float_prefix<T: FromStr>(source: &str) -> Option<T> {
+pub fn parse_float_prefix(source: &str) -> Option<f64> {
     let source = source.trim_start();
     let bytes = source.as_bytes();
     let mut end = 0;
@@ -172,21 +151,32 @@ pub fn parse_float_prefix<T: FromStr>(source: &str) -> Option<T> {
         }
     }
 
-    source[..end].parse().ok()
+    source[..end]
+        .parse()
+        .ok()
+        .filter(|value: &f64| value.is_finite())
+}
+
+fn clamp_to(value: f64, min: Option<f64>, max: Option<f64>) -> f64 {
+    match (min, max) {
+        (_, Some(max)) if value > max => max,
+        (Some(min), _) if value < min => min,
+        _ => value,
+    }
 }
 
 /// `Number(x.toFixed(precision))`: round to the field's precision.
-fn round_to<T: Display + FromStr>(value: T, precision: usize) -> T {
+fn round_to(value: f64, precision: usize) -> f64 {
     format!("{value:.precision$}").parse().unwrap_or(value)
 }
 
 pub fn commit_number<T: NumberValue>(
     text: &str,
     current: Option<T>,
-    spec: &NumberSpec<T::Inner>,
+    spec: &NumberSpec,
 ) -> Option<T> {
     let text = text.trim();
-    if text == format_number(current.map(NumberValue::to_inner), spec.precision) {
+    if text == format_number(current.map(T::to_f64), spec.precision) {
         return None;
     }
     if text.is_empty() {
@@ -194,12 +184,8 @@ pub fn commit_number<T: NumberValue>(
     }
     let parsed = parse_float_prefix(text)?;
 
-    let value = T::from_inner(round_to(
-        match (spec.min, spec.max) {
-            (_, Some(max)) if parsed > max => max,
-            (Some(min), _) if parsed < min => min,
-            _ => parsed,
-        },
+    let value = T::from_f64(round_to(
+        clamp_to(parsed, spec.min, spec.max),
         spec.precision,
     ));
     // Typed something that lands on the current value (e.g. "5" for
@@ -211,23 +197,17 @@ pub fn commit_number<T: NumberValue>(
 /// (down) when there is no value yet, as the original does.
 pub fn step_number<T: NumberValue>(
     current: Option<T>,
-    spec: &NumberSpec<T::Inner>,
+    spec: &NumberSpec,
     direction: i8,
 ) -> Option<T> {
     if direction >= 0 {
-        let base = current.map(T::to_inner).or(spec.min).unwrap_or_default();
+        let base = current.map(T::to_f64).or(spec.min).unwrap_or(0.0);
         let next = base + spec.step;
-        let clamped = spec
-            .max
-            .map_or(next, |max| if next > max { max } else { next });
-        T::from_inner(clamped)
+        T::from_f64(spec.max.map_or(next, |max| next.min(max)))
     } else {
-        let base = current.map(T::to_inner).or(spec.max).unwrap_or_default();
+        let base = current.map(T::to_f64).or(spec.max).unwrap_or(0.0);
         let next = base - spec.step;
-        let clamped = spec
-            .min
-            .map_or(next, |min| if next < min { min } else { next });
-        T::from_inner(clamped)
+        T::from_f64(spec.min.map_or(next, |min| next.max(min)))
     }
 }
 
@@ -335,7 +315,7 @@ mod tests {
 
     use super::*;
 
-    fn spec(min: Option<f64>, max: Option<f64>, precision: usize) -> NumberSpec<f64> {
+    fn spec(min: Option<f64>, max: Option<f64>, precision: usize) -> NumberSpec {
         NumberSpec {
             min,
             max,
@@ -353,17 +333,17 @@ mod tests {
         assert_eq!(parse_float_prefix("1."), Some(1.0));
         assert_eq!(parse_float_prefix("1e2"), Some(100.0));
         assert_eq!(parse_float_prefix("1e"), Some(1.0));
-        assert_eq!(parse_float_prefix::<f64>("abc"), None);
-        assert_eq!(parse_float_prefix::<f64>("."), None);
-        assert_eq!(parse_float_prefix::<f64>("-"), None);
-        assert_eq!(parse_float_prefix::<f64>(""), None);
+        assert_eq!(parse_float_prefix("abc"), None);
+        assert_eq!(parse_float_prefix("."), None);
+        assert_eq!(parse_float_prefix("-"), None);
+        assert_eq!(parse_float_prefix(""), None);
     }
 
     #[test]
     fn a_number_is_formatted_to_its_precision() {
         assert_eq!(format_number(Some(2.5), 2), "2.50");
         assert_eq!(format_number(Some(3.0), 0), "3");
-        assert_eq!(format_number::<f64>(None, 2), "");
+        assert_eq!(format_number(None, 2), "");
     }
 
     #[test]
@@ -486,11 +466,8 @@ mod tests {
     fn a_number_the_type_cannot_hold_reverts() {
         let spec = spec(None, None, 0);
         assert_eq!(commit_number("1e999", Some(1.0), &spec), None);
-        // assert_eq!(commit_number::<f32>("1e39", Some(1.0_f32), &spec), None);
-        assert_eq!(
-            commit_number::<Duration>("1e20", Some(secs(1)), &spec),
-            None
-        );
-        assert_eq!(commit_number::<Duration>("-1", Some(secs(1)), &spec), None);
+        assert_eq!(commit_number("1e39", Some(1.0_f32), &spec), None);
+        assert_eq!(commit_number("1e20", Some(secs(1)), &spec), None);
+        assert_eq!(commit_number("-1", Some(secs(1)), &spec), None);
     }
 }

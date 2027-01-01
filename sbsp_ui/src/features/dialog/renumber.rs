@@ -21,13 +21,13 @@ const INCREMENT: FieldId = FieldId("renumber.increment");
 const PREFIX: FieldId = FieldId("renumber.prefix");
 const SUFFIX: FieldId = FieldId("renumber.suffix");
 
-const MAX_NUMBER: f32 = 10_000.0;
+const MAX_NUMBER: f64 = 10_000.0;
 
 pub fn owns(id: FieldId) -> bool {
     [START, INCREMENT, PREFIX, SUFFIX].contains(&id)
 }
 
-fn start_spec() -> NumberSpec<f32> {
+fn start_spec() -> NumberSpec {
     NumberSpec {
         min: Some(0.0),
         max: Some(MAX_NUMBER),
@@ -35,7 +35,7 @@ fn start_spec() -> NumberSpec<f32> {
     }
 }
 
-fn increment_spec() -> NumberSpec<f32> {
+fn increment_spec() -> NumberSpec {
     NumberSpec {
         min: Some(1.0),
         max: Some(MAX_NUMBER),
@@ -52,8 +52,8 @@ pub enum Message {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dialog {
-    start: f32,
-    increment: f32,
+    start: f64,
+    increment: f64,
     prefix: String,
     suffix: String,
 }
@@ -141,10 +141,10 @@ impl Dialog {
 }
 
 /// The first three numbers as they will look, then "...".
-pub fn preview(start: f32, increment: f32, prefix: &str, suffix: &str) -> String {
+pub fn preview(start: f64, increment: f64, prefix: &str, suffix: &str) -> String {
     let mut result = String::new();
     for i in 0..3 {
-        let number = start + increment * i as f32;
+        let number = start + increment * f64::from(i);
         result.push_str(&format!("{prefix}{number}{suffix}  "));
     }
     result.push_str("...");
@@ -274,7 +274,7 @@ mod tests {
 
         // Values that did not come through the fields are rejected, not
         // saturated to `usize::MAX`.
-        for (start, increment) in [(1e20, 1.0), (1.0, 1e20), (-1.0, 1.0), (f32::NAN, 1.0)] {
+        for (start, increment) in [(1e20, 1.0), (1.0, 1e20), (-1.0, 1.0), (f64::NAN, 1.0)] {
             let dialog = Dialog {
                 start,
                 increment,
@@ -322,7 +322,7 @@ mod tests {
         };
         assert_eq!(dialog.request(), None);
         let dialog = Dialog {
-            start: f32::NAN,
+            start: f64::NAN,
             ..Dialog::default()
         };
         assert_eq!(dialog.request(), None);

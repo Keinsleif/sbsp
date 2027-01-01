@@ -267,7 +267,7 @@ pub fn set_pan(cue: &Cue, pan: Pan) -> Option<Cue> {
 }
 
 /// The pan field: -1 (left) to 1 (right).
-pub const PAN_SPEC: NumberSpec<f32> = NumberSpec {
+pub const PAN_SPEC: NumberSpec = NumberSpec {
     min: Some(-1.0),
     max: Some(1.0),
     step: 1.0 / 8.0,
@@ -373,7 +373,7 @@ pub const DEFAULT_FADE: FadeParam = FadeParam {
 };
 
 /// How the intensity field behaves: at least 1, in steps of 1.
-pub const FADE_POWER: NumberSpec<f32> = NumberSpec {
+pub const FADE_POWER: NumberSpec = NumberSpec {
     min: Some(1.0),
     max: None,
     step: 1.0,
