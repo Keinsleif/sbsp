@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-#[cfg(feature = "backend")]
-use std::time::Duration;
-
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "backend")]
 use tokio::sync::{broadcast, mpsc, watch};
@@ -11,7 +8,10 @@ use tokio::sync::{broadcast, mpsc, watch};
 #[cfg(feature = "backend")]
 use crate::{
     asset_processor::{AssetProcessor, AssetProcessorHandle},
-    controller::{CueController, CueControllerHandle},
+    controller::{
+        CueController, CueControllerHandle,
+        state::{ActiveCue, SyncData},
+    },
     engine::{
         EngineEvent,
         audio_engine::{AudioCommand, AudioEngine},
@@ -88,7 +88,7 @@ pub struct BackendHandle {
     pub asset_processor_handle: AssetProcessorHandle,
     pub controller_handle: CueControllerHandle,
     pub level_meter: Option<SharedLevel>,
-    request_state_sync_tx: mpsc::Sender<()>,
+    request_state_sync_tx: Option<mpsc::Sender<()>>,
     /// The playback state, for the host's own handle to read its state
     /// with. A remote's handle has none.
     state_rx: Option<watch::Receiver<ShowState>>,
@@ -104,7 +104,9 @@ pub struct BackendHandle {
 #[cfg(feature = "backend")]
 impl BackendHandle {
     pub async fn request_state_sync(&self) {
-        if let Err(e) = self.request_state_sync_tx.send(()).await {
+        if let Some(tx) = &self.request_state_sync_tx
+            && let Err(e) = tx.send(()).await
+        {
             log::error!("Error when sending request state sync e={};", e);
         }
     }
@@ -133,6 +135,24 @@ impl BackendHandle {
             return Err(StateRequestError::NotLocal);
         };
         Ok(read_full_state(&self.model_handle, state_rx, events).await)
+    }
+
+    /// Where the active cues are, for the host's own UI, with the events to
+    /// apply before it. `None` when events were dropped.
+    pub fn read_sync(
+        &self,
+        events: &mut broadcast::Receiver<BackendEvent>,
+    ) -> Result<Option<(Vec<BackendEvent>, SyncData)>, StateRequestError> {
+        let Some(state_rx) = &self.state_rx else {
+            return Err(StateRequestError::NotLocal);
+        };
+        Ok(read_active_cues(state_rx, events).map(|(pending, cues)| {
+            let data = SyncData {
+                latency: std::time::Duration::ZERO,
+                cues,
+            };
+            (pending, data)
+        }))
     }
 
     /// Asks the host for its state again, after events were dropped on the
@@ -223,15 +243,13 @@ pub fn start_backend(
     tokio::spawn(wait_engine.run());
     tokio::spawn(asset_processor.run());
 
-    let request_state_sync_tx = handle_state_sync(state_rx.clone(), event_tx.clone());
-
     Ok((
         BackendHandle {
             model_handle,
             asset_processor_handle,
             controller_handle,
             level_meter,
-            request_state_sync_tx,
+            request_state_sync_tx: None,
             state_rx: Some(state_rx.clone()),
             request_resync_tx: None,
             level_stream_tx: None,
@@ -240,38 +258,6 @@ pub fn start_backend(
         event_tx,
         event_rx,
     ))
-}
-
-#[cfg(feature = "backend")]
-fn handle_state_sync(
-    state_rx: watch::Receiver<ShowState>,
-    event_tx: broadcast::Sender<BackendEvent>,
-) -> mpsc::Sender<()> {
-    let (sender, mut receiver) = mpsc::channel(8);
-
-    tokio::spawn(async move {
-        loop {
-            if receiver.recv().await.is_some() {
-                use crate::event::SyncData;
-
-                // The state is held while the event is sent, so that
-                // `read_playback_state` does not take the event for later
-                // than the state it reads.
-                let state = state_rx.borrow();
-                let cues = state.active_cues.values().cloned().collect();
-                if let Err(e) = event_tx.send(BackendEvent::SyncState(SyncData {
-                    latency: Duration::ZERO,
-                    cues,
-                })) {
-                    log::trace!("No UI clients are listening to playback events. e={}", e);
-                }
-            } else {
-                break;
-            }
-        }
-    });
-
-    sender
 }
 
 /// The show as it is now, for a subscriber that follows it by events.
@@ -306,6 +292,25 @@ pub(crate) async fn read_full_state(
     }
 }
 
+/// The active cues, with the events sent before they were read.
+/// `None` when events were dropped.
+#[cfg(feature = "backend")]
+pub(crate) fn read_active_cues(
+    state_rx: &watch::Receiver<ShowState>,
+    events: &mut broadcast::Receiver<BackendEvent>,
+) -> Option<(Vec<BackendEvent>, Vec<ActiveCue>)> {
+    let state = state_rx.borrow();
+    let mut pending = Vec::new();
+    for _ in 0..events.len() {
+        match events.try_recv() {
+            Ok(event) => pending.push(event),
+            Err(broadcast::error::TryRecvError::Lagged(_)) => return None,
+            Err(_) => break,
+        }
+    }
+    Some((pending, state.active_cues.values().cloned().collect()))
+}
+
 /// The playback state, with what `events` has gathered up to it dropped, as
 /// the state has it.
 ///
@@ -324,7 +329,10 @@ pub(crate) fn read_playback_state(
 
 #[cfg(all(test, feature = "backend"))]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
 
     use uuid::Uuid;
 

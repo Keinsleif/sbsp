@@ -41,12 +41,12 @@ use iced::{Alignment, Theme};
 use iced::{Element, Length, Subscription, Task, event, keyboard, mouse};
 #[cfg(feature = "host")]
 use sbsp_backend::BackendSettings;
+#[cfg(backend)]
+use sbsp_backend::controller::state::SyncData;
 use sbsp_backend::controller::{ControllerCommand, SeekByDirection};
 use sbsp_backend::manager::ModelCommand;
 #[cfg(backend)]
-use sbsp_backend::{
-    FullShowState, api::client::ClientEvent, event::BackendEvent, manager::project::ProjectStatus,
-};
+use sbsp_backend::{FullShowState, event::BackendEvent, manager::project::ProjectStatus};
 
 #[cfg(backend)]
 use crate::domain::cursor::{CueEvent, CursorMove, advance};
@@ -76,7 +76,7 @@ use crate::features::dialog::update::Stage;
 #[cfg(feature = "host")]
 use crate::host::backend::HostPort;
 #[cfg(backend)]
-use crate::port::Port;
+use crate::port::{Port, PortEvent};
 #[cfg(client)]
 use crate::remote::backend::RemotePort;
 
@@ -106,17 +106,15 @@ const METER_TICK: Duration = Duration::from_millis(33);
 /// dragged, machine asleep) does not drop the bars in a single jump.
 const METER_MAX_DT: f32 = 0.1;
 
-/// How often the backend is asked where the playing cues are while some
-/// are playing...
-#[cfg(backend)]
-const SYNC_INTERVAL_ACTIVE: Duration = Duration::from_secs(5);
-/// ...and while none are, when the answer (just the latency) is little more
-/// than a sign that the connection is alive.
-#[cfg(backend)]
-const SYNC_INTERVAL_IDLE: Duration = Duration::from_secs(10);
-
-#[cfg(backend)]
+#[cfg(client)]
 fn sync_interval(has_active_cues: bool) -> Duration {
+    /// How often the backend is asked where the playing cues are while some
+    /// are playing...
+    const SYNC_INTERVAL_ACTIVE: Duration = Duration::from_secs(5);
+    /// ...and while none are, when the answer (just the latency) is little more
+    /// than a sign that the connection is alive.
+    const SYNC_INTERVAL_IDLE: Duration = Duration::from_secs(10);
+
     if has_active_cues {
         SYNC_INTERVAL_ACTIVE
     } else {
@@ -485,10 +483,12 @@ pub enum Message {
     #[cfg(client)]
     ReconnectCancel,
     /// Time to ask the backend where the playing cues are.
-    #[cfg(backend)]
+    #[cfg(client)]
     SyncTick,
     #[cfg(backend)]
     BackendEvent(u64, BackendEvent),
+    #[cfg(backend)]
+    BackendSync(u64, SyncData),
     /// The host's state, sent after events were dropped on the way to the
     /// UI (see `ClientEvent::Snapshot`).
     #[cfg(backend)]
@@ -1033,7 +1033,7 @@ impl State {
                     Task::none()
                 }
             },
-            #[cfg(backend)]
+            #[cfg(client)]
             Message::SyncTick => {
                 // A browser tab is closed without a word, so what the next
                 // visit starts from is written down as it goes.
@@ -1043,8 +1043,8 @@ impl State {
                     self.refresh_clipboard();
                 }
                 match &self.backend {
-                    Some(backend) => {
-                        Task::perform(backend.request_state_sync(), |()| Message::Nothing)
+                    Some(Port::Remote(remote)) => {
+                        Task::perform(remote.request_state_sync(), |()| Message::Nothing)
                     }
                     None => Task::none(),
                 }
@@ -1199,7 +1199,7 @@ impl State {
             | Message::FilePicker(_)
             | Message::FileListReceived(_)
             | Message::RemoteSettingsLoaded(..) => {}
-            #[cfg(backend)]
+            #[cfg(client)]
             Message::SyncTick => {}
             Message::Toast(message) => self.toasts.update(message),
             #[cfg(target_arch = "wasm32")]
@@ -1245,6 +1245,12 @@ impl State {
             Message::BackendEvent(id, event) => {
                 if self.is_current_connection(id) {
                     self.handle_backend_event(event);
+                }
+            }
+            #[cfg(backend)]
+            Message::BackendSync(id, sync) => {
+                if self.is_current_connection(id) {
+                    self.live.apply_sync(&sync, time::stamp(Instant::now()));
                 }
             }
             #[cfg(backend)]
@@ -2156,12 +2162,18 @@ impl State {
             .replace(state.project_status.clone())
             .as_ref()
             != Some(&state.project_status);
-        if project_changed {
-            self.assets.clear();
+
+        // The settings dialog holds copies of the show's name and settings.
+        let show_changed = project_changed || {
+            let model = self.live.model();
+            model.name != state.show_model.name || model.settings != state.show_model.settings
+        };
+        if show_changed {
+            self.close_settings();
         }
+        self.assets.reset();
         self.live
             .apply_snapshot(state, time::stamp(Instant::now()), is_resync);
-        self.assets.forget_requests();
         self.assets_stale = true;
 
         let lock = self.preferences.general.lock_cursor_to_selection;
@@ -2609,6 +2621,16 @@ impl State {
             None => dialog,
         });
         self.load_hardware()
+    }
+
+    /// Closes the settings dialog and drops what is typed: both hold the
+    /// values of a show that was replaced.
+    #[cfg(backend)]
+    fn close_settings(&mut self) {
+        self.settings_dialog = None;
+        self.template_editor = editor::Editor::default();
+        self.audio_warning = false;
+        self.fields = field::Drafts::default();
     }
 
     /// The audio hardware settings as saved (the host has them).
@@ -3377,6 +3399,7 @@ impl State {
     /// goes to the first cue (a load) or nowhere (a reset).
     #[cfg(backend)]
     fn model_replaced(&mut self, cursor_to_first: bool) {
+        self.close_settings();
         self.assets.clear();
         self.assets_stale = true;
         self.ui.reset_selected();
@@ -3438,7 +3461,6 @@ impl State {
 
         match event {
             BackendEvent::CueStatus(param) => self.on_cue_status(&param),
-            BackendEvent::SyncState(_) => {}
             BackendEvent::ShowModelLoaded {
                 project_type, path, ..
             } => {
@@ -3504,8 +3526,9 @@ impl State {
             .as_ref()
             .map(|backend| {
                 backend.events().map(|(id, event)| match event {
-                    ClientEvent::Event(event) => Message::BackendEvent(id, event),
-                    ClientEvent::Snapshot(state) => Message::BackendSnapshot(id, state),
+                    PortEvent::Event(event) => Message::BackendEvent(id, event),
+                    PortEvent::SyncState(sync) => Message::BackendSync(id, sync),
+                    PortEvent::FullState(state) => Message::BackendSnapshot(id, state),
                 })
             })
             .unwrap_or(Subscription::none());
@@ -3538,14 +3561,14 @@ impl State {
         // The positions of playing cues are worked out between the
         // backend's reports; asking for one every few seconds keeps them
         // from drifting (and, for a remote, from the connection's delay).
-        #[cfg(backend)]
+        #[cfg(client)]
         let sync = if self.backend.is_some() {
             iced::time::every(sync_interval(!self.live.playback().active_cues.is_empty()))
                 .map(|_| Message::SyncTick)
         } else {
             Subscription::none()
         };
-        #[cfg(not(backend))]
+        #[cfg(not(client))]
         let sync = Subscription::none();
 
         // Once a second is enough for the header clock to never show a

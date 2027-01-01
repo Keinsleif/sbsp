@@ -17,6 +17,10 @@ mod link;
 #[path = "port/web_link.rs"]
 pub(crate) mod link;
 
+#[cfg(client)]
+use sbsp_backend::api::client::ClientEvent;
+#[cfg(backend)]
+use sbsp_backend::{FullShowState, controller::state::SyncData, event::BackendEvent};
 #[cfg(backend)]
 use std::sync::Arc;
 
@@ -68,6 +72,24 @@ impl Port {
             Port::Remote(port) => Some(port),
             #[cfg(feature = "host")]
             _ => None,
+        }
+    }
+}
+
+#[cfg(backend)]
+pub enum PortEvent {
+    Event(BackendEvent),
+    FullState(Box<FullShowState>),
+    SyncState(SyncData),
+}
+
+#[cfg(client)]
+impl PortEvent {
+    fn from_client_event(event: ClientEvent) -> Self {
+        match event {
+            ClientEvent::Event(backend_event) => Self::Event(backend_event),
+            ClientEvent::FullState(full_show_state) => Self::FullState(full_show_state),
+            ClientEvent::SyncState(sync_data) => Self::SyncState(sync_data),
         }
     }
 }

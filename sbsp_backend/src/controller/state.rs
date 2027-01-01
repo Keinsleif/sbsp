@@ -62,3 +62,11 @@ impl ShowState {
         }
     }
 }
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncData {
+    pub latency: Duration,
+    /// Every active cue as the host's state has it.
+    pub cues: Vec<ActiveCue>,
+}

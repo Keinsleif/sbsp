@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
 use super::{PlaybackState, Timestamp};
-use crate::{FullShowState, event::BackendEvent, model::ShowModel};
+use crate::{FullShowState, controller::state::SyncData, event::BackendEvent, model::ShowModel};
 
 /// The show as a client follows it: the model, and where the cues are.
 ///
@@ -41,6 +41,10 @@ impl LiveShowState {
         &mut self.playback
     }
 
+    pub fn apply_sync(&mut self, sync: &SyncData, now: Timestamp) {
+        self.playback.handle_sync_event(sync, now)
+    }
+
     /// Replaces everything with the host's state, as it was when the
     /// snapshot was made. The host's project status is not kept: a remote
     /// does not save.
@@ -59,7 +63,6 @@ impl LiveShowState {
     pub fn apply_event(&mut self, event: &BackendEvent, now: Timestamp) {
         match event {
             BackendEvent::CueStatus(param) => self.playback.handle_cue_state_event(param, now),
-            BackendEvent::SyncState(data) => self.playback.handle_sync_event(data, now),
             BackendEvent::ShowModelLoaded { model, .. }
             | BackendEvent::ShowModelReset { model } => {
                 self.model = model.clone();
@@ -87,7 +90,7 @@ mod tests {
     use super::*;
     use crate::{
         controller::state::{ActiveCue, PlaybackStatus, ShowState, StateParam},
-        event::{BackendError, CueStatusEventParam, SyncData},
+        event::{BackendError, CueStatusEventParam},
         manager::project::{ProjectStatus, ProjectType},
         model::{
             cue::{
@@ -347,11 +350,11 @@ mod tests {
             true,
         );
 
-        live.apply_event(
-            &BackendEvent::SyncState(SyncData {
+        live.apply_sync(
+            &SyncData {
                 latency: secs(0),
                 cues: vec![active(kept, 1, PlaybackStatus::Playing)],
-            }),
+            },
             Timestamp::ZERO + secs(5),
         );
 

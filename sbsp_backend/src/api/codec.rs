@@ -99,7 +99,7 @@ mod tests {
             ControllerCommand,
             state::{ActiveCue, AudioStateParam, PlaybackStatus, ShowState, StateParam},
         },
-        event::{BackendEvent, CueStatusEventParam, SyncData},
+        event::{BackendEvent, CueStatusEventParam},
         manager::{
             ModelCommand,
             project::{ProjectStatus, ProjectType},
@@ -231,10 +231,6 @@ mod tests {
             BackendEvent::CueListUpdated {
                 cue_list: cue_list(),
             },
-            BackendEvent::SyncState(SyncData {
-                latency: Duration::from_millis(40),
-                cues: vec![active_cue()],
-            }),
         ];
         for event in events {
             round_trip(&WsFeedback::Event(Box::new(event)));

@@ -13,6 +13,7 @@ mod socket;
 use crate::{
     FullShowState,
     api::{WsError, codec::CodecError},
+    controller::state::SyncData,
     event::BackendEvent,
 };
 
@@ -23,7 +24,8 @@ use crate::{
 #[derive(Debug, Clone)]
 pub enum ClientEvent {
     Event(BackendEvent),
-    Snapshot(Box<FullShowState>),
+    FullState(Box<FullShowState>),
+    SyncState(SyncData),
 }
 
 #[derive(Debug, thiserror::Error)]

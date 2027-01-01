@@ -36,8 +36,8 @@ use crate::{
         is_compatible,
     },
     asset_processor::AssetProcessorCommand,
-    controller::state::ShowState,
-    event::{BackendEvent, SyncData},
+    controller::state::{ShowState, SyncData},
+    event::BackendEvent,
     manager::{
         ModelCommand,
         project::{ProjectStatus, ProjectType},
@@ -622,10 +622,23 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                                     level_silent = false;
                                 }
                                 WsCommand::RequestSyncState => {
-                                    let cues = state_rx.borrow().active_cues.values().cloned().collect();
-
-                                    let ws_message = WsFeedback::Event(Box::new(BackendEvent::SyncState(SyncData { latency, cues})));
-                                    if send_feedback(&mut socket, format, &ws_message).await.is_err() {
+                                    let Some((pending, cues)) = crate::read_active_cues(&state_rx, &mut event_rx) else {
+                                        log::warn!("Event serving receiver lagged; closing the connection.");
+                                        break;
+                                    };
+                                    // What was sent before the state was read goes first.
+                                    let messages = pending
+                                        .into_iter()
+                                        .map(|event| WsFeedback::Event(Box::new(event)))
+                                        .chain([WsFeedback::SyncState(SyncData { latency, cues })]);
+                                    let mut sent = true;
+                                    for message in messages {
+                                        if send_feedback(&mut socket, format, &message).await.is_err() {
+                                            sent = false;
+                                            break;
+                                        }
+                                    }
+                                    if !sent {
                                         log::info!("WebSocket client disconnected (send error).");
                                         break;
                                     }
@@ -705,7 +718,11 @@ async fn handle_socket(mut socket: WebSocket, state: ApiState, ip: String) {
                         && let Ok(start) = Duration::try_from_secs_f64(f64::from_le_bytes(time_bytes)) {
                             let now = base_time.elapsed();
                             let current_latency = now - start;
-                            latency = (current_latency.mul_f64(SMOOTH_FACTOR)) + (latency.mul_f64(1.0 - SMOOTH_FACTOR));
+                            latency = if latency.is_zero() {
+                                current_latency
+                            } else {
+                                (current_latency.mul_f64(SMOOTH_FACTOR)) + (latency.mul_f64(1.0 - SMOOTH_FACTOR))
+                            };
                         }
                     }
                     Message::Close(_) => {
