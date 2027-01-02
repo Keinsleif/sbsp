@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
 
       - uses: cargo-bins/cargo-binstall@main
-      - uses: jdx/mise-action@v4
+      - uses: jdx/mise-action@v5
         with:
           install_args: rust cargo:cargo-about
 
