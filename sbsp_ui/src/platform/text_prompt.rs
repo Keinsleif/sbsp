@@ -53,11 +53,14 @@ mod js {
         /// Defined by the script of `index.html`.
         #[wasm_bindgen(js_namespace = window, js_name = sbspTextPrompt)]
         pub fn sbsp_text_prompt(options: &JsValue) -> js_sys::Promise;
+
+        #[wasm_bindgen(js_namespace = window, js_name = sbspTextPromptCancel)]
+        pub fn sbsp_text_prompt_cancel();
     }
 }
 
 /// Asks for a text: `Some` with what was entered, `None` when it was
-/// cancelled (or the question was replaced by a newer one).
+/// cancelled (by the user or [`cancel`], or replaced by a newer question).
 #[cfg(target_arch = "wasm32")]
 pub async fn open(spec: Spec) -> Option<String> {
     use js::sbsp_text_prompt;
@@ -84,6 +87,15 @@ pub async fn open(spec: Spec) -> Option<String> {
 pub async fn open(_spec: Spec) -> Option<String> {
     None
 }
+
+/// Cancels the question being asked, if there is one.
+#[cfg(target_arch = "wasm32")]
+pub fn cancel() {
+    js::sbsp_text_prompt_cancel();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn cancel() {}
 
 #[cfg(test)]
 mod tests {

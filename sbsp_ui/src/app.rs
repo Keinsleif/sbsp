@@ -1523,7 +1523,7 @@ impl State {
             return if is("Enter") {
                 self.run_renumber()
             } else if is("Escape") {
-                self.renumber_open = false;
+                self.close_renumber();
                 Task::none()
             } else {
                 Task::none()
@@ -1692,7 +1692,7 @@ impl State {
         let submits_renumber = self.renumber_open
             && matches!(&message, field::Message::Submit(id) if renumber::owns(*id));
         if self.renumber_open && message == field::Message::Escape {
-            self.renumber_open = false;
+            self.close_renumber();
         }
 
         if self.settings_dialog.is_some() && message == field::Message::Escape {
@@ -2172,7 +2172,7 @@ impl State {
             self.close_settings();
         }
         self.pending_remove = None;
-        self.renumber_open = false;
+        self.close_renumber();
         self.assets.reset();
         self.live
             .apply_snapshot(state, time::stamp(Instant::now()), is_resync);
@@ -2211,7 +2211,9 @@ impl State {
         self.template_editor = editor::Editor::default();
         self.hardware = None;
         self.audio_warning = false;
-        self.renumber_open = false;
+        self.close_renumber();
+        // Any prompt is about the host, an editor field's too.
+        platform::text_prompt::cancel();
         self.fields = field::Drafts::default();
         self.mobile_seek = None;
         if !std::mem::take(&mut self.disconnecting) {
@@ -2539,7 +2541,7 @@ impl State {
             renumber::Message::Field(message) => self.handle_field(message),
             renumber::Message::Run => self.run_renumber(),
             renumber::Message::Cancel => {
-                self.renumber_open = false;
+                self.close_renumber();
                 Task::none()
             }
         }
@@ -2629,7 +2631,9 @@ impl State {
     /// values of a show that was replaced.
     #[cfg(backend)]
     fn close_settings(&mut self) {
-        self.settings_dialog = None;
+        if self.settings_dialog.take().is_some() {
+            platform::text_prompt::cancel();
+        }
         self.template_editor = editor::Editor::default();
         self.audio_warning = false;
         self.fields = field::Drafts::default();
@@ -2753,6 +2757,16 @@ impl State {
         }
     }
 
+    /// Closes the renumber dialog, with its drafts and its text prompt.
+    fn close_renumber(&mut self) {
+        if std::mem::take(&mut self.renumber_open) {
+            platform::text_prompt::cancel();
+        }
+        for id in renumber::FIELDS {
+            self.fields.discard(id);
+        }
+    }
+
     /// The dialog's Run: renumbers the selected cues in list order and
     /// closes. Values that cannot be used leave the dialog open.
     fn run_renumber(&mut self) -> Task<Message> {
@@ -2767,7 +2781,7 @@ impl State {
         let Some(request) = self.renumber.request() else {
             return Task::none();
         };
-        self.renumber_open = false;
+        self.close_renumber();
         if self.ui.mode != Mode::Edit {
             return Task::none();
         }
@@ -3402,7 +3416,7 @@ impl State {
     #[cfg(backend)]
     fn model_replaced(&mut self, cursor_to_first: bool) {
         self.pending_remove = None;
-        self.renumber_open = false;
+        self.close_renumber();
         self.close_settings();
         self.assets.clear();
         self.assets_stale = true;

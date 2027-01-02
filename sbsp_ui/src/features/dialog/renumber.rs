@@ -20,11 +20,12 @@ const START: FieldId = FieldId("renumber.start");
 const INCREMENT: FieldId = FieldId("renumber.increment");
 const PREFIX: FieldId = FieldId("renumber.prefix");
 const SUFFIX: FieldId = FieldId("renumber.suffix");
+pub const FIELDS: [FieldId; 4] = [START, INCREMENT, PREFIX, SUFFIX];
 
 const MAX_NUMBER: f64 = 10_000.0;
 
 pub fn owns(id: FieldId) -> bool {
-    [START, INCREMENT, PREFIX, SUFFIX].contains(&id)
+    FIELDS.contains(&id)
 }
 
 fn start_spec() -> NumberSpec {

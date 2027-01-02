@@ -1021,6 +1021,75 @@ fn running_takes_in_the_field_still_being_edited() {
 
 #[test]
 #[serial]
+fn cancelling_and_escape_drop_the_renumber_drafts() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+    let id = field::FieldId("renumber.start");
+    let closes = [
+        Message::Renumber(renumber::Message::Cancel),
+        press(
+            keyboard::Key::Named(keyboard::key::Named::Escape),
+            keyboard::Modifiers::default(),
+        ),
+    ];
+
+    for close in closes {
+        let _ = state.update(ctrl_r());
+        let _ = state.update(Message::Field(field::Message::Input(id, "7".to_owned())));
+        let _ = state.update(close);
+
+        assert!(!state.renumber_open);
+        assert!(!state.fields.is_editing(id));
+    }
+}
+
+/// The host's state with the show the app already has.
+#[cfg(backend)]
+fn same_show_snapshot(state: &mut State) -> FullShowState {
+    let snapshot = FullShowState {
+        show_model: state.live.model().clone(),
+        ..FullShowState::empty()
+    };
+    state.project_status = Some(snapshot.project_status.clone());
+    snapshot
+}
+
+#[cfg(backend)]
+#[test]
+#[serial]
+fn a_snapshot_of_the_same_show_drops_the_renumber_drafts() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+    let id = field::FieldId("renumber.start");
+    let _ = state.update(ctrl_r());
+    let _ = state.update(Message::Field(field::Message::Input(id, "7".to_owned())));
+
+    let snapshot = same_show_snapshot(&mut state);
+    state.apply_snapshot(snapshot, true);
+
+    assert!(!state.renumber_open);
+    assert!(!state.fields.is_editing(id));
+}
+
+#[cfg(backend)]
+#[test]
+#[serial]
+fn a_snapshot_of_the_same_show_keeps_the_editor_draft() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+    let id = field::FieldId("editor.number");
+    let _ = state.update(Message::Editor(editor::Message::Field(
+        field::Message::Input(id, "9".to_owned()),
+    )));
+
+    let snapshot = same_show_snapshot(&mut state);
+    state.apply_snapshot(snapshot, true);
+
+    assert!(state.fields.is_editing(id));
+}
+
+#[test]
+#[serial]
 fn the_renumber_dialog_renders_only_when_open() {
     let (mut state, ids) = editing_state();
     state.ui.set_selected(ids[0], false);
