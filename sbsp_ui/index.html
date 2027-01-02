@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
     <title>SBSP</title>
     <link data-trunk rel="icon" type="image/svg+xml" href="assets/icons/remote/icon.svg" />
-    <link data-trunk rel="rust" data-bin="sbsp_web" data-cargo-no-default-features data-cargo-features="web" data-wasm-opt="z" data-wasm-opt-params="--all-features" />
+    <link data-trunk rel="rust" data-bin="sbsp_web" data-cargo-features="web" data-cargo-profile-release="release-wasm" data-wasm-opt="z" data-wasm-opt-params="--all-features" />
     <link data-trunk rel="copy-dir" href="../target/web/fonts" />
     <style>
       html,
@@ -89,7 +89,8 @@
       // cancel })` asks for a text and returns a Promise of it: the string
       // when OK or Enter (single line) ends it, null when it is cancelled
       // (the button, Escape, the back button of Android) or replaced by a
-      // newer call. Called from `src/platform/text_prompt.rs`.
+      // newer call. `window.sbspTextPromptCancel()` cancels the pending one.
+      // Both are called from `src/platform/text_prompt.rs`.
       (() => {
         const $ = (id) => document.getElementById(id);
         const dialog = $("sbsp-prompt");
@@ -132,6 +133,8 @@
             finish(input.value);
           }
         });
+
+        window.sbspTextPromptCancel = () => finish(null);
 
         window.sbspTextPrompt = (options) =>
           new Promise((resolve) => {

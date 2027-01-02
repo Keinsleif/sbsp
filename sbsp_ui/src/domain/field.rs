@@ -1,31 +1,88 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-//! What committing a text field means, ported from the `save()` functions
-//! of `NumberInput.vue`, `TimeInput.vue` and `VolumeInput.vue`.
+//! What committing a text field means.
 //!
 //! A field edits a string; when the edit is finished (Enter, focus lost)
 //! the string is turned back into a value here. Every function is pure:
 //! it gets the text and the current value and says what should happen, so
 //! the widgets stay dumb and the rules are testable without a window.
 
-use sbsp_backend::model::cue::audio::Decibels;
+use std::time::Duration;
+
+use sbsp_backend::model::units::{Decibels, EasingPower, Pan};
 
 use super::time::{format_seconds, parse_seconds};
 
-/// What committing a field does to its value.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Commit<T> {
-    /// Nothing changed (or the text was not usable): show the current
-    /// value again.
-    Unchanged,
-    /// The field was cleared, which is allowed to mean "no value".
-    Null,
-    Value(T),
-}
-
 // ---------------------------------------------------------------------
 // Numbers
+/// A value a number field edits.
+pub trait NumberValue: Copy + PartialEq {
+    fn to_f64(self) -> f64;
+    /// `None` if the type cannot hold `value`.
+    fn from_f64(value: f64) -> Option<Self>;
+}
+
+impl NumberValue for f64 {
+    fn to_f64(self) -> f64 {
+        self
+    }
+
+    fn from_f64(value: f64) -> Option<Self> {
+        value.is_finite().then_some(value)
+    }
+}
+
+impl NumberValue for f32 {
+    fn to_f64(self) -> f64 {
+        f64::from(self)
+    }
+
+    fn from_f64(value: f64) -> Option<Self> {
+        let value = value as f32;
+        value.is_finite().then_some(value)
+    }
+}
+
+impl NumberValue for Decibels {
+    fn to_f64(self) -> f64 {
+        f64::from(self.as_db_f32())
+    }
+
+    fn from_f64(value: f64) -> Option<Self> {
+        f32::from_f64(value).and_then(Decibels::new)
+    }
+}
+
+impl NumberValue for Pan {
+    fn to_f64(self) -> f64 {
+        f64::from(self.as_f32())
+    }
+
+    fn from_f64(value: f64) -> Option<Self> {
+        f32::from_f64(value).and_then(Pan::new)
+    }
+}
+
+impl NumberValue for EasingPower {
+    fn to_f64(self) -> f64 {
+        f64::from(self.as_f32())
+    }
+
+    fn from_f64(value: f64) -> Option<Self> {
+        f32::from_f64(value).and_then(EasingPower::new)
+    }
+}
+
+impl NumberValue for Duration {
+    fn to_f64(self) -> f64 {
+        self.as_secs_f64()
+    }
+
+    fn from_f64(value: f64) -> Option<Self> {
+        Duration::try_from_secs_f64(value).ok()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NumberSpec {
@@ -33,8 +90,6 @@ pub struct NumberSpec {
     pub max: Option<f64>,
     pub step: f64,
     pub precision: usize,
-    /// Whether an empty field means `None` rather than being rejected.
-    pub accept_null: bool,
 }
 
 impl Default for NumberSpec {
@@ -44,7 +99,6 @@ impl Default for NumberSpec {
             max: None,
             step: 1.0,
             precision: 0,
-            accept_null: false,
         }
     }
 }
@@ -97,7 +151,10 @@ pub fn parse_float_prefix(source: &str) -> Option<f64> {
         }
     }
 
-    source[..end].parse().ok()
+    source[..end]
+        .parse()
+        .ok()
+        .filter(|value: &f64| value.is_finite())
 }
 
 fn clamp_to(value: f64, min: Option<f64>, max: Option<f64>) -> f64 {
@@ -113,43 +170,44 @@ fn round_to(value: f64, precision: usize) -> f64 {
     format!("{value:.precision$}").parse().unwrap_or(value)
 }
 
-pub fn commit_number(text: &str, current: Option<f64>, spec: &NumberSpec) -> Commit<f64> {
+pub fn commit_number<T: NumberValue>(
+    text: &str,
+    current: Option<T>,
+    spec: &NumberSpec,
+) -> Option<T> {
     let text = text.trim();
-    if text == format_number(current, spec.precision) {
-        return Commit::Unchanged;
+    if text == format_number(current.map(T::to_f64), spec.precision) {
+        return None;
     }
     if text.is_empty() {
-        return if spec.accept_null {
-            Commit::Null
-        } else {
-            Commit::Unchanged
-        };
+        return None;
     }
-    let Some(parsed) = parse_float_prefix(text) else {
-        return Commit::Unchanged;
-    };
+    let parsed = parse_float_prefix(text)?;
 
-    let value = round_to(clamp_to(parsed, spec.min, spec.max), spec.precision);
-    if Some(value) == current {
-        // Typed something that lands on the current value (e.g. "5" for
-        // "5.00"); only the display needs refreshing.
-        Commit::Unchanged
-    } else {
-        Commit::Value(value)
-    }
+    let value = T::from_f64(round_to(
+        clamp_to(parsed, spec.min, spec.max),
+        spec.precision,
+    ));
+    // Typed something that lands on the current value (e.g. "5" for
+    // "5.00"); only the display needs refreshing.
+    if value == current { None } else { value }
 }
 
 /// The +/- buttons. Starts from the lower bound (up) or upper bound
 /// (down) when there is no value yet, as the original does.
-pub fn step_number(current: Option<f64>, spec: &NumberSpec, direction: i8) -> f64 {
+pub fn step_number<T: NumberValue>(
+    current: Option<T>,
+    spec: &NumberSpec,
+    direction: i8,
+) -> Option<T> {
     if direction >= 0 {
-        let base = current.or(spec.min).unwrap_or(0.0);
+        let base = current.map(T::to_f64).or(spec.min).unwrap_or(0.0);
         let next = base + spec.step;
-        spec.max.map_or(next, |max| next.min(max))
+        T::from_f64(spec.max.map_or(next, |max| next.min(max)))
     } else {
-        let base = current.or(spec.max).unwrap_or(0.0);
+        let base = current.map(T::to_f64).or(spec.max).unwrap_or(0.0);
         let next = base - spec.step;
-        spec.min.map_or(next, |min| next.max(min))
+        T::from_f64(spec.min.map_or(next, |min| next.max(min)))
     }
 }
 
@@ -158,49 +216,63 @@ pub fn step_number(current: Option<f64>, spec: &NumberSpec, direction: i8) -> f6
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimeSpec {
-    pub accept_minus: bool,
     /// The field shows `value * multiply` (e.g. a duration stored in
     /// seconds but edited in some other unit).
     pub multiply: f64,
-    pub min: Option<f64>,
-    pub max: Option<f64>,
+    pub min: Option<Duration>,
+    pub max: Option<Duration>,
     /// What an emptied field becomes.
-    pub default: f64,
+    pub default: Duration,
 }
 
 impl Default for TimeSpec {
     fn default() -> Self {
         Self {
-            accept_minus: false,
             multiply: 1.0,
             min: None,
             max: None,
-            default: 0.0,
+            default: Duration::ZERO,
         }
     }
 }
 
-pub fn format_time(value: Option<f64>, spec: &TimeSpec) -> String {
-    format_seconds(value.map(|value| value * spec.multiply))
+pub fn format_time(mut value: Option<Duration>, spec: &TimeSpec) -> String {
+    if spec.multiply != 1.0 {
+        value = value.and_then(|value| {
+            Duration::try_from_secs_f64(value.as_secs_f64() * spec.multiply).ok()
+        });
+    }
+    format_seconds(value)
 }
 
-pub fn commit_time(text: &str, current: Option<f64>, spec: &TimeSpec) -> Commit<f64> {
+pub fn commit_time(text: &str, current: Option<Duration>, spec: &TimeSpec) -> Option<Duration> {
     let text = text.trim();
     if text == format_time(current, spec) {
-        return Commit::Unchanged;
+        return None;
     }
 
-    let value = if text.is_empty() {
+    let mut value = if text.is_empty() {
         spec.default
     } else {
-        parse_seconds(text, spec.accept_minus) / spec.multiply
+        parse_seconds(text)
     };
-    let value = clamp_to(value, spec.min, spec.max);
+    if spec.multiply != 1.0 {
+        if let Ok(time) = Duration::try_from_secs_f64(value.as_secs_f64() / spec.multiply) {
+            value = time;
+        } else {
+            return None;
+        }
+    }
+    let value = match (spec.min, spec.max) {
+        (_, Some(max)) if value > max => max,
+        (Some(min), _) if value < min => min,
+        _ => value,
+    };
 
     if Some(value) == current {
-        Commit::Unchanged
+        None
     } else {
-        Commit::Value(value)
+        Some(value)
     }
 }
 
@@ -208,7 +280,7 @@ pub fn commit_time(text: &str, current: Option<f64>, spec: &TimeSpec) -> Commit<
 // Volume
 
 /// Where "silence" starts: at or below this the field shows `-∞`.
-pub const VOLUME_FLOOR_DB: Decibels = Decibels(-60.0);
+pub const VOLUME_FLOOR_DB: Decibels = Decibels::MUTE;
 
 pub fn format_volume(decibels: Decibels) -> String {
     if decibels <= VOLUME_FLOOR_DB {
@@ -220,30 +292,26 @@ pub fn format_volume(decibels: Decibels) -> String {
 
 /// An empty field is 0 dB (JavaScript's `Number("")`); text that is not a
 /// number, including the `-∞` the field itself shows, reverts.
-pub fn commit_volume(text: &str, current: Decibels) -> Commit<Decibels> {
+pub fn commit_volume(text: &str, current: Decibels) -> Option<Decibels> {
     let text = text.trim();
     if text == format_volume(current) {
-        return Commit::Unchanged;
+        return None;
     }
     let value = if text.is_empty() {
-        Decibels(0.0)
+        Decibels::IDENTITY
     } else {
         match text.parse::<f32>() {
-            Ok(value) if value.is_finite() => Decibels(value),
-            _ => return Commit::Unchanged,
+            Ok(value) => Decibels::new(value)?,
+            _ => return None,
         }
     };
 
-    if value == current {
-        Commit::Unchanged
-    } else {
-        Commit::Value(value)
-    }
+    if value == current { None } else { Some(value) }
 }
 
 #[cfg(test)]
 mod tests {
-    use sbsp_backend::model::cue::audio::Decibels;
+    use sbsp_backend::model::units::Decibels;
 
     use super::*;
 
@@ -281,42 +349,37 @@ mod tests {
     #[test]
     fn committing_the_shown_text_changes_nothing() {
         let spec = spec(None, None, 2);
-        assert_eq!(commit_number("2.50", Some(2.5), &spec), Commit::Unchanged);
-        assert_eq!(
-            commit_number("  2.50 ", Some(2.5), &spec),
-            Commit::Unchanged
-        );
+        assert_eq!(commit_number("2.50", Some(2.5), &spec), None);
+        assert_eq!(commit_number("  2.50 ", Some(2.5), &spec), None,);
     }
 
     #[test]
     fn a_new_number_is_clamped_and_rounded() {
         let spec = spec(Some(0.0), Some(10.0), 1);
-        assert_eq!(commit_number("4.26", Some(1.0), &spec), Commit::Value(4.3));
-        assert_eq!(commit_number("99", Some(1.0), &spec), Commit::Value(10.0));
-        assert_eq!(commit_number("-5", Some(1.0), &spec), Commit::Value(0.0));
+        assert_eq!(commit_number("4.26", Some(1.0), &spec), Some(4.3));
+        assert_eq!(commit_number("99", Some(1.0), &spec), Some(10.0));
+        assert_eq!(commit_number("-5", Some(1.0), &spec), Some(0.0));
     }
 
     #[test]
     fn a_number_that_rounds_to_the_current_value_is_unchanged() {
         let spec = spec(None, None, 0);
-        assert_eq!(commit_number("5.2", Some(5.0), &spec), Commit::Unchanged);
+        assert_eq!(commit_number("5.2", Some(5.0), &spec), None);
     }
 
     #[test]
     fn unparsable_text_reverts() {
         let spec = spec(None, None, 0);
-        assert_eq!(commit_number("abc", Some(5.0), &spec), Commit::Unchanged);
+        assert_eq!(commit_number("abc", Some(5.0), &spec), None);
     }
 
     #[test]
     fn an_empty_number_is_null_only_when_allowed() {
-        let mut spec = spec(None, None, 0);
-        assert_eq!(commit_number("", Some(5.0), &spec), Commit::Unchanged);
+        let spec = spec(None, None, 0);
+        assert_eq!(commit_number("", Some(5.0), &spec), None);
 
-        spec.accept_null = true;
-        assert_eq!(commit_number("", Some(5.0), &spec), Commit::Null);
         // Already empty: nothing to do.
-        assert_eq!(commit_number("", None, &spec), Commit::Unchanged);
+        assert_eq!(commit_number::<f64>("", None, &spec), None);
     }
 
     #[test]
@@ -327,53 +390,39 @@ mod tests {
             step: 0.25,
             ..NumberSpec::default()
         };
-        assert_eq!(step_number(Some(0.5), &spec, 1), 0.75);
-        assert_eq!(step_number(Some(0.9), &spec, 1), 1.0);
-        assert_eq!(step_number(Some(0.1), &spec, -1), 0.0);
+        assert_eq!(step_number(Some(0.5), &spec, 1), Some(0.75));
+        assert_eq!(step_number(Some(0.9), &spec, 1), Some(1.0));
+        assert_eq!(step_number(Some(0.1), &spec, -1), Some(0.0));
         // No value yet: up starts from min, down from max.
-        assert_eq!(step_number(None, &spec, 1), 0.25);
-        assert_eq!(step_number(None, &spec, -1), 0.75);
+        assert_eq!(step_number(None, &spec, 1), Some(0.25));
+        assert_eq!(step_number(None, &spec, -1), Some(0.75));
+    }
+
+    const fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
     }
 
     #[test]
     fn a_time_is_parsed_clamped_and_compared() {
         let spec = TimeSpec {
-            max: Some(100.0),
+            max: Some(secs(100)),
             ..TimeSpec::default()
         };
         assert_eq!(
-            commit_time("01:30.00", Some(0.0), &spec),
-            Commit::Value(90.0)
+            commit_time("01:30.00", Some(secs(0)), &spec),
+            Some(secs(90))
         );
-        assert_eq!(commit_time("10:00", Some(0.0), &spec), Commit::Value(100.0));
-        assert_eq!(commit_time("00:00.00", Some(0.0), &spec), Commit::Unchanged);
+        assert_eq!(commit_time("10:00", Some(secs(0)), &spec), Some(secs(100)));
+        assert_eq!(commit_time("00:00.00", Some(secs(0)), &spec), None);
     }
 
     #[test]
     fn an_empty_time_becomes_the_default() {
         let spec = TimeSpec {
-            default: 5.0,
+            default: secs(5),
             ..TimeSpec::default()
         };
-        assert_eq!(commit_time("", Some(1.0), &spec), Commit::Value(5.0));
-    }
-
-    #[test]
-    fn a_negative_time_needs_accept_minus() {
-        let plain = TimeSpec::default();
-        assert_eq!(
-            commit_time("-00:10.00", Some(3.0), &plain),
-            Commit::Value(0.0)
-        );
-
-        let signed = TimeSpec {
-            accept_minus: true,
-            ..TimeSpec::default()
-        };
-        assert_eq!(
-            commit_time("-00:10.00", Some(3.0), &signed),
-            Commit::Value(-10.0)
-        );
+        assert_eq!(commit_time("", Some(secs(1)), &spec), Some(secs(5)));
     }
 
     #[test]
@@ -383,33 +432,42 @@ mod tests {
             ..TimeSpec::default()
         };
         // Shown value is value * 2.
-        assert_eq!(format_time(Some(30.0), &spec), "01:00.00");
+        assert_eq!(format_time(Some(secs(30)), &spec), "01:00.00");
         assert_eq!(
-            commit_time("02:00.00", Some(30.0), &spec),
-            Commit::Value(60.0)
+            commit_time("02:00.00", Some(secs(30)), &spec),
+            Some(secs(60))
         );
     }
 
     #[test]
     fn the_volume_floor_shows_as_minus_infinity() {
-        assert_eq!(format_volume(Decibels(-60.0)), "-∞");
-        assert_eq!(format_volume(Decibels(-75.0)), "-∞");
-        assert_eq!(format_volume(Decibels(-12.346)), "-12.35");
-        assert_eq!(format_volume(Decibels(0.0)), "0.00");
+        assert_eq!(format_volume(Decibels::new(-60.0).unwrap()), "-∞");
+        assert_eq!(format_volume(Decibels::new(-75.0).unwrap()), "-∞");
+        assert_eq!(format_volume(Decibels::new(-12.346).unwrap()), "-12.35");
+        assert_eq!(format_volume(Decibels::new(0.0).unwrap()), "0.00");
     }
 
     #[test]
     fn a_volume_commits_numbers_and_reverts_text() {
         assert_eq!(
-            commit_volume("-6", Decibels(0.0)),
-            Commit::Value(Decibels(-6.0))
+            commit_volume("-6", Decibels::IDENTITY),
+            Some(Decibels::new(-6.0).unwrap())
         );
-        assert_eq!(commit_volume("0.00", Decibels(0.0)), Commit::Unchanged);
-        assert_eq!(commit_volume("-∞", Decibels(-60.0)), Commit::Unchanged);
-        assert_eq!(commit_volume("loud", Decibels(0.0)), Commit::Unchanged);
+        assert_eq!(commit_volume("0.00", Decibels::IDENTITY), None);
+        assert_eq!(commit_volume("-∞", Decibels::MUTE), None);
+        assert_eq!(commit_volume("loud", Decibels::IDENTITY), None);
         assert_eq!(
-            commit_volume("", Decibels(-6.0)),
-            Commit::Value(Decibels(0.0))
+            commit_volume("", Decibels::new(-6.0).unwrap()),
+            Some(Decibels::IDENTITY)
         );
+    }
+
+    #[test]
+    fn a_number_the_type_cannot_hold_reverts() {
+        let spec = spec(None, None, 0);
+        assert_eq!(commit_number("1e999", Some(1.0), &spec), None);
+        assert_eq!(commit_number("1e39", Some(1.0_f32), &spec), None);
+        assert_eq!(commit_number("1e20", Some(secs(1)), &spec), None);
+        assert_eq!(commit_number("-1", Some(secs(1)), &spec), None);
     }
 }

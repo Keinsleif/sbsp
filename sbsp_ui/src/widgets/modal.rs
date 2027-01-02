@@ -73,15 +73,15 @@ pub fn over_blocking<'a, Message: Clone + 'a>(
 }
 
 /// What lies under a modal: drawn and laid out as usual, but it does not
-/// get keyboard or input-method events.
+/// get keyboard, input-method or touch events.
 ///
-/// `opaque` keeps the pointer out, but a `stack` hands every event an upper
-/// layer did not capture on to the layers below, so a text field of the base
-/// that still has the focus would take what is typed into the dialog. The
-/// events are not captured here (that would hide them from the app's own
-/// key handling, which closes a dialog on Escape): the base just does not
-/// see them. Other events (redraws, resizes) pass, so the base keeps
-/// animating.
+/// `opaque` only keeps mouse presses out, and a `stack` hands every event an
+/// upper layer did not capture on to the layers below, so a text field of
+/// the base would take what is typed into the dialog, or a tap beside the
+/// card. The events are not captured here (that would hide them from the
+/// app's own key handling, which closes a dialog on Escape): the base just
+/// does not see them. Other events (redraws, resizes) pass, so the base
+/// keeps animating.
 fn inert<'a, Message: 'a>(content: Element<'a, Message>) -> Element<'a, Message> {
     Element::new(Inert { content })
 }
@@ -147,7 +147,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Inert<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if matches!(event, Event::Keyboard(_) | Event::InputMethod(_)) {
+        if matches!(
+            event,
+            Event::Keyboard(_) | Event::InputMethod(_) | Event::Touch(_)
+        ) {
             return;
         }
         self.content.as_widget_mut().update(

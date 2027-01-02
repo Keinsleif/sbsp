@@ -5,16 +5,19 @@ pub mod audio;
 pub mod group;
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 pub use uuid::Uuid;
 
 use crate::model::{
     cue::{
-        audio::{AudioCueParam, Decibels, FadeParam},
+        audio::{AudioCueParam, FadeParam},
         group::GroupCueParamBase,
     },
+    de_compat::de_duration_or_f64_secs,
     settings::CursorAdvanceTrigger,
+    units::Decibels,
 };
 
 #[derive(Serialize, Deserialize, PartialEq, Debug, Clone, Default)]
@@ -36,8 +39,8 @@ pub struct Cue {
     pub notes: String,
     #[serde(default)]
     pub color: CueColor,
-    #[serde(default)]
-    pub pre_wait: f64,
+    #[serde(default, deserialize_with = "de_duration_or_f64_secs")]
+    pub pre_wait: Duration,
     #[serde(default)]
     pub chain: CueChain,
     #[serde(default)]
@@ -114,7 +117,8 @@ pub enum CueParam {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitCueParam {
-    pub duration: f64,
+    #[serde(deserialize_with = "de_duration_or_f64_secs")]
+    pub duration: Duration,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

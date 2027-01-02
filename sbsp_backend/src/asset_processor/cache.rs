@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::data::AssetData;
 
-const ASSET_CACHE_VERSION: usize = 1;
+const ASSET_CACHE_VERSION: usize = 2;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct CacheEntry {

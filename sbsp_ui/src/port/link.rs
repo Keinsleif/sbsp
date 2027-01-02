@@ -7,26 +7,62 @@
 //! UI sends playback commands and model edits and listens to events through
 //! this, whichever side it runs on.
 
-use sbsp_backend::{
-    BackendHandle, FullShowState, controller::ControllerCommand, event::BackendEvent,
-    manager::ModelCommand,
-};
+use std::sync::{Arc, Mutex};
+
+#[cfg(client)]
+use sbsp_backend::api::client::ClientEvent;
+#[cfg(feature = "host")]
+use sbsp_backend::event::BackendEvent;
+use sbsp_backend::{BackendHandle, controller::ControllerCommand, manager::ModelCommand};
 use tokio::sync::broadcast;
 
-#[derive(Clone)]
+use super::PortEvent;
+
+#[cfg(feature = "host")]
+use tokio::time::{Instant, timeout_at};
+
+/// How often the host's positions are corrected.
+#[cfg(feature = "host")]
+const HOST_SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The show as it is now, in place of events that were dropped.
+#[cfg(feature = "host")]
+async fn full_state(
+    handle: &BackendHandle,
+    events: &mut broadcast::Receiver<BackendEvent>,
+) -> Option<PortEvent> {
+    match handle.get_full_state(events).await {
+        Ok(state) => Some(PortEvent::FullState(Box::new(state))),
+        Err(e) => {
+            log::warn!("Could not read the show after lag: {e}");
+            None
+        }
+    }
+}
+
+/// Where a link's events come from. The host's are the backend's own; a
+/// remote's are what the connection passes on, which include the snapshots
+/// it asked the host for.
+pub enum EventSource {
+    #[cfg(feature = "host")]
+    Host(broadcast::Receiver<BackendEvent>),
+    #[cfg(client)]
+    Remote(broadcast::Receiver<ClientEvent>),
+}
+
 pub struct Link {
     handle: BackendHandle,
-    event_tx: broadcast::Sender<BackendEvent>,
+    event_rx_slot: Arc<Mutex<Option<EventSource>>>,
     /// Which connection this is (0 for the host's one backend). A remote
     /// connects more than once; the event subscription is keyed on this.
     id: u64,
 }
 
 impl Link {
-    pub fn new(handle: BackendHandle, event_tx: broadcast::Sender<BackendEvent>, id: u64) -> Self {
+    pub fn new(handle: BackendHandle, events: EventSource, id: u64) -> Self {
         Self {
             handle,
-            event_tx,
+            event_rx_slot: Arc::new(Mutex::new(Some(events))),
             id,
         }
     }
@@ -34,14 +70,6 @@ impl Link {
     /// Which connection this is (see `new`).
     pub fn id(&self) -> u64 {
         self.id
-    }
-
-    pub fn event_tx(&self) -> broadcast::Sender<BackendEvent> {
-        self.event_tx.clone()
-    }
-
-    pub async fn get_full_state(&self) -> anyhow::Result<FullShowState> {
-        self.handle.get_full_state().await
     }
 
     /// A cloned handle for issuing calls from a detached `Task`, since
@@ -127,8 +155,12 @@ impl Link {
     /// (recomputed) from `subscription()` on every call: `Source`'s `Hash`
     /// impl is a constant, so iced treats every call as the same logical
     /// subscription and only spawns the listener once.
-    pub fn events(&self) -> iced::Subscription<BackendEvent> {
-        struct Source(broadcast::Sender<BackendEvent>, u64);
+    ///
+    /// Each event comes with the number of the connection it is from, as
+    /// what an earlier connection left on its way can still arrive after the
+    /// next one is made.
+    pub fn events(&self) -> iced::Subscription<(u64, PortEvent)> {
+        struct Source(Arc<Mutex<Option<EventSource>>>, u64, BackendHandle);
 
         // Deliberately hashes the connection's number rather than the
         // sender itself: it only needs to say "the same logical
@@ -142,27 +174,90 @@ impl Link {
         }
 
         iced::Subscription::run_with(
-            Source(self.event_tx.clone(), self.id),
-            |Source(event_tx, _)| {
-                let mut event_rx = event_tx.subscribe();
-
+            Source(self.event_rx_slot.clone(), self.id, self.handle.clone()),
+            |Source(rx_slot, id, handle)| {
+                let rx_slot = rx_slot.clone();
+                let id = *id;
+                let handle = handle.clone();
                 iced::stream::channel(64, async move |mut output| {
                     use iced::futures::SinkExt;
 
-                    loop {
-                        match event_rx.recv().await {
-                            Ok(event) => {
-                                if output.send(event).await.is_err() {
-                                    break;
+                    let Some(source) = rx_slot.lock().unwrap().take() else {
+                        return;
+                    };
+
+                    match source {
+                        #[cfg(feature = "host")]
+                        EventSource::Host(mut rx) => {
+                            let mut next_sync = Instant::now() + HOST_SYNC_INTERVAL;
+                            loop {
+                                let events = if Instant::now() < next_sync {
+                                    match timeout_at(next_sync, rx.recv()).await {
+                                        Err(_) => continue,
+                                        Ok(Ok(event)) => vec![PortEvent::Event(event)],
+                                        Ok(Err(broadcast::error::RecvError::Closed)) => break,
+                                        Ok(Err(broadcast::error::RecvError::Lagged(skipped))) => {
+                                            log::warn!(
+                                                "Backend event subscriber lagged, skipped {skipped} events"
+                                            );
+                                            let Some(event) = full_state(&handle, &mut rx).await
+                                            else {
+                                                break;
+                                            };
+                                            vec![event]
+                                        }
+                                    }
+                                } else {
+                                    next_sync = Instant::now() + HOST_SYNC_INTERVAL;
+                                    match handle.read_sync(&mut rx) {
+                                        Ok(Some((pending, data))) => pending
+                                            .into_iter()
+                                            .map(PortEvent::Event)
+                                            .chain([PortEvent::SyncState(data)])
+                                            .collect(),
+                                        Ok(None) => {
+                                            let Some(event) = full_state(&handle, &mut rx).await
+                                            else {
+                                                break;
+                                            };
+                                            vec![event]
+                                        }
+                                        Err(e) => {
+                                            log::warn!("Could not read the playback state: {e}");
+                                            break;
+                                        }
+                                    }
+                                };
+                                for event in events {
+                                    if output.send((id, event)).await.is_err() {
+                                        return;
+                                    }
                                 }
                             }
-                            Err(broadcast::error::RecvError::Closed) => break,
-                            Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                                log::warn!(
-                                    "Backend event subscriber lagged, skipped {skipped} events"
-                                );
-                            }
                         }
+                        #[cfg(client)]
+                        EventSource::Remote(mut rx) => loop {
+                            match rx.recv().await {
+                                Ok(event) => {
+                                    if output
+                                        .send((id, PortEvent::from_client_event(event)))
+                                        .await
+                                        .is_err()
+                                    {
+                                        break;
+                                    }
+                                }
+                                Err(broadcast::error::RecvError::Closed) => break,
+                                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                                    log::warn!(
+                                        "Backend event subscriber lagged, skipped {skipped} events"
+                                    );
+                                    // The host's answer comes among the events, so
+                                    // reading goes on.
+                                    handle.request_resync().await;
+                                }
+                            }
+                        },
                     }
                 })
             },

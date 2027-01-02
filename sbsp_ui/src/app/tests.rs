@@ -29,6 +29,10 @@ fn new_state() -> State {
     State::new("test", &crate::persist::Saved::default()).0
 }
 
+const fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+
 #[test]
 #[serial]
 fn menu_about_shows_a_toast() {
@@ -55,6 +59,17 @@ fn menu_about_shows_a_toast() {
     );
 }
 
+/// Changes the model the way the host would, with an event: the model is
+/// the host's, and the app changes it only by what the host sends.
+fn edit_model(state: &mut State, edit: impl FnOnce(&mut sbsp_backend::model::ShowModel)) {
+    let mut model = state.live.model().clone();
+    edit(&mut model);
+    state.live.apply_event(
+        &sbsp_backend::event::BackendEvent::ShowModelReset { model },
+        sbsp_backend::live::Timestamp::ZERO,
+    );
+}
+
 /// Three root wait cues named "Wait 1s"/"Wait 2s"/"Wait 3s" (distinct
 /// names, since `Simulator` selects rows by their exact text).
 fn populated_state() -> (State, [sbsp_backend::model::cue::Uuid; 3]) {
@@ -65,8 +80,9 @@ fn populated_state() -> (State, [sbsp_backend::model::cue::Uuid; 3]) {
     let ids = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
     let mut state = new_state();
 
+    let mut model = state.live.model().clone();
     for (i, id) in ids.iter().enumerate() {
-        state.model.cue_list.cues.insert(
+        model.cue_list.cues.insert(
             *id,
             Cue {
                 id: *id,
@@ -74,18 +90,19 @@ fn populated_state() -> (State, [sbsp_backend::model::cue::Uuid; 3]) {
                 name: None,
                 notes: String::new(),
                 color: CueColor::default(),
-                pre_wait: 0.0,
+                pre_wait: Duration::ZERO,
                 chain: CueChain::default(),
                 treat_stop_as_completed: false,
                 cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::default(),
                 parent_id: None,
                 params: CueParam::Wait(WaitCueParam {
-                    duration: (i + 1) as f64,
+                    duration: Duration::from_secs(i as u64 + 1),
                 }),
             },
         );
     }
-    state.model.cue_list.root_ids = ids.to_vec();
+    model.cue_list.root_ids = ids.to_vec();
+    edit_model(&mut state, |m| *m = model);
 
     (state, ids)
 }
@@ -171,9 +188,7 @@ fn the_header_toggles_flip_the_time_display_modes() {
 #[serial]
 fn transport_buttons_show_outside_view_mode_only() {
     let mut state = new_state();
-    state
-        .ui
-        .set_permission(sbsp_backend::api::Permissions::all());
+    state.ui.set_role(Some(sbsp_backend::api::Role::FULL));
     assert!(state.show_controls(), "shown in edit mode");
 
     state.ui.set_mode(Mode::View);
@@ -184,9 +199,7 @@ fn transport_buttons_show_outside_view_mode_only() {
 #[serial]
 fn hide_controls_setting_hides_the_transport_buttons() {
     let mut state = new_state();
-    state
-        .ui
-        .set_permission(sbsp_backend::api::Permissions::all());
+    state.ui.set_role(Some(sbsp_backend::api::Role::FULL));
     state.preferences.appearance.hide_controls = true;
 
     assert!(!state.show_controls());
@@ -217,9 +230,7 @@ fn the_keep_awake_mode_defaults_to_the_focus_and_can_be_chosen() {
 fn selecting_a_mode_switches_it_when_allowed() {
     let mut state = new_state();
     // Without the `host` feature a state starts with no permissions.
-    state
-        .ui
-        .set_permission(sbsp_backend::api::Permissions::all());
+    state.ui.set_role(Some(sbsp_backend::api::Role::FULL));
     assert_eq!(state.ui.mode, Mode::Edit);
 
     let _ = state.update(Message::StatusBar(status_bar::Message::ModeSelected(
@@ -234,9 +245,7 @@ fn hotkeys_that_move_the_selection_still_work_in_view_mode() {
     use keyboard::key::Named;
 
     let (mut state, ids) = populated_state();
-    state
-        .ui
-        .set_permission(sbsp_backend::api::Permissions::all());
+    state.ui.set_role(Some(sbsp_backend::api::Role::FULL));
     state.ui.set_mode(Mode::View);
     state.ui.set_selected(ids[0], false);
 
@@ -318,13 +327,11 @@ fn shell_skeleton_renders_the_footer_count() {
 #[test]
 #[serial]
 fn the_phone_layout_has_its_screens_and_the_controls_only_with_the_permission() {
-    use sbsp_backend::api::Permissions;
+    use sbsp_backend::api::Role;
 
     let mut state = new_state();
     // With every permission all three screens are offered.
-    state
-        .ui
-        .set_permission(Permissions::READ | Permissions::CONTROL | Permissions::EDIT);
+    state.ui.set_role(Some(Role::FULL));
     let mut ui = iced_test::simulator(state.mobile_view(false));
     assert!(ui.find(fl!("main-mobile-list").as_str()).is_ok());
     assert!(ui.find(fl!("main-mobile-controls").as_str()).is_ok());
@@ -336,7 +343,7 @@ fn the_phone_layout_has_its_screens_and_the_controls_only_with_the_permission() 
     let _ = state.mobile_view(false);
 
     // Without the permission the controls are gone, and so is the choice.
-    state.ui.set_permission(Permissions::READ);
+    state.ui.set_role(Some(Role::READ_ONLY));
     let mut ui = iced_test::simulator(state.mobile_view(false));
     assert!(ui.find(fl!("main-mobile-controls").as_str()).is_err());
     assert!(ui.find(fl!("main-mobile-list").as_str()).is_ok());
@@ -347,13 +354,14 @@ fn the_phone_layout_has_its_screens_and_the_controls_only_with_the_permission() 
 fn the_skip_buttons_move_the_playback_cursor() {
     let mut state = new_state();
     let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-    for id in [a, b] {
-        let mut cue = TemplateSettings::default().wait;
-        cue.id = id;
-        state.model.cue_list.cues.insert(id, cue);
-    }
-    state.model.cue_list.root_ids = vec![a, b];
-    state.ui.playback_cursor = Some(a);
+    edit_model(&mut state, |model| {
+        for id in [a, b] {
+            let mut cue = TemplateSettings::default().wait;
+            cue.id = id;
+            model.cue_list.cues.insert(id, cue);
+        }
+        model.cue_list.root_ids = vec![a, b];
+    });
 
     let _ = state.update(Message::Mobile(mobile::Message::Skip(mobile::Skip::Next)));
     assert_eq!(state.ui.playback_cursor, Some(b));
@@ -412,9 +420,7 @@ fn the_footer_buttons_toggle_the_bottom_tab() {
 #[serial]
 fn a_seek_from_the_viewer_is_ignored_in_view_mode() {
     let mut state = new_state();
-    state
-        .ui
-        .set_permission(sbsp_backend::api::Permissions::all());
+    state.ui.set_role(Some(sbsp_backend::api::Role::FULL));
     let _ = state.update(Message::StatusBar(status_bar::Message::ModeSelected(
         Mode::View,
     )));
@@ -423,7 +429,7 @@ fn a_seek_from_the_viewer_is_ignored_in_view_mode() {
     // (and that a seek with no backend cannot panic).
     let _ = state.update(Message::Viewer(viewer::Message::Seek(
         sbsp_backend::model::cue::Uuid::nil(),
-        1.0,
+        Duration::from_secs(1),
     )));
 }
 
@@ -437,11 +443,11 @@ fn a_seek_drag_stays_with_the_cue_it_started_on() {
     );
     state.ui.playback_cursor = Some(a);
 
-    let _ = state.update(Message::Mobile(mobile::Message::Seek(3.0)));
+    let _ = state.update(Message::Mobile(mobile::Message::Seek(secs(3))));
     // The cursor moves on to another cue while the thumb is held.
     state.ui.playback_cursor = Some(b);
-    let _ = state.update(Message::Mobile(mobile::Message::Seek(4.0)));
-    assert_eq!(state.mobile_seek, Some((a, 4.0)));
+    let _ = state.update(Message::Mobile(mobile::Message::Seek(secs(4))));
+    assert_eq!(state.mobile_seek, Some((a, secs(4))));
     assert_eq!(
         state.mobile_controls().dragging,
         None,
@@ -464,8 +470,8 @@ fn a_seek_is_released_only_on_the_cue_it_started_on() {
             id,
             ActiveCue {
                 cue_id: id,
-                position: 0.0,
-                duration: 10.0,
+                position: Duration::ZERO,
+                duration: secs(10),
                 status: PlaybackStatus::Playing,
                 params: StateParam::None,
             },
@@ -476,16 +482,16 @@ fn a_seek_is_released_only_on_the_cue_it_started_on() {
 
     // The cursor is still on the cue the drag began on.
     assert!(matches!(
-        released_seek(Some((a, 3.0)), Some(a), &both),
-        Some(ControllerCommand::SeekTo(id, position)) if id == a && position == 3.0
+        released_seek(Some((a, secs(3))), Some(a), &both),
+        Some(ControllerCommand::SeekTo(id, position)) if id == a && position == secs(3)
     ));
     // The cursor moved to B, which is active too: nothing is sent.
-    assert!(released_seek(Some((a, 3.0)), Some(b), &both).is_none());
+    assert!(released_seek(Some((a, secs(3))), Some(b), &both).is_none());
     // The cue stopped meanwhile.
-    assert!(released_seek(Some((a, 3.0)), Some(a), &only_b).is_none());
+    assert!(released_seek(Some((a, secs(3))), Some(a), &only_b).is_none());
     // No drag, no cursor.
     assert!(released_seek(None, Some(a), &both).is_none());
-    assert!(released_seek(Some((a, 3.0)), None, &both).is_none());
+    assert!(released_seek(Some((a, secs(3))), None, &both).is_none());
 }
 
 #[test]
@@ -565,9 +571,7 @@ fn escape_discards_a_field_edit() {
 
 fn editing_state() -> (State, [Uuid; 3]) {
     let (mut state, ids) = populated_state();
-    state
-        .ui
-        .set_permission(sbsp_backend::api::Permissions::all());
+    state.ui.set_role(Some(sbsp_backend::api::Role::FULL));
     state.ui.set_mode(Mode::Edit);
     (state, ids)
 }
@@ -608,7 +612,7 @@ fn copy_works_outside_edit_mode_but_cut_keeps_the_cues_there() {
 
     let _ = state.update(mod_key("x"));
     assert_eq!(clipboard_ids(&state), vec![ids[1]]);
-    assert!(state.model.cue_list.cues.contains_key(&ids[1]));
+    assert!(state.live.model().cue_list.cues.contains_key(&ids[1]));
 }
 
 #[test]
@@ -756,7 +760,7 @@ fn delete_asks_before_removing_and_cancel_keeps_everything() {
 
     assert_eq!(state.pending_remove, None);
     assert_eq!(
-        state.model.cue_list.cues.len(),
+        state.live.model().cue_list.cues.len(),
         3,
         "nothing is removed locally"
     );
@@ -1017,6 +1021,161 @@ fn running_takes_in_the_field_still_being_edited() {
 
 #[test]
 #[serial]
+fn cancelling_and_escape_drop_the_renumber_drafts() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+    let id = field::FieldId("renumber.start");
+    let closes = [
+        Message::Renumber(renumber::Message::Cancel),
+        press(
+            keyboard::Key::Named(keyboard::key::Named::Escape),
+            keyboard::Modifiers::default(),
+        ),
+    ];
+
+    for close in closes {
+        let _ = state.update(ctrl_r());
+        let _ = state.update(Message::Field(field::Message::Input(id, "7".to_owned())));
+        let _ = state.update(close);
+
+        assert!(!state.renumber_open);
+        assert!(!state.fields.is_editing(id));
+    }
+}
+
+/// The host's state with the show the app already has.
+#[cfg(backend)]
+fn same_show_snapshot(state: &mut State) -> FullShowState {
+    let snapshot = FullShowState {
+        show_model: state.live.model().clone(),
+        ..FullShowState::empty()
+    };
+    state.project_status = Some(snapshot.project_status.clone());
+    snapshot
+}
+
+#[cfg(backend)]
+#[test]
+#[serial]
+fn a_snapshot_of_the_same_show_drops_the_renumber_drafts() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+    let id = field::FieldId("renumber.start");
+    let _ = state.update(ctrl_r());
+    let _ = state.update(Message::Field(field::Message::Input(id, "7".to_owned())));
+
+    let snapshot = same_show_snapshot(&mut state);
+    state.apply_snapshot(snapshot, true);
+
+    assert!(!state.renumber_open);
+    assert!(!state.fields.is_editing(id));
+}
+
+#[cfg(backend)]
+#[test]
+#[serial]
+fn a_snapshot_of_the_same_show_keeps_the_editor_draft() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+    let id = field::FieldId("editor.number");
+    let _ = state.update(Message::Editor(editor::Message::Field(
+        field::Message::Input(id, "9".to_owned()),
+    )));
+
+    let snapshot = same_show_snapshot(&mut state);
+    state.apply_snapshot(snapshot, true);
+
+    assert!(state.fields.is_editing(id));
+}
+
+fn ask_for(id: &'static str) -> Message {
+    Message::Field(field::Message::Prompt(
+        field::FieldId(id),
+        platform::text_prompt::Spec {
+            title: String::new(),
+            value: String::new(),
+            secure: false,
+            multiline: false,
+            input_mode: platform::text_prompt::InputMode::Text,
+        },
+    ))
+}
+
+#[test]
+#[serial]
+fn only_an_editor_prompt_is_about_a_cue() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+
+    let _ = state.update(ask_for("editor.name"));
+    assert_eq!(state.prompt_cue, Some(ids[0]));
+
+    let _ = state.update(ask_for("renumber.start"));
+    assert_eq!(state.prompt_cue, None);
+}
+
+#[test]
+#[serial]
+fn a_prompt_is_dropped_with_its_cue_but_not_by_an_edit_of_it() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+    let _ = state.update(ask_for("editor.name"));
+
+    edit_model(&mut state, |model| {
+        if let Some(cue) = model.cue_list.cues.get_mut(&ids[0]) {
+            cue.name = Some("renamed".to_owned());
+        }
+    });
+    let _ = state.update(Message::RemoveCancelled);
+    assert_eq!(state.prompt_cue, Some(ids[0]));
+
+    edit_model(&mut state, |model| {
+        model.cue_list.cues.retain(|id, _| *id != ids[0]);
+        model.cue_list.root_ids.retain(|id| *id != ids[0]);
+    });
+    let _ = state.update(Message::RemoveCancelled);
+    assert_eq!(state.prompt_cue, None);
+}
+
+#[cfg(backend)]
+#[test]
+#[serial]
+fn a_replaced_model_drops_the_cue_prompt() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+    let _ = state.update(ask_for("editor.name"));
+
+    state.model_replaced(false);
+
+    assert_eq!(state.prompt_cue, None);
+}
+
+#[cfg(client)]
+#[test]
+#[serial]
+fn a_removed_cue_takes_its_file_picker_with_it() {
+    use crate::features::dialog::file_list::{Dialog, Purpose};
+
+    let (mut state, ids) = editing_state();
+    let remove = |state: &mut State, removed: Uuid| {
+        edit_model(state, |model| {
+            model.cue_list.cues.retain(|id, _| *id != removed);
+            model.cue_list.root_ids.retain(|id| *id != removed);
+        });
+        let _ = state.update(Message::RemoveCancelled);
+    };
+
+    state.file_picker = Some(Dialog::new(Purpose::Target(ids[0])));
+    remove(&mut state, ids[0]);
+    assert!(state.file_picker.is_none());
+
+    state.file_picker = Some(Dialog::new(Purpose::Add));
+    remove(&mut state, ids[1]);
+    assert!(state.file_picker.is_some());
+}
+
+#[test]
+#[serial]
 fn the_renumber_dialog_renders_only_when_open() {
     let (mut state, ids) = editing_state();
     state.ui.set_selected(ids[0], false);
@@ -1152,7 +1311,9 @@ fn a_prompt_answer_goes_to_the_cue_selected_when_it_was_asked() {
 #[serial]
 fn a_name_the_user_gave_is_what_the_list_shows() {
     let (mut state, ids) = populated_state();
-    state.model.cue_list.cues.get_mut(&ids[0]).unwrap().name = Some("Opening".to_string());
+    edit_model(&mut state, |model| {
+        model.cue_list.cues.get_mut(&ids[0]).unwrap().name = Some("Opening".to_string());
+    });
 
     let mut ui = iced_test::simulator(state.view());
     assert!(ui.find("Opening").is_ok());
@@ -1166,7 +1327,7 @@ fn loaded_settings_reach_the_ui() {
     let mut state = new_state();
     let mut loaded = Preferences::default();
     loaded.general.lock_cursor_to_selection.toggle();
-    loaded.general.seek_amount = 7.5;
+    loaded.general.seek_amount = secs(7);
     loaded.appearance.dark_mode = ThemeMode::Light;
     loaded.appearance.lang = Some(Language::Ja);
     loaded.appearance.hide_controls.toggle();
@@ -1179,7 +1340,7 @@ fn loaded_settings_reach_the_ui() {
         state.preferences.general.lock_cursor_to_selection,
         loaded.general.lock_cursor_to_selection
     );
-    assert_eq!(state.preferences.general.seek_amount, 7.5);
+    assert_eq!(state.preferences.general.seek_amount, secs(7));
     assert_eq!(state.preferences.appearance.dark_mode, ThemeMode::Light);
     assert_eq!(state.preferences.appearance.lang, Some(Language::Ja));
     assert_eq!(
@@ -1227,7 +1388,7 @@ fn menus_show_the_bindings() {
 #[serial]
 fn the_cog_opens_the_settings_dialog_with_the_current_values() {
     let mut state = new_state();
-    state.model.name = "Evening".to_owned();
+    edit_model(&mut state, |model| model.name = "Evening".to_owned());
     let _ = state.update(Message::StatusBar(status_bar::Message::OpenSettings));
 
     let dialog = state.settings_dialog.as_ref().expect("the dialog opens");
@@ -1291,7 +1452,7 @@ fn done_takes_the_field_being_edited() {
     let _ = state.update(Message::Field(field::Message::Input(id, "7".to_owned())));
     let _ = state.update(Message::Settings(settings_dialog::Message::Done));
 
-    assert_eq!(state.preferences.general.seek_amount, 7.0);
+    assert_eq!(state.preferences.general.seek_amount, secs(7));
 }
 
 #[test]
@@ -1370,7 +1531,7 @@ fn a_waiting_hotkey_input_takes_the_next_press_including_escape() {
 fn the_template_editor_edits_the_template_not_the_selected_cue() {
     let (mut state, ids) = editing_state();
     state.ui.set_selected(ids[0], false);
-    let number_before = state.model.cue_list.cues[&ids[0]].number.clone();
+    let number_before = state.live.model().cue_list.cues[&ids[0]].number.clone();
 
     let _ = state.update(Message::StatusBar(status_bar::Message::OpenSettings));
     let _ = state.update(Message::Settings(settings_dialog::Message::SelectTab(
@@ -1386,7 +1547,10 @@ fn the_template_editor_edits_the_template_not_the_selected_cue() {
     let _ = state.update(Message::Settings(settings_dialog::Message::Done));
 
     assert_eq!(state.preferences.template.wait.number, "W9");
-    assert_eq!(state.model.cue_list.cues[&ids[0]].number, number_before);
+    assert_eq!(
+        state.live.model().cue_list.cues[&ids[0]].number,
+        number_before
+    );
 }
 
 #[test]
@@ -1438,8 +1602,12 @@ fn changing_the_hardware_while_audio_plays_asks_first() {
     // Active cues are only known from the backend's state; here only the
     // question and its answers are exercised.
     state.settings_dialog = Some(
-        settings_dialog::SettingsDialog::new("Show", &state.model.settings, &state.preferences)
-            .with_audio(AudioHardwareSettings::default()),
+        settings_dialog::SettingsDialog::new(
+            "Show",
+            &state.live.model().settings,
+            &state.preferences,
+        )
+        .with_audio(AudioHardwareSettings::default()),
     );
     let key = |named| press(keyboard::Key::Named(named), keyboard::Modifiers::empty());
 
@@ -1460,7 +1628,7 @@ fn server_options() -> sbsp_backend::api::ApiServerOptions {
         discoverry: None,
         auth_map: vec![sbsp_backend::api::PermissionInfo {
             password: "pw".to_owned(),
-            permission: sbsp_backend::api::Permissions::READ,
+            role: sbsp_backend::api::Role::READ_ONLY,
         }],
         trust_ip_headers: false,
     }
@@ -1635,7 +1803,7 @@ mod remote {
         let _ = state.update(Message::StatusBar(status_bar::Message::OpenSettings));
         state.renumber_open = true;
         state.audio_warning = true;
-        state.mobile_seek = Some((sbsp_backend::model::cue::Uuid::nil(), 1.0));
+        state.mobile_seek = Some((sbsp_backend::model::cue::Uuid::nil(), secs(1)));
         let _ = state.update(Message::Field(field::Message::Input(
             field::FieldId("renumber.start"),
             "7".to_owned(),
@@ -1690,4 +1858,46 @@ mod remote {
         let _ = state.update(Message::FilePicker(file_list::Message::Cancel));
         assert!(state.file_picker.is_none());
     }
+}
+
+#[cfg(client)]
+#[test]
+fn sync_is_asked_less_often_while_nothing_plays() {
+    assert_eq!(sync_interval(true), Duration::from_secs(5));
+    assert_eq!(sync_interval(false), Duration::from_secs(10));
+}
+
+#[cfg(client)]
+#[test]
+fn reconnecting_backs_off_to_a_cap() {
+    let secs: Vec<u64> = (0..6).map(|n| reconnect_delay(n).as_secs()).collect();
+    assert_eq!(secs, [1, 2, 4, 8, 10, 10]);
+}
+
+#[cfg(client)]
+#[test]
+fn only_a_wrong_password_or_version_ends_reconnecting() {
+    use crate::remote::backend::RemotePortConnectError;
+    use sbsp_backend::api::{WsError, client::ConnectError};
+
+    let failed =
+        RemotePortConnectError::Connect(ConnectError::AuthRejected(WsError::AuthenticationFailed));
+    let limited = RemotePortConnectError::Connect(ConnectError::AuthRejected(
+        WsError::AuthenticationRateLimitExceeded,
+    ));
+    let refused1 =
+        RemotePortConnectError::Connect(ConnectError::AuthRejected(WsError::PermissionDenied));
+    let refused2 = RemotePortConnectError::Connect(ConnectError::Disconnected);
+    let incompatible =
+        RemotePortConnectError::Connect(ConnectError::IncompatibleVersion { host: None });
+    let incompatible_client =
+        RemotePortConnectError::Connect(ConnectError::AuthRejected(WsError::IncompatibleVersion {
+            host: String::new(),
+        }));
+    assert_eq!(Retry::from(&incompatible), Retry::GiveUp);
+    assert_eq!(Retry::from(&incompatible_client), Retry::GiveUp);
+    assert_eq!(Retry::from(&failed), Retry::GiveUp);
+    assert_eq!(Retry::from(&limited), Retry::RateLimited);
+    assert_eq!(Retry::from(&refused1), Retry::Later);
+    assert_eq!(Retry::from(&refused2), Retry::Later);
 }

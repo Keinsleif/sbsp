@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use crate::model::{cue::CueList, settings::ShowSettings};
 
 pub mod cue;
+pub mod de_compat;
 pub mod settings;
+pub mod units;
 
 #[derive(Serialize, Deserialize, PartialEq, Debug, Clone)]
 #[serde(rename_all = "camelCase")]

@@ -23,11 +23,16 @@ use crate::{
         self,
         cue::{
             CueColor, CueCursorAdvanceTriggerOverride,
-            audio::{Decibels, Easing, EnvelopeSegment, FadeParam, SoundType},
+            audio::{Easing, EnvelopeSegment, FadeParam, SoundType},
         },
         settings::ShowSettings,
+        units::{Decibels, DurationRange, EasingPower, Pan},
     },
 };
+
+fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
 
 async fn setup_executor(
     cue_id: Uuid,
@@ -60,25 +65,25 @@ async fn setup_executor(
             name: None,
             notes: "".to_string(),
             color: CueColor::None,
-            pre_wait: 0.0,
+            pre_wait: Duration::ZERO,
             chain: model::cue::CueChain::DoNotChain,
             treat_stop_as_completed: false,
             cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
             parent_id: None,
             params: model::cue::CueParam::Audio(AudioCueParam {
                 target: path,
-                start_time: Some(5.0),
+                start_time: Some(secs(5)),
                 fade_in_param: Some(FadeParam {
-                    duration: 2.0,
+                    duration: secs(2),
                     easing: Easing::Linear,
                 }),
-                end_time: Some(50.0),
+                end_time: Some(secs(50)),
                 fade_out_param: Some(FadeParam {
-                    duration: 5.0,
-                    easing: Easing::InPow(2.0),
+                    duration: secs(5),
+                    easing: Easing::InPow(EasingPower::QUAD),
                 }),
                 volume: Decibels::IDENTITY,
-                pan: 0.0,
+                pan: Pan::CENTER,
                 repeat: false,
                 sound_type: SoundType::Streaming,
                 envelope: Vec::new(),
@@ -209,7 +214,7 @@ fn make_audio_cue(id: Uuid, parent_id: Option<Uuid>, path: PathBuf) -> Cue {
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: Duration::ZERO,
         chain: model::cue::CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -221,7 +226,7 @@ fn make_audio_cue(id: Uuid, parent_id: Option<Uuid>, path: PathBuf) -> Cue {
             end_time: None,
             fade_out_param: None,
             volume: Decibels::IDENTITY,
-            pan: 0.0,
+            pan: Pan::CENTER,
             repeat: false,
             sound_type: SoundType::Streaming,
             envelope: Vec::new(),
@@ -243,7 +248,7 @@ fn make_fade_cue(
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: Duration::ZERO,
         chain: model::cue::CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -264,7 +269,7 @@ fn make_start_cue(id: Uuid, parent_id: Option<Uuid>, target: Uuid) -> Cue {
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: Duration::ZERO,
         chain: model::cue::CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -280,7 +285,7 @@ fn make_stop_cue(id: Uuid, parent_id: Option<Uuid>, target: Uuid, hard: bool) ->
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: Duration::ZERO,
         chain: model::cue::CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -296,7 +301,7 @@ fn make_pause_cue(id: Uuid, parent_id: Option<Uuid>, target: Uuid) -> Cue {
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: Duration::ZERO,
         chain: model::cue::CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -312,7 +317,7 @@ fn make_load_cue(id: Uuid, parent_id: Option<Uuid>, target: Uuid) -> Cue {
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: Duration::ZERO,
         chain: model::cue::CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -321,7 +326,7 @@ fn make_load_cue(id: Uuid, parent_id: Option<Uuid>, target: Uuid) -> Cue {
     }
 }
 
-fn with_pre_wait(mut cue: Cue, pre_wait: f64) -> Cue {
+fn with_pre_wait(mut cue: Cue, pre_wait: Duration) -> Cue {
     cue.pre_wait = pre_wait;
     cue
 }
@@ -333,7 +338,7 @@ fn make_concurrency_group_cue(id: Uuid, parent_id: Option<Uuid>, children: Vec<U
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: Duration::ZERO,
         chain: model::cue::CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -359,7 +364,7 @@ fn make_playlist_group_cue(
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: Duration::ZERO,
         chain: model::cue::CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -380,7 +385,7 @@ fn make_start_first_group_cue(id: Uuid, parent_id: Option<Uuid>, children: Vec<U
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: Duration::ZERO,
         chain: model::cue::CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -406,31 +411,31 @@ async fn play_command() {
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: Duration::ZERO,
         chain: model::cue::CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
         parent_id: None,
         params: model::cue::CueParam::Audio(AudioCueParam {
             target: path.clone(),
-            start_time: Some(5.0),
+            start_time: Some(secs(5)),
             fade_in_param: Some(FadeParam {
-                duration: 2.0,
+                duration: secs(2),
                 easing: Easing::Linear,
             }),
-            end_time: Some(50.0),
+            end_time: Some(secs(50)),
             fade_out_param: Some(FadeParam {
-                duration: 5.0,
-                easing: Easing::InPow(2.0),
+                duration: secs(5),
+                easing: Easing::InPow(EasingPower::QUAD),
             }),
-            volume: Decibels::from(-10.0),
-            pan: 0.5,
+            volume: Decibels::new(-10.0).unwrap(),
+            pan: Pan::RIGHT,
             repeat: false,
             sound_type: SoundType::Streaming,
             envelope: vec![EnvelopeSegment {
-                start: 0.2,
-                end: 5.0,
-                volume: Decibels::from(-2.0),
+                start: DurationRange::new(0.2).unwrap(),
+                end: DurationRange::new(1.0).unwrap(),
+                volume: Decibels::new(-2.0).unwrap(),
             }],
         }),
     };
@@ -446,22 +451,22 @@ async fn play_command() {
     if let Some(AudioCommand::Play { id, data }) = audio_rx.recv().await {
         assert_eq!(id, cue_id);
         assert_eq!(data.filepath, temp_target.path().to_path_buf());
-        assert_eq!(data.volume, Decibels::from(-10.0));
-        assert_eq!(data.pan, 0.5);
-        assert_eq!(data.start_time, Some(5.0));
+        assert_eq!(data.volume, Decibels::new(-10.0).unwrap());
+        assert_eq!(data.pan, Pan::RIGHT);
+        assert_eq!(data.start_time, Some(secs(5)));
         assert_eq!(
             data.fade_in_param,
             Some(FadeParam {
-                duration: 2.0,
+                duration: secs(2),
                 easing: Easing::Linear
             })
         );
-        assert_eq!(data.end_time, Some(50.0));
+        assert_eq!(data.end_time, Some(secs(50)));
         assert_eq!(
             data.fade_out_param,
             Some(FadeParam {
-                duration: 5.0,
-                easing: Easing::InPow(2.0)
+                duration: secs(5),
+                easing: Easing::InPow(EasingPower::QUAD)
             })
         );
         assert!(!data.repeat);
@@ -469,9 +474,9 @@ async fn play_command() {
         assert_eq!(
             data.envelope,
             vec![EnvelopeSegment {
-                start: 0.2,
-                end: 5.0,
-                volume: Decibels::from(-2.0)
+                start: DurationRange::new(0.2).unwrap(),
+                end: DurationRange::new(1.0).unwrap(),
+                volume: Decibels::new(-2.0).unwrap()
             }]
         );
     } else {
@@ -507,8 +512,8 @@ async fn started_event() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: orig_cue_id,
-            position: 0.0,
-            duration: 23.0,
+            position: secs(0),
+            duration: secs(23),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -522,8 +527,8 @@ async fn started_event() {
     }) = playback_event_rx.recv().await
     {
         assert_eq!(cue_id, orig_cue_id);
-        assert_eq!(position, 0.0);
-        assert_eq!(duration, 23.0);
+        assert_eq!(position, secs(0));
+        assert_eq!(duration, secs(23));
         assert_eq!(
             initial_params,
             StateParam::Audio(AudioStateParam::default())
@@ -558,8 +563,8 @@ async fn progress_event() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Progress {
             instance_id: orig_cue_id,
-            position: 20.0,
-            duration: 50.0,
+            position: secs(20),
+            duration: secs(50),
         }))
         .await
         .unwrap();
@@ -571,8 +576,8 @@ async fn progress_event() {
     }) = playback_event_rx.recv().await
     {
         assert_eq!(cue_id, orig_cue_id);
-        assert_eq!(position, 20.0);
-        assert_eq!(duration, 50.0);
+        assert_eq!(position, secs(20));
+        assert_eq!(duration, secs(50));
     } else {
         panic!();
     }
@@ -603,8 +608,8 @@ async fn pause_event() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Paused {
             instance_id: orig_cue_id,
-            position: 24.0,
-            duration: 50.0,
+            position: secs(24),
+            duration: secs(50),
         }))
         .await
         .unwrap();
@@ -616,8 +621,8 @@ async fn pause_event() {
     }) = playback_event_rx.recv().await
     {
         assert_eq!(cue_id, orig_cue_id);
-        assert_eq!(position, 24.0);
-        assert_eq!(duration, 50.0);
+        assert_eq!(position, secs(24));
+        assert_eq!(duration, secs(50));
     } else {
         panic!();
     }
@@ -809,8 +814,8 @@ async fn start_cue_resumes_paused_target() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: target_id,
-            position: 0.0,
-            duration: 1.0,
+            position: secs(0),
+            duration: secs(2),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -823,8 +828,8 @@ async fn start_cue_resumes_paused_target() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Paused {
             instance_id: target_id,
-            position: 0.5,
-            duration: 1.0,
+            position: secs(1),
+            duration: secs(2),
         }))
         .await
         .unwrap();
@@ -1033,8 +1038,8 @@ async fn pause_cue_noop_when_target_already_paused() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: target_id,
-            position: 0.0,
-            duration: 1.0,
+            position: secs(0),
+            duration: secs(2),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -1046,8 +1051,8 @@ async fn pause_cue_noop_when_target_already_paused() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Paused {
             instance_id: target_id,
-            position: 0.5,
-            duration: 1.0,
+            position: secs(1),
+            duration: secs(2),
         }))
         .await
         .unwrap();
@@ -1195,8 +1200,8 @@ async fn nested_group_completed_chain_propagates_to_sibling() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: child_a_id,
-            position: 0.0,
-            duration: 1.0,
+            position: secs(0),
+            duration: secs(2),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -1229,8 +1234,8 @@ async fn nested_group_completed_chain_propagates_to_sibling() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: child_b_id,
-            position: 0.0,
-            duration: 1.0,
+            position: secs(0),
+            duration: secs(2),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -1317,8 +1322,8 @@ async fn playlist_repeat_chain_reactivation_suppresses_group_completed() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: child_a_id,
-            position: 0.0,
-            duration: 1.0,
+            position: secs(0),
+            duration: secs(1),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -1350,8 +1355,8 @@ async fn playlist_repeat_chain_reactivation_suppresses_group_completed() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: child_b_id,
-            position: 0.0,
-            duration: 1.0,
+            position: secs(0),
+            duration: secs(1),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -1394,7 +1399,7 @@ async fn pre_wait_defers_started_until_actual_start() {
     let path = temp_target.path().to_path_buf();
     let cue_id = Uuid::new_v4();
 
-    let cue = with_pre_wait(make_audio_cue(cue_id, None, path), 2.0);
+    let cue = with_pre_wait(make_audio_cue(cue_id, None, path), secs(2));
     let (_manager, exec_tx, mut audio_rx, engine_event_tx, mut playback_event_rx) =
         setup_executor_with_cues(vec![cue], vec![cue_id]).await;
 
@@ -1417,14 +1422,14 @@ async fn pre_wait_defers_started_until_actual_start() {
     engine_event_tx
         .send(EngineEvent::PreWait(WaitEvent::Started {
             instance_id: cue_id,
-            position: 0.0,
-            duration: 2.0,
+            position: secs(0),
+            duration: secs(2),
         }))
         .await
         .unwrap();
     assert!(matches!(
         playback_event_rx.recv().await.unwrap(),
-        ExecutorEvent::PreWaitStarted { cue_id: id, duration } if id == cue_id && duration == 2.0
+        ExecutorEvent::PreWaitStarted { cue_id: id, duration } if id == cue_id && duration == secs(2)
     ));
 
     // まだ本編のStartedは来ていない
@@ -1450,8 +1455,8 @@ async fn pre_wait_defers_started_until_actual_start() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: cue_id,
-            position: 0.0,
-            duration: 10.0,
+            position: secs(0),
+            duration: secs(10),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -1468,7 +1473,7 @@ async fn stop_during_prewait_audio_cue_emits_stopped_once() {
     let path = temp_target.path().to_path_buf();
     let cue_id = Uuid::new_v4();
 
-    let cue = with_pre_wait(make_audio_cue(cue_id, None, path), 5.0);
+    let cue = with_pre_wait(make_audio_cue(cue_id, None, path), secs(5));
     let (_manager, exec_tx, mut audio_rx, engine_event_tx, mut playback_event_rx) =
         setup_executor_with_cues(vec![cue], vec![cue_id]).await;
 
@@ -1487,8 +1492,8 @@ async fn stop_during_prewait_audio_cue_emits_stopped_once() {
     engine_event_tx
         .send(EngineEvent::PreWait(WaitEvent::Started {
             instance_id: cue_id,
-            position: 0.0,
-            duration: 5.0,
+            position: secs(0),
+            duration: secs(5),
         }))
         .await
         .unwrap();
@@ -1542,7 +1547,7 @@ async fn stop_during_prewait_transport_cue_waits_for_prewait_engine_response() {
     let target_id = Uuid::new_v4();
     let load_id = Uuid::new_v4();
 
-    let load_cue = with_pre_wait(make_load_cue(load_id, None, target_id), 3.0);
+    let load_cue = with_pre_wait(make_load_cue(load_id, None, target_id), secs(3));
     let cues = vec![load_cue, make_audio_cue(target_id, None, path)];
 
     let (_manager, exec_tx, mut audio_rx, engine_event_tx, mut playback_event_rx) =
@@ -1560,8 +1565,8 @@ async fn stop_during_prewait_transport_cue_waits_for_prewait_engine_response() {
     engine_event_tx
         .send(EngineEvent::PreWait(WaitEvent::Started {
             instance_id: load_id,
-            position: 0.0,
-            duration: 3.0,
+            position: secs(0),
+            duration: secs(3),
         }))
         .await
         .unwrap();
@@ -1604,7 +1609,10 @@ async fn stop_prewaiting_child_does_not_affect_active_sibling_group() {
     let cues = vec![
         make_concurrency_group_cue(group_id, None, vec![sibling_id, prewait_child_id]),
         make_audio_cue(sibling_id, Some(group_id), path.clone()),
-        with_pre_wait(make_audio_cue(prewait_child_id, Some(group_id), path), 5.0),
+        with_pre_wait(
+            make_audio_cue(prewait_child_id, Some(group_id), path),
+            secs(5),
+        ),
     ];
 
     let (_manager, exec_tx, mut audio_rx, engine_event_tx, mut playback_event_rx) =
@@ -1633,8 +1641,8 @@ async fn stop_prewaiting_child_does_not_affect_active_sibling_group() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: sibling_id,
-            position: 0.0,
-            duration: 10.0,
+            position: secs(0),
+            duration: secs(10),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -1655,8 +1663,8 @@ async fn stop_prewaiting_child_does_not_affect_active_sibling_group() {
     engine_event_tx
         .send(EngineEvent::PreWait(WaitEvent::Started {
             instance_id: prewait_child_id,
-            position: 0.0,
-            duration: 5.0,
+            position: secs(0),
+            duration: secs(5),
         }))
         .await
         .unwrap();
@@ -1996,8 +2004,8 @@ async fn concurrency_group_starts_all_children_and_completes_only_after_all_fini
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: child_a,
-            position: 0.0,
-            duration: 10.0,
+            position: secs(0),
+            duration: secs(10),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -2010,8 +2018,8 @@ async fn concurrency_group_starts_all_children_and_completes_only_after_all_fini
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: child_b,
-            position: 0.0,
-            duration: 10.0,
+            position: secs(0),
+            duration: secs(10),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -2060,7 +2068,7 @@ async fn fade_cue_sends_fade_volume_to_active_audio_target() {
     let target_id = Uuid::new_v4();
     let fade_id = Uuid::new_v4();
     let fade_param = FadeParam {
-        duration: 1.5,
+        duration: secs(3),
         easing: Easing::Linear,
     };
 
@@ -2070,7 +2078,7 @@ async fn fade_cue_sends_fade_volume_to_active_audio_target() {
             fade_id,
             None,
             target_id,
-            Decibels::from(-6.0),
+            Decibels::new(-6.0).unwrap(),
             fade_param,
             false,
         ),
@@ -2094,8 +2102,8 @@ async fn fade_cue_sends_fade_volume_to_active_audio_target() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: target_id,
-            position: 0.0,
-            duration: 10.0,
+            position: secs(0),
+            duration: secs(10),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -2117,7 +2125,7 @@ async fn fade_cue_sends_fade_volume_to_active_audio_target() {
     assert!(matches!(
         audio_rx.recv().await.unwrap(),
         AudioCommand::FadeVolume { id, volume, fade_param: fp, stop_on_complete: false }
-            if id == target_id && volume == Decibels::from(-6.0) && fp == fade_param
+            if id == target_id && volume == Decibels::new(-6.0).unwrap() && fp == fade_param
     ));
 
     assert!(matches!(
@@ -2129,7 +2137,7 @@ async fn fade_cue_sends_fade_volume_to_active_audio_target() {
     engine_event_tx
         .send(EngineEvent::Fade(WaitEvent::Started {
             instance_id: fade_id,
-            position: 0.0,
+            position: secs(0),
             duration: fade_param.duration,
         }))
         .await
@@ -2163,7 +2171,7 @@ async fn fade_cue_targeting_group_fades_all_descendant_audio_children() {
     let child_b = Uuid::new_v4();
     let fade_id = Uuid::new_v4();
     let fade_param = FadeParam {
-        duration: 2.0,
+        duration: secs(2),
         easing: Easing::Linear,
     };
 
@@ -2175,7 +2183,7 @@ async fn fade_cue_targeting_group_fades_all_descendant_audio_children() {
             fade_id,
             None,
             group_id,
-            Decibels::from(-12.0),
+            Decibels::new(-12.0).unwrap(),
             fade_param,
             false,
         ),
@@ -2222,7 +2230,7 @@ async fn fade_cue_targeting_group_fades_all_descendant_audio_children() {
     let mut faded = std::collections::HashSet::new();
     for _ in 0..2 {
         if let AudioCommand::FadeVolume { id, volume, .. } = audio_rx.recv().await.unwrap() {
-            assert_eq!(volume, Decibels::from(-12.0));
+            assert_eq!(volume, Decibels::new(-12.0).unwrap());
             faded.insert(id);
         } else {
             panic!("expected AudioCommand::FadeVolume");
@@ -2256,8 +2264,8 @@ async fn seek_to_sends_audio_command_for_active_audio_cue() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: cue_id,
-            position: 0.0,
-            duration: 10.0,
+            position: secs(0),
+            duration: secs(10),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -2268,12 +2276,12 @@ async fn seek_to_sends_audio_command_for_active_audio_cue() {
     ));
 
     exec_tx
-        .send(ExecutorCommand::SeekTo(cue_id, 12.5))
+        .send(ExecutorCommand::SeekTo(cue_id, secs(12)))
         .await
         .unwrap();
     assert!(matches!(
         audio_rx.recv().await.unwrap(),
-        AudioCommand::SeekTo { id, position } if id == cue_id && position == 12.5
+        AudioCommand::SeekTo { id, position } if id == cue_id && position == secs(12)
     ));
 }
 
@@ -2302,8 +2310,8 @@ async fn seek_by_sends_audio_command_for_active_audio_cue() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: cue_id,
-            position: 0.0,
-            duration: 10.0,
+            position: secs(0),
+            duration: secs(10),
             initial_params: AudioStateParam::default(),
         }))
         .await
@@ -2314,12 +2322,12 @@ async fn seek_by_sends_audio_command_for_active_audio_cue() {
     ));
 
     exec_tx
-        .send(ExecutorCommand::SeekBy(cue_id, 3.0))
+        .send(ExecutorCommand::SeekBy(cue_id, secs(3), true))
         .await
         .unwrap();
     assert!(matches!(
         audio_rx.recv().await.unwrap(),
-        AudioCommand::SeekBy { id, amount } if id == cue_id && amount == 3.0
+        AudioCommand::SeekBy { id, amount, is_forward: true } if id == cue_id && amount == secs(3)
     ));
 }
 
@@ -2368,7 +2376,7 @@ async fn seek_to_is_noop_for_active_group_cue() {
     }
 
     exec_tx
-        .send(ExecutorCommand::SeekTo(group_id, 5.0))
+        .send(ExecutorCommand::SeekTo(group_id, secs(5)))
         .await
         .unwrap();
 
@@ -2409,8 +2417,8 @@ async fn perform_action_forwards_to_audio_engine_when_types_match() {
     engine_event_tx
         .send(EngineEvent::Audio(AudioEngineEvent::Started {
             instance_id: cue_id,
-            position: 0.0,
-            duration: 10.0,
+            position: secs(0),
+            duration: secs(10),
             initial_params: AudioStateParam::default(),
         }))
         .await

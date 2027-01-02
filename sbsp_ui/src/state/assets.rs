@@ -58,6 +58,19 @@ impl AssetResults {
         self.failed.clear();
     }
 
+    /// Forgets that anything was asked for, so that it is asked for again.
+    /// Answers may have been dropped on the way, or never come.
+    pub fn forget_requests(&mut self) {
+        self.processing.clear();
+    }
+
+    /// Forgets everything, requests included: for a host that is another
+    /// one, or the same one with another show under the same file names.
+    pub fn reset(&mut self) {
+        self.clear();
+        self.forget_requests();
+    }
+
     pub fn get(&self, path: &Path) -> Option<&AssetData> {
         self.results.get(path)
     }
@@ -79,12 +92,16 @@ impl AssetResults {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use sbsp_backend::model::units::Decibels;
+
     use super::*;
 
     fn metadata(path: &Path) -> AssetMetadata {
         AssetMetadata {
             path: path.to_path_buf(),
-            duration: Some(10.0),
+            duration: Some(Duration::from_secs(10)),
             channel_count: Some(2),
             sample_rate: 48000,
         }
@@ -95,7 +112,7 @@ mod tests {
             metadata: metadata(path),
             waveform: Vec::new(),
             integrated_lufs: None,
-            peak: 0.0,
+            peak: Decibels::IDENTITY,
             start_time: None,
             end_time: None,
         }
@@ -137,6 +154,34 @@ mod tests {
 
         assets.add_error(path.clone());
         assert!(!assets.should_request(&path));
+    }
+
+    #[test]
+    fn reset_forgets_what_is_in_flight_too() {
+        let mut assets = AssetResults::new();
+        let in_flight = PathBuf::from("/music/kick.wav");
+        let failed = PathBuf::from("/music/bad.wav");
+        assets.mark_processing(in_flight.clone());
+        assets.add_error(failed.clone());
+
+        assets.reset();
+
+        assert!(assets.should_request(&in_flight));
+        assert!(assets.should_request(&failed));
+    }
+
+    #[test]
+    fn forgetting_requests_keeps_the_results() {
+        let mut assets = AssetResults::new();
+        let in_flight = PathBuf::from("/music/kick.wav");
+        let failed = PathBuf::from("/music/bad.wav");
+        assets.mark_processing(in_flight.clone());
+        assets.add_error(failed.clone());
+
+        assets.forget_requests();
+
+        assert!(assets.should_request(&in_flight));
+        assert!(!assets.should_request(&failed));
     }
 
     #[test]

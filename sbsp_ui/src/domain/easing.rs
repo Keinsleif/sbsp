@@ -8,7 +8,7 @@
 //! target (host, remote, and eventually web) without needing `backend` or
 //! `protocol`.
 
-use sbsp_backend::model::cue::audio::Easing;
+use sbsp_backend::model::{cue::audio::Easing, units::EasingPower};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CurveKind {
@@ -23,7 +23,7 @@ pub enum CurveKind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Curve {
     pub kind: CurveKind,
-    pub power: Option<f64>,
+    pub power: Option<EasingPower>,
 }
 
 impl From<Easing> for Curve {
@@ -54,7 +54,7 @@ impl From<Curve> for Easing {
     /// widget's number input was somehow left empty) defaults to `2.0`,
     /// matching the original's fallback.
     fn from(curve: Curve) -> Self {
-        let power = curve.power.unwrap_or(2.0);
+        let power = curve.power.unwrap_or(EasingPower::QUAD);
         match curve.kind {
             CurveKind::Linear => Easing::Linear,
             CurveKind::InPow => Easing::InPow(power),
@@ -68,8 +68,9 @@ impl Curve {
     /// How far a fade has got (0..=1) after `x` (0..=1) of its time. The
     /// same curve as the backend's `Easing::get_factor`, which only exists
     /// with the `backend` feature; the editor draws it on every target.
-    pub fn factor(&self, x: f64) -> f64 {
-        let power = self.power.unwrap_or(2.0);
+    pub fn factor(&self, x: f64) -> f32 {
+        let x = x as f32;
+        let power = self.power.unwrap_or(EasingPower::QUAD).as_f32();
         match self.kind {
             CurveKind::Linear => x,
             CurveKind::InPow => x.powf(power),
@@ -100,7 +101,7 @@ mod tests {
         ] {
             let curve = Curve {
                 kind,
-                power: Some(3.0),
+                power: Some(EasingPower::CUBIC),
             };
             assert!((curve.factor(0.0)).abs() < 1e-12, "{kind:?} starts at 0");
             assert!(
@@ -114,9 +115,9 @@ mod tests {
     fn the_shapes_differ_where_they_should() {
         let at = |kind, power| Curve { kind, power }.factor(0.5);
         assert_eq!(at(CurveKind::Linear, None), 0.5);
-        assert_eq!(at(CurveKind::InPow, Some(2.0)), 0.25);
-        assert_eq!(at(CurveKind::OutPow, Some(2.0)), 0.75);
-        assert!((at(CurveKind::InOutPow, Some(2.0)) - 0.5).abs() < 1e-12);
+        assert_eq!(at(CurveKind::InPow, Some(EasingPower::QUAD)), 0.25);
+        assert_eq!(at(CurveKind::OutPow, Some(EasingPower::QUAD)), 0.75);
+        assert!((at(CurveKind::InOutPow, Some(EasingPower::QUAD)) - 0.5).abs() < 1e-12);
     }
 
     #[test]
@@ -133,12 +134,12 @@ mod tests {
 
     #[test]
     fn pow_variants_carry_intensity() {
-        let curve: Curve = Easing::InOutPow(3.0).into();
+        let curve: Curve = Easing::InOutPow(EasingPower::CUBIC).into();
         assert_eq!(
             curve,
             Curve {
                 kind: CurveKind::InOutPow,
-                power: Some(3.0)
+                power: Some(EasingPower::CUBIC)
             }
         );
     }
@@ -147,9 +148,9 @@ mod tests {
     fn round_trips() {
         for easing in [
             Easing::Linear,
-            Easing::InPow(1.5),
-            Easing::OutPow(2.5),
-            Easing::InOutPow(4.0),
+            Easing::InPow(EasingPower::new(1.5).unwrap()),
+            Easing::OutPow(EasingPower::new(2.5).unwrap()),
+            Easing::InOutPow(EasingPower::QUART),
         ] {
             let curve: Curve = easing.into();
             assert_eq!(Easing::from(curve), easing);
@@ -162,6 +163,6 @@ mod tests {
             kind: CurveKind::InPow,
             power: None,
         };
-        assert_eq!(Easing::from(curve), Easing::InPow(2.0));
+        assert_eq!(Easing::from(curve), Easing::InPow(EasingPower::QUAD));
     }
 }

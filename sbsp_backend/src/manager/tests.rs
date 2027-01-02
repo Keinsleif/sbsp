@@ -15,9 +15,10 @@ use crate::{
         ShowModel,
         cue::{
             Cue, CueChain, CueColor, CueCursorAdvanceTriggerOverride, CueList, CueParam,
-            audio::{AudioCueParam, Decibels, SoundType},
+            audio::{AudioCueParam, SoundType},
         },
         settings::{CursorAdvanceTrigger, ShowSettings},
+        units::{Decibels, Pan},
     },
 };
 use tempfile::{NamedTempFile, tempdir};
@@ -28,6 +29,10 @@ use super::{
     ShowModelHandle, ShowModelManager, command::InsertPosition, project::ProjectStatus,
     project::ProjectType,
 };
+
+const fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
 
 async fn setup_manager(
     initial_model: Option<ShowModel>,
@@ -67,7 +72,7 @@ fn make_audio_cue(id: Uuid, parent_id: Option<Uuid>, number: &str, target: PathB
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: secs(0),
         chain: CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -79,7 +84,7 @@ fn make_audio_cue(id: Uuid, parent_id: Option<Uuid>, number: &str, target: PathB
             end_time: None,
             fade_out_param: None,
             volume: Decibels::IDENTITY,
-            pan: 0.0,
+            pan: Pan::CENTER,
             repeat: false,
             sound_type: SoundType::Streaming,
             envelope: Vec::new(),
@@ -94,7 +99,7 @@ fn make_group_cue(id: Uuid, parent_id: Option<Uuid>, number: &str, children: Vec
         name: None,
         notes: "".to_string(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: secs(0),
         chain: CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -172,7 +177,7 @@ async fn update_cue() {
                         name: Some("test cue".into()),
                         notes: "note".into(),
                         color: CueColor::None,
-                        pre_wait: 0.0,
+                        pre_wait: secs(0),
                         chain: CueChain::DoNotChain,
                         treat_stop_as_completed: false,
                         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -184,7 +189,7 @@ async fn update_cue() {
                             end_time: None,
                             fade_out_param: None,
                             volume: Decibels::IDENTITY,
-                            pan: 0.0,
+                            pan: Pan::CENTER,
                             repeat: false,
                             sound_type: SoundType::Streaming,
                             envelope: Vec::new(),
@@ -211,7 +216,7 @@ async fn update_cue() {
         name: Some("test cue".into()),
         notes: "note".into(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: secs(0),
         chain: CueChain::DoNotChain,
         treat_stop_as_completed: true,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::Override(
@@ -225,7 +230,7 @@ async fn update_cue() {
             end_time: None,
             fade_out_param: None,
             volume: Decibels::IDENTITY,
-            pan: 0.0,
+            pan: Pan::CENTER,
             repeat: false,
             sound_type: SoundType::Streaming,
             envelope: Vec::new(),
@@ -290,7 +295,7 @@ async fn add_cue() {
         name: Some("test cue".into()),
         notes: "note".into(),
         color: CueColor::None,
-        pre_wait: 0.0,
+        pre_wait: secs(0),
         chain: CueChain::DoNotChain,
         treat_stop_as_completed: false,
         cursor_advance_trigger_override: CueCursorAdvanceTriggerOverride::None,
@@ -302,7 +307,7 @@ async fn add_cue() {
             end_time: None,
             fade_out_param: None,
             volume: Decibels::IDENTITY,
-            pan: 0.0,
+            pan: Pan::CENTER,
             repeat: false,
             sound_type: SoundType::Streaming,
             envelope: Vec::new(),
@@ -1042,4 +1047,27 @@ async fn load_from_file_fails_when_file_does_not_exist() {
     })
     .await;
     assert_eq!(path, missing_path);
+}
+
+#[tokio::test]
+async fn reset_sends_the_model_it_left_behind() {
+    let cue_id = Uuid::new_v4();
+    let (model_handle, mut event_rx) = setup_manager(
+        Some(build_model(
+            vec![make_audio_cue(cue_id, None, "1", PathBuf::from("a.mp3"))],
+            vec![cue_id],
+        )),
+        ProjectStatus::Unsaved,
+    )
+    .await;
+
+    model_handle.reset().await.unwrap();
+
+    let sent = recv_event_matching(&mut event_rx, |e| match e {
+        BackendEvent::ShowModelReset { model } => Some(model.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(sent.cue_list.cues.is_empty());
+    assert!(model_handle.read().await.cue_list.cues.is_empty());
 }

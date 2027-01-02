@@ -16,9 +16,16 @@ mod link;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 #[path = "port/web_link.rs"]
 pub(crate) mod link;
-#[cfg(feature = "web")]
-pub mod wire;
 
+#[cfg(client)]
+use sbsp_backend::api::client::ClientEvent;
+#[cfg(backend)]
+use sbsp_backend::{FullShowState, controller::state::SyncData, event::BackendEvent};
+#[cfg(backend)]
+use std::sync::Arc;
+
+#[cfg(any(feature = "host", feature = "remote"))]
+pub use link::EventSource;
 #[cfg(backend)]
 pub use link::Link;
 
@@ -29,9 +36,9 @@ pub use link::Link;
 #[derive(Clone)]
 pub enum Port {
     #[cfg(feature = "host")]
-    Host(crate::host::backend::HostPort),
+    Host(Arc<crate::host::backend::HostPort>),
     #[cfg(client)]
-    Remote(crate::remote::backend::RemotePort),
+    Remote(Arc<crate::remote::backend::RemotePort>),
 }
 
 #[cfg(backend)]
@@ -65,6 +72,24 @@ impl Port {
             Port::Remote(port) => Some(port),
             #[cfg(feature = "host")]
             _ => None,
+        }
+    }
+}
+
+#[cfg(backend)]
+pub enum PortEvent {
+    Event(BackendEvent),
+    FullState(Box<FullShowState>),
+    SyncState(SyncData),
+}
+
+#[cfg(client)]
+impl PortEvent {
+    fn from_client_event(event: ClientEvent) -> Self {
+        match event {
+            ClientEvent::Event(backend_event) => Self::Event(backend_event),
+            ClientEvent::FullState(full_show_state) => Self::FullState(full_show_state),
+            ClientEvent::SyncState(sync_data) => Self::SyncState(sync_data),
         }
     }
 }

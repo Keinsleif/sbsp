@@ -19,16 +19,17 @@
 use std::sync::Arc;
 
 use sbsp_backend::api::{ApiServerOptions, server::start_apiserver_with};
-use sbsp_backend::controller::state::ShowState;
+use sbsp_backend::controller::state::{ActiveCue, ShowState};
+use sbsp_backend::event::BackendEvent;
 use sbsp_backend::{BackendSettings, FullShowState, start_backend};
 use tokio::sync::{broadcast, watch};
 
-use crate::port::Link;
+use crate::port::{EventSource, Link};
 
-#[derive(Clone)]
 pub struct HostPort {
     link: Link,
     state_rx: watch::Receiver<ShowState>,
+    event_tx: broadcast::Sender<BackendEvent>,
     server: Arc<tokio::sync::Mutex<Server>>,
 }
 
@@ -74,16 +75,27 @@ impl HostPort {
     pub async fn start(
         settings_rx: watch::Receiver<BackendSettings>,
     ) -> anyhow::Result<(Self, FullShowState)> {
-        let (handle, state_rx, event_tx) = start_backend(settings_rx, true)?;
-        let full_state = handle.get_full_state().await?;
+        let (handle, state_rx, event_tx, mut event_rx) = start_backend(settings_rx, true)?;
+        let full_state = handle.get_full_state(&mut event_rx).await?;
 
         let port = Self {
-            link: Link::new(handle, event_tx, 0),
+            link: Link::new(handle, EventSource::Host(event_rx), 0),
             state_rx,
+            event_tx,
             server: Arc::new(tokio::sync::Mutex::new(Server::default())),
         };
 
         Ok((port, full_state))
+    }
+
+    /// The active cues as the host's state has them now.
+    pub fn active_cues(&self) -> Vec<ActiveCue> {
+        self.state_rx
+            .borrow()
+            .active_cues
+            .values()
+            .cloned()
+            .collect()
     }
 
     /// The server's options and whether it runs.
@@ -105,7 +117,7 @@ impl HostPort {
         let server = self.server.clone();
         let handle = self.link.handle();
         let state_rx = self.state_rx.clone();
-        let event_tx = self.link.event_tx();
+        let event_tx = self.event_tx.clone();
         async move {
             let mut server = server.lock().await;
             server.options = options.clone();

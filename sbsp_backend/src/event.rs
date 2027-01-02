@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::HashSet, path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -25,9 +25,6 @@ use crate::{
 pub enum BackendEvent {
     // Cue Status Events
     CueStatus(CueStatusEventParam),
-
-    // System Events
-    SyncState(SyncData),
 
     // Model Events
     ShowModelLoaded {
@@ -83,16 +80,16 @@ pub enum CueStatusEventParam {
     },
     Loaded {
         cue_id: Uuid,
-        position: f64,
-        duration: f64,
+        position: Duration,
+        duration: Duration,
     },
     PreWaitStarted {
         cue_id: Uuid,
-        duration: f64,
+        duration: Duration,
     },
     PreWaitPaused {
         cue_id: Uuid,
-        position: f64,
+        position: Duration,
     },
     PreWaitResumed {
         cue_id: Uuid,
@@ -102,13 +99,13 @@ pub enum CueStatusEventParam {
     },
     Started {
         cue_id: Uuid,
-        position: f64,
-        duration: f64,
+        position: Duration,
+        duration: Duration,
         params: StateParam,
     },
     Paused {
         cue_id: Uuid,
-        position: f64,
+        position: Duration,
     },
     Resumed {
         cue_id: Uuid,
@@ -121,7 +118,7 @@ pub enum CueStatusEventParam {
     },
     Seeked {
         cue_id: Uuid,
-        position: f64,
+        position: Duration,
     },
     Completed {
         cue_id: Uuid,
@@ -225,18 +222,4 @@ impl From<ExecutorEvent> for Option<BackendEvent> {
             status_param.map(BackendEvent::CueStatus)
         }
     }
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncData {
-    pub latency: f64,
-    pub cues: Vec<CueState>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct CueState {
-    pub id: Uuid,
-    pub position: f64,
 }

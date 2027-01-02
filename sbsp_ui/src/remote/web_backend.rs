@@ -5,47 +5,146 @@
 //! served the page (or any host, by address), with the same names as the
 //! native remote's `backend.rs` so the app uses either the same way.
 //!
-//! The browser cannot link the backend, so this speaks the host's protocol
-//! itself (`port::wire`): it authenticates, asks for the full state, and
-//! then runs one task that writes the queued commands and reads what the
-//! host sends, putting events, file lists and levels where the UI reads
-//! them (`port::Link`).
+//! The connection procedure is the one the native remote runs
+//! (`sbsp_backend::api::client::connection`); this supplies the browser's
+//! WebSocket and timers, and puts what the host sends where the UI reads it
+//! (`port::Link`).
 
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    task::{Context, Poll},
+    time::Duration,
 };
 
 use gloo_net::websocket::{Message, futures::WebSocket};
 use gloo_timers::future::TimeoutFuture;
 use iced::futures::{
-    FutureExt, SinkExt, StreamExt,
+    FutureExt, Sink, Stream, StreamExt,
     channel::{mpsc, oneshot},
-    future::{self, Either, Shared},
+    future::Shared,
 };
 use sbsp_backend::{
     FullShowState,
-    api::{FileList, Permissions, WsCommand, WsError, WsFeedback, client::ServiceEntry},
-    event::{BackendError, BackendEvent},
+    api::{
+        FileList, Role, WsCommand,
+        client::{
+            ConnectError, ServiceEntry,
+            connection::{Clock, Output, establish},
+        },
+        codec::Payload,
+    },
 };
+use tokio::sync::watch;
 
-use crate::port::link::{Handoff, Levels, subscribe};
-use crate::port::{Link, wire};
+use super::PREFERRED_FORMAT;
+pub use super::RemotePortConnectError;
+use crate::port::Link;
+use crate::port::link::Handoff;
 
 /// Numbers the connections, so each has its own event subscription.
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 
-/// Connecting and authenticating (the browser reports a failed connection
-/// only as a closed socket), then the first state.
-const AUTH_TIMEOUT_MS: u32 = 15_000;
-const STATE_TIMEOUT_MS: u32 = 10_000;
+/// How long the host may send nothing before the connection is taken for
+/// lost. The browser shows only data frames, not pings, so this has to be
+/// well above the host's sync tick (at most 10 s), which keeps it alive.
+const IDLE_TIMEOUT_MS: u32 = 25_000;
+
+struct WebClock;
+
+impl Clock for WebClock {
+    type Sleep = TimeoutFuture;
+
+    fn sleep(&self, duration: Duration) -> TimeoutFuture {
+        TimeoutFuture::new(u32::try_from(duration.as_millis()).unwrap_or(u32::MAX))
+    }
+}
+
+/// The browser's WebSocket as the connection procedure's socket.
+struct WebSocketAdapter {
+    socket: Pin<Box<WebSocket>>,
+    idle: Pin<Box<TimeoutFuture>>,
+}
+
+impl WebSocketAdapter {
+    fn new(socket: WebSocket) -> Self {
+        Self {
+            socket: Box::pin(socket),
+            idle: Box::pin(TimeoutFuture::new(IDLE_TIMEOUT_MS)),
+        }
+    }
+}
+
+impl Stream for WebSocketAdapter {
+    type Item = Result<Payload, String>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match self.socket.as_mut().poll_next(cx) {
+            Poll::Ready(Some(Ok(message))) => {
+                self.idle = Box::pin(TimeoutFuture::new(IDLE_TIMEOUT_MS));
+                Poll::Ready(Some(Ok(match message {
+                    Message::Text(text) => Payload::Text(text),
+                    Message::Bytes(bytes) => Payload::Binary(bytes),
+                })))
+            }
+            Poll::Ready(Some(Err(e))) => Poll::Ready(Some(Err(e.to_string()))),
+            Poll::Ready(None) => Poll::Ready(None),
+            Poll::Pending => match self.idle.as_mut().poll(cx) {
+                Poll::Ready(()) => {
+                    Poll::Ready(Some(Err("The host has been silent too long".to_string())))
+                }
+                Poll::Pending => Poll::Pending,
+            },
+        }
+    }
+}
+
+impl Sink<Payload> for WebSocketAdapter {
+    type Error = String;
+
+    fn poll_ready(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), String>> {
+        self.socket
+            .as_mut()
+            .poll_ready(cx)
+            .map_err(|e| e.to_string())
+    }
+
+    fn start_send(mut self: Pin<&mut Self>, payload: Payload) -> Result<(), String> {
+        let message = match payload {
+            Payload::Text(text) => Message::Text(text),
+            Payload::Binary(bytes) => Message::Bytes(bytes),
+        };
+        self.socket
+            .as_mut()
+            .start_send(message)
+            .map_err(|e| e.to_string())
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), String>> {
+        self.socket
+            .as_mut()
+            .poll_flush(cx)
+            .map_err(|e| e.to_string())
+    }
+
+    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), String>> {
+        self.socket
+            .as_mut()
+            .poll_close(cx)
+            .map_err(|e| e.to_string())
+    }
+}
 
 #[derive(Clone)]
 pub struct RemotePort {
     link: Link,
     address: String,
-    permission: Permissions,
-    files: Handoff<Vec<FileList>>,
+    role: Role,
+    files: Handoff<watch::Receiver<Vec<FileList>>>,
     disconnect_tx: mpsc::UnboundedSender<()>,
     closed: Shared<oneshot::Receiver<()>>,
 }
@@ -64,92 +163,50 @@ impl RemotePort {
     pub async fn connect(
         address: String,
         password: Option<String>,
-    ) -> anyhow::Result<(Self, FullShowState)> {
+    ) -> Result<(Self, FullShowState), RemotePortConnectError> {
         let url = format!("{}://{address}/ws", scheme());
-        let socket =
-            WebSocket::open(&url).map_err(|e| anyhow::anyhow!("Failed to open {url}: {e}"))?;
-        let (mut write, mut read) = socket.split();
+        let socket = WebSocket::open(&url).map_err(|e| {
+            RemotePortConnectError::Connect(ConnectError::Transport(format!(
+                "Failed to open WebSocket connection to {url}: {e}"
+            )))
+        })?;
 
-        let permission = with_timeout(AUTH_TIMEOUT_MS, "connecting to the host", async {
-            loop {
-                let message = read
-                    .next()
-                    .await
-                    .ok_or_else(|| anyhow::anyhow!("Connection closed during authentication."))?
-                    .map_err(|e| anyhow::anyhow!("WebSocket error during authentication: {e}"))?;
-                let Message::Text(text) = message else {
-                    continue;
-                };
-                match wire::decode(&text)? {
-                    WsFeedback::Hello { auth } => {
-                        let command = wire::authenticate(password.as_deref(), &auth);
-                        let text = wire::encode(&command)
-                            .ok_or_else(|| anyhow::anyhow!("Failed to encode a command."))?;
-                        write
-                            .send(Message::Text(text))
-                            .await
-                            .map_err(|e| anyhow::anyhow!("WebSocket send failed: {e}"))?;
-                    }
-                    WsFeedback::Authenticated { perm } => return Ok(perm),
-                    WsFeedback::Error(error) => {
-                        anyhow::bail!("Authentication rejected by server: {error:?}")
-                    }
-                    _ => anyhow::bail!("Unexpected message during authentication."),
-                }
-            }
-        })
-        .await?;
+        let mut established = establish(
+            WebSocketAdapter::new(socket),
+            WebClock,
+            password,
+            PREFERRED_FORMAT,
+        )
+        .await
+        .map_err(RemotePortConnectError::Connect)?;
+        let role = established.role();
+        log::info!(
+            "Authenticated with {address}; messages are in {:?}.",
+            established.format()
+        );
+        let state = established.take_state();
 
-        let request = wire::encode(&WsCommand::RequestFullShowState)
-            .ok_or_else(|| anyhow::anyhow!("Failed to encode a command."))?;
-        write
-            .send(Message::Text(request))
-            .await
-            .map_err(|e| anyhow::anyhow!("WebSocket send failed: {e}"))?;
-        let state = with_timeout(STATE_TIMEOUT_MS, "waiting for the show", async {
-            loop {
-                let message = read
-                    .next()
-                    .await
-                    .ok_or_else(|| anyhow::anyhow!("Connection closed before the show arrived."))?
-                    .map_err(|e| anyhow::anyhow!("WebSocket error: {e}"))?;
-                let Message::Text(text) = message else {
-                    continue;
-                };
-                match wire::decode(&text)? {
-                    WsFeedback::FullShowState(state) => return Ok(*state),
-                    WsFeedback::Error(error) => anyhow::bail!("The host refused: {error:?}"),
-                    // Events before the snapshot are older than it.
-                    _ => {}
-                }
-            }
-        })
-        .await?;
-
-        let (commands_tx, commands_rx) = mpsc::unbounded::<String>();
-        let (events_tx, events_rx) = mpsc::unbounded::<BackendEvent>();
-        let (files_tx, files_rx) = mpsc::unbounded::<Vec<FileList>>();
-        let (disconnect_tx, disconnect_rx) = mpsc::unbounded::<()>();
+        let (commands_tx, commands_rx) = mpsc::unbounded::<WsCommand>();
+        let (disconnect_tx, mut disconnect_rx) = mpsc::unbounded::<()>();
         let (closed_tx, closed_rx) = oneshot::channel::<()>();
-        let level = Arc::new(Levels::default());
+        let (output, subscriptions) = Output::channel();
 
-        wasm_bindgen_futures::spawn_local(pump(
-            write,
-            read,
-            commands_rx,
-            disconnect_rx,
-            events_tx,
-            files_tx,
-            level.clone(),
-            closed_tx,
-        ));
+        wasm_bindgen_futures::spawn_local(async move {
+            let shutdown = async move {
+                disconnect_rx.next().await;
+            };
+            established
+                .run(WebClock, commands_rx, shutdown, output)
+                .await;
+            let _ = closed_tx.send(());
+        });
 
         let id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
         let port = Self {
-            link: Link::new(commands_tx, events_rx, level, id),
+            link: Link::new(commands_tx, subscriptions.events, subscriptions.level, id),
             address,
-            permission,
-            files: Arc::new(Mutex::new(Some(files_rx))),
+            role,
+            files: Arc::new(Mutex::new(Some(subscriptions.files))),
             disconnect_tx,
             closed: closed_rx.shared(),
         };
@@ -157,8 +214,8 @@ impl RemotePort {
     }
 
     /// What the host lets this connection do.
-    pub fn permission(&self) -> Permissions {
-        self.permission
+    pub fn role(&self) -> Role {
+        self.role
     }
 
     pub fn address(&self) -> &str {
@@ -191,7 +248,7 @@ impl RemotePort {
 
     /// The lists of files the host sends after `request_file_list`.
     pub fn file_lists(&self) -> iced::Subscription<Vec<FileList>> {
-        subscribe(self.files.clone(), self.link.id(), "sbsp-web-file-lists")
+        crate::port::link::file_lists(self.files.clone(), self.link.id())
     }
 }
 
@@ -202,114 +259,6 @@ fn scheme() -> &'static str {
         .and_then(|window| window.location().protocol().ok())
         .is_some_and(|protocol| protocol == "https:");
     if secure { "wss" } else { "ws" }
-}
-
-async fn with_timeout<T>(
-    millis: u32,
-    what: &str,
-    work: impl std::future::Future<Output = anyhow::Result<T>>,
-) -> anyhow::Result<T> {
-    match future::select(Box::pin(work), Box::pin(TimeoutFuture::new(millis))).await {
-        Either::Left((result, _)) => result,
-        Either::Right(_) => anyhow::bail!("Timed out while {what}."),
-    }
-}
-
-enum Wake {
-    Frame(Option<Result<Message, gloo_net::websocket::WebSocketError>>),
-    Command(Option<String>),
-    Disconnect,
-}
-
-/// Runs for as long as the connection does: writes what the UI queued,
-/// reads what the host sends.
-#[allow(clippy::too_many_arguments)]
-async fn pump(
-    mut write: iced::futures::stream::SplitSink<WebSocket, Message>,
-    mut read: iced::futures::stream::SplitStream<WebSocket>,
-    mut commands: mpsc::UnboundedReceiver<String>,
-    mut disconnect: mpsc::UnboundedReceiver<()>,
-    events: mpsc::UnboundedSender<BackendEvent>,
-    files: mpsc::UnboundedSender<Vec<FileList>>,
-    level: Arc<Levels>,
-    closed: oneshot::Sender<()>,
-) {
-    loop {
-        let wake = match future::select(
-            read.next().map(Wake::Frame),
-            future::select(
-                commands.next().map(Wake::Command),
-                disconnect.next().map(|_| Wake::Disconnect),
-            ),
-        )
-        .await
-        {
-            Either::Left((wake, _)) => wake,
-            Either::Right((Either::Left((wake, _)), _)) => wake,
-            Either::Right((Either::Right((wake, _)), _)) => wake,
-        };
-
-        match wake {
-            Wake::Frame(Some(Ok(Message::Text(text)))) => feed(&text, &events, &files, &level),
-            Wake::Frame(Some(Ok(Message::Bytes(_)))) => {}
-            Wake::Frame(Some(Err(e))) => {
-                log::info!("WebSocket closed: {e}");
-                break;
-            }
-            Wake::Frame(None) => {
-                log::info!("WebSocket closed by the host.");
-                break;
-            }
-            Wake::Command(Some(text)) => {
-                if let Err(e) = write.send(Message::Text(text)).await {
-                    log::info!("WebSocket send failed: {e}");
-                    break;
-                }
-            }
-            // Every handle to the connection is gone.
-            Wake::Command(None) => break,
-            Wake::Disconnect => {
-                let _ = write.close().await;
-                break;
-            }
-        }
-    }
-    let _ = closed.send(());
-}
-
-/// Puts one message from the host where the UI reads it.
-fn feed(
-    text: &str,
-    events: &mpsc::UnboundedSender<BackendEvent>,
-    files: &mpsc::UnboundedSender<Vec<FileList>>,
-    level: &Levels,
-) {
-    let failed = |id: usize, message: &str| {
-        let _ = events.unbounded_send(BackendEvent::OperationFailed {
-            error: BackendError::Custom {
-                id,
-                message: message.to_string(),
-            },
-        });
-    };
-
-    match wire::decode(text) {
-        Ok(WsFeedback::Event(event)) => {
-            let _ = events.unbounded_send(*event);
-        }
-        Ok(WsFeedback::AssetList(list)) => {
-            let _ = files.unbounded_send(list);
-        }
-        Ok(WsFeedback::Level { left, right }) => level.set(left, right),
-        Ok(WsFeedback::Error(WsError::AuthenticationFailed)) => failed(1, "Authentication Failed"),
-        Ok(WsFeedback::Error(WsError::AuthenticationRateLimitExceeded)) => {
-            failed(2, "Authentication rate limit exceeded.")
-        }
-        Ok(WsFeedback::Error(WsError::PermissionDenied)) => failed(3, "Permission denied."),
-        // The snapshot is only asked for at connect time.
-        Ok(_) => {}
-        Err(e) => log::error!("Invalid message received: {e}"),
-    }
 }
 
 /// There is no looking for hosts from a browser.

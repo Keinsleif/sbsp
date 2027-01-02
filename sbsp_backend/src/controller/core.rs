@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2025 Keinsleif (https://github.com/Keinsleif)
 
+use std::time::Duration;
+
 use anyhow::Result;
 use tokio::sync::{broadcast, mpsc, watch};
 use uuid::Uuid;
@@ -13,6 +15,8 @@ use crate::{
 };
 
 use super::{ControllerCommand, CueControllerHandle};
+
+const POSITION_PUSH_STEP: Duration = Duration::from_millis(100);
 
 pub struct CueController {
     model_handle: ShowModelHandle,
@@ -139,11 +143,15 @@ impl CueController {
                 }
                 Ok(())
             }
-            ControllerCommand::SeekBy(cue_id, amount) => {
+            ControllerCommand::SeekBy(cue_id, amount, direction) => {
                 if self.model_handle.is_cue_exists(&cue_id).await {
                     if state.active_cues.contains_key(&cue_id) {
                         self.executor_tx
-                            .send(ExecutorCommand::SeekBy(cue_id, amount))
+                            .send(ExecutorCommand::SeekBy(
+                                cue_id,
+                                amount,
+                                direction.is_forward(),
+                            ))
                             .await?;
                     } else {
                         anyhow::bail!("SeekBy: cue is not executed. cue_id={}", cue_id);
@@ -387,8 +395,8 @@ impl CueController {
                 ..
             } => {
                 if let Some(active_cue) = show_state.active_cues.get_mut(cue_id) {
-                    if (position - active_cue.position).abs() > 0.1 {
-                        active_cue.position = (position * 10.0).floor() / 10.0;
+                    if position.abs_diff(active_cue.position) > POSITION_PUSH_STEP {
+                        active_cue.position = floor_position(position);
                         state_changed = true;
                     }
                     if active_cue.duration != *duration {
@@ -448,8 +456,8 @@ impl CueController {
                 duration,
             } => {
                 if let Some(active_cue) = show_state.active_cues.get_mut(cue_id) {
-                    if (position - active_cue.position).abs() > 0.1 {
-                        active_cue.position = (position * 10.0).floor() / 10.0;
+                    if position.abs_diff(active_cue.position) > POSITION_PUSH_STEP {
+                        active_cue.position = floor_position(position);
                         state_changed = true;
                     }
                     if active_cue.duration != *duration {
@@ -480,13 +488,13 @@ impl CueController {
             }
             ExecutorEvent::PreWaitStarted { cue_id, duration } => {
                 if let Some(active_cue) = show_state.active_cues.get_mut(cue_id) {
-                    active_cue.position = 0.0;
+                    active_cue.position = Duration::ZERO;
                     active_cue.duration = *duration;
                     active_cue.status = PlaybackStatus::PreWaiting;
                 } else {
                     let active_cue = ActiveCue {
                         cue_id: *cue_id,
-                        position: 0.0,
+                        position: Duration::ZERO,
                         duration: *duration,
                         status: PlaybackStatus::PreWaiting,
                         params: StateParam::None,
@@ -501,8 +509,8 @@ impl CueController {
                 duration,
             } => {
                 if let Some(active_cue) = show_state.active_cues.get_mut(cue_id) {
-                    if (position - active_cue.position).abs() > 0.1 {
-                        active_cue.position = (position * 10.0).floor() / 10.0;
+                    if position.abs_diff(active_cue.position) > POSITION_PUSH_STEP {
+                        active_cue.position = floor_position(position);
                         state_changed = true;
                     }
                     if active_cue.duration != *duration {
@@ -552,16 +560,48 @@ impl CueController {
             ExecutorEvent::AudioOutputFallback { .. } => {}
         }
 
-        if state_changed && self.state_tx.send(show_state).is_err() {
-            log::trace!("No UI clients are listening to state updates.");
-        }
-
-        if send_event
-            && let Some(ui_event) = event.into()
-            && self.event_tx.send(ui_event).is_err()
-        {
-            log::trace!("No UI clients are listening to playback events.");
-        }
+        let ui_event: Option<BackendEvent> = if send_event { event.into() } else { None };
+        publish(
+            &self.state_tx,
+            &self.event_tx,
+            state_changed.then_some(show_state),
+            ui_event,
+        );
         Ok(())
     }
+}
+
+/// Publishes a state change and its event as one step for
+/// [`crate::read_playback_state`]: it sees both or neither.
+pub(crate) fn publish(
+    state_tx: &watch::Sender<ShowState>,
+    event_tx: &broadcast::Sender<BackendEvent>,
+    state: Option<ShowState>,
+    event: Option<BackendEvent>,
+) {
+    let send = |event: BackendEvent| {
+        if event_tx.send(event).is_err() {
+            log::trace!("No UI clients are listening to playback events.");
+        }
+    };
+    match state {
+        Some(state) => state_tx.send_modify(|current| {
+            *current = state;
+            if let Some(event) = event {
+                send(event);
+            }
+        }),
+        None => {
+            if let Some(event) = event {
+                send(event);
+            }
+        }
+    }
+}
+
+#[inline]
+fn floor_position(d: &Duration) -> Duration {
+    let th_millis = POSITION_PUSH_STEP.as_millis() as u32;
+    let subsec_millis = (d.subsec_millis() / th_millis) * th_millis;
+    Duration::new(d.as_secs(), subsec_millis * 1_000_000)
 }

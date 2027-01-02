@@ -106,12 +106,8 @@ impl<Message> canvas::Program<Message> for CurveProgram {
 /// Where on the picture (0 = top, 1 = bottom) a fade is, given how far it
 /// has got (`factor`, 0..=1): a fade in climbs from the bottom, a fade out
 /// falls from the top.
-pub fn point_height(factor: f64, falling: bool) -> f32 {
-    if falling {
-        factor as f32
-    } else {
-        1.0 - factor as f32
-    }
+pub fn point_height(factor: f32, falling: bool) -> f32 {
+    if falling { factor } else { 1.0 - factor }
 }
 
 #[cfg(test)]
