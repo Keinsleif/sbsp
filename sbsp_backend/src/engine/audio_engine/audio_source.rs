@@ -245,11 +245,11 @@ pub struct AudioSource {
     current_channel: u16,
     frames_counted: usize,
     playing_frames_counted: u64,
+    stop_on_fade_complete: bool,
     current_frame_factor: f32,
     transport_gain: Volume,
     level: Volume,
     fade: Volume,
-    stop_on_fade_complete: bool,
     envelope: Envelope,
 }
 
@@ -282,12 +282,13 @@ impl AudioSource {
             SoundType::Streaming => Box::new(adapted),
         };
 
-        let channels = input.channels();
-        let sample_rate = input.sample_rate();
-        let fadeout_param = settings.fadeout_param.unwrap_or(DEFAULT_FADE_PARAM);
         let shared = Arc::new(AudioSourceShared::new(settings.repeat));
         let (control_pr, control_co) = RingBuffer::new(32);
-        let control_volume = if let Some(fadein_param) = settings.fadein_param {
+        let channels = input.channels();
+        let sample_rate = input.sample_rate();
+        let duration = input.total_duration().unwrap_or(Duration::ZERO);
+        let update_interval = Self::calculate_interval(&sample_rate);
+        let transport_gain = if let Some(fadein_param) = settings.fadein_param {
             Volume::new_with_fade(
                 Decibels::MUTE,
                 Decibels::IDENTITY,
@@ -297,8 +298,15 @@ impl AudioSource {
         } else {
             Volume::new(Decibels::IDENTITY, sample_rate)
         };
-        let update_interval = Self::calculate_interval(&sample_rate);
-        let duration = input.total_duration().unwrap_or(Duration::ZERO);
+        let level = Volume::new(settings.volume, sample_rate);
+        let fade = Volume::new(Decibels::IDENTITY, sample_rate);
+        let envelope = Envelope::new(settings.envelope, duration, sample_rate);
+        let current_frame_factor = transport_gain
+            .level()
+            .stack(level.level())
+            .stack(fade.level())
+            .stack(envelope.level())
+            .as_amplitude();
 
         Ok((
             Self {
@@ -306,19 +314,19 @@ impl AudioSource {
                 state: AudioPlaybackState::Loaded,
                 shared: shared.clone(),
                 control: control_co,
-                fadeout_param,
+                fadeout_param: settings.fadeout_param.unwrap_or(DEFAULT_FADE_PARAM),
                 sample_rate,
                 channel_count: channels,
                 update_interval,
                 current_channel: channels.get(),
                 frames_counted: update_interval,
                 playing_frames_counted: 0,
-                current_frame_factor: 1.0,
-                transport_gain: control_volume,
-                level: Volume::new(settings.volume, sample_rate),
-                fade: Volume::new(Decibels::IDENTITY, sample_rate),
                 stop_on_fade_complete: false,
-                envelope: Envelope::new(settings.envelope, duration, sample_rate),
+                current_frame_factor,
+                transport_gain,
+                level,
+                fade,
+                envelope,
             },
             AudioSourceHandle {
                 shared,
