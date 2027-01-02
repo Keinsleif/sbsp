@@ -2,6 +2,19 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [docs-2.0.1](https://github.com/Keinsleif/sbsp/compare/5bc0179a7cd49df8187a55081e8903f2caf73c44..docs-2.0.1) - 2027-01-02
+
+### Bug Fixes
+
+- api state sync & connection rework (#257) - ([5bc0179](https://github.com/Keinsleif/sbsp/commit/5bc0179a7cd49df8187a55081e8903f2caf73c44)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Miscellaneous Chores
+
+- update deps (#270) - ([0160bb3](https://github.com/Keinsleif/sbsp/commit/0160bb375e91bd4e92fa0416165c48121a5c965a)) - [@Keinsleif](https://github.com/Keinsleif)
+- update deps (#263) - ([aaef82e](https://github.com/Keinsleif/sbsp/commit/aaef82e62ff14b6929da899c31744727ce953613)) - [@Keinsleif](https://github.com/Keinsleif)
+
+- - -
+
 ## [docs-2.0.0](https://github.com/Keinsleif/sbsp/compare/d37d48b5713d0816fe2b40587d6ecaf95c958ba1..docs-2.0.0) - 2026-12-06
 
 ### Features

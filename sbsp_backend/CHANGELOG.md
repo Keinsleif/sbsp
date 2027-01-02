@@ -2,6 +2,39 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [backend-2.1.0](https://github.com/Keinsleif/sbsp/compare/5bc0179a7cd49df8187a55081e8903f2caf73c44..backend-2.1.0) - 2027-01-02
+
+### Features
+
+- api version negotiating (#258) - ([e270d8a](https://github.com/Keinsleif/sbsp/commit/e270d8a08ea10ffe89ea2c18ff805b28c7cdc5ee)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Bug Fixes
+
+- review findings (#265) - ([1fc1457](https://github.com/Keinsleif/sbsp/commit/1fc1457eb49ffb6c7f9b9e7be72606d1d3450a7c)) - [@Keinsleif](https://github.com/Keinsleif)
+- api state sync & connection rework (#257) - ([5bc0179](https://github.com/Keinsleif/sbsp/commit/5bc0179a7cd49df8187a55081e8903f2caf73c44)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Build system
+
+- fix permission & tool warnings (#262) - ([c252f2b](https://github.com/Keinsleif/sbsp/commit/c252f2b1ba0ec18eb1c7c492dc18a3bfb35edcdb)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Refactoring
+
+- client abstraction (#266) - ([c72479c](https://github.com/Keinsleif/sbsp/commit/c72479cae24d88c0d5ca0ed670eb68973c963ff4)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Miscellaneous Chores
+
+- update deps (#263) - ([aaef82e](https://github.com/Keinsleif/sbsp/commit/aaef82e62ff14b6929da899c31744727ce953613)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Core changes
+
+#### Features
+
+- (**backend**) float deserializer types for Pan, EasingPower and DurationRange (#267) - ([9640a1d](https://github.com/Keinsleif/sbsp/commit/9640a1d329c454adcf570201f9ef4322d825a8a1)) - [@Keinsleif](https://github.com/Keinsleif)
+- (**backend**) use Duration and Decibels types in API (#261) - ([72de42e](https://github.com/Keinsleif/sbsp/commit/72de42e1697cf556bfffad44ee70209c54853707)) - [@Keinsleif](https://github.com/Keinsleif)
+- (**backend**) binary data format api (#259) - ([1f3e5fc](https://github.com/Keinsleif/sbsp/commit/1f3e5fc807e479deb252a6a215bfd7530db470b0)) - [@Keinsleif](https://github.com/Keinsleif)
+
+- - -
+
 ## [backend-2.0.0](https://github.com/Keinsleif/sbsp/compare/c7331d653fd4ebd6a44c29470add749738f0f4dd..backend-2.0.0) - 2026-12-06
 
 ### Features

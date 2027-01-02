@@ -5,6 +5,29 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [3.1.0](https://github.com/Keinsleif/sbsp/compare/8b683fe94b65f694de4aa9456b4e684091cdac4b..3.1.0) - 2027-01-02
+
+### Package updates
+- [docs](sbsp_docs) bumped to [docs-2.0.1](https://github.com/Keinsleif/sbsp/compare/docs-2.0.0..docs-2.0.1)
+- [ui](sbsp_ui) bumped to [ui-3.1.0](https://github.com/Keinsleif/sbsp/compare/ui-3.0.0..ui-3.1.0)
+- [backend](sbsp_backend) bumped to [backend-2.1.0](https://github.com/Keinsleif/sbsp/compare/backend-2.0.0..backend-2.1.0)
+
+### Bug Fixes
+
+- api state sync & connection rework (#257) - ([5bc0179](https://github.com/Keinsleif/sbsp/commit/5bc0179a7cd49df8187a55081e8903f2caf73c44)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Build system
+
+- fix permission & tool warnings (#262) - ([c252f2b](https://github.com/Keinsleif/sbsp/commit/c252f2b1ba0ec18eb1c7c492dc18a3bfb35edcdb)) - [@Keinsleif](https://github.com/Keinsleif)
+- fix build-release workflow (#255) - ([8b683fe](https://github.com/Keinsleif/sbsp/commit/8b683fe94b65f694de4aa9456b4e684091cdac4b)) - [@Keinsleif](https://github.com/Keinsleif)
+
+### Miscellaneous Chores
+
+- update deps (#270) - ([0160bb3](https://github.com/Keinsleif/sbsp/commit/0160bb375e91bd4e92fa0416165c48121a5c965a)) - [@Keinsleif](https://github.com/Keinsleif)
+- update deps (#263) - ([aaef82e](https://github.com/Keinsleif/sbsp/commit/aaef82e62ff14b6929da899c31744727ce953613)) - [@Keinsleif](https://github.com/Keinsleif)
+
+- - -
+
 ## [3.0.0](https://github.com/Keinsleif/sbsp/compare/3745e1c657ccdf79b08ca7c39f7182c93f53d219..3.0.0) - 2026-12-06
 
 ### Package updates
