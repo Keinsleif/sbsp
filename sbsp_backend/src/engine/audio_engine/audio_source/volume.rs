@@ -81,12 +81,7 @@ impl Volume {
     #[inline]
     pub fn set_volume(&mut self, volume: Decibels, fade_param: FadeParam) {
         let info = VolumeFadeInfo::new(self.level, volume, fade_param, self.sample_rate);
-        if info.total_frames == 0 {
-            self.level = volume;
-            self.fade_info = None;
-        } else {
-            self.fade_info = Some(info);
-        }
+        self.fade_info = Some(info);
     }
 
     #[inline]
