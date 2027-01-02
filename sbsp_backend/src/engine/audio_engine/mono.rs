@@ -82,7 +82,7 @@ where
 {
     #[inline]
     fn current_span_len(&self) -> Option<usize> {
-        self.input.current_span_len()
+        None
     }
 
     #[inline]

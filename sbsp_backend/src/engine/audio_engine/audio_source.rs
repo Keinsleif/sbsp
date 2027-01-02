@@ -8,31 +8,25 @@ mod volume;
 
 pub use self::state::AudioPlaybackState;
 
-use std::{
-    num::NonZero,
-    ops::{Deref, DerefMut},
-    sync::Arc,
-    time::Duration,
-};
+use std::{fs::File, num::NonZero, path::PathBuf, sync::Arc, time::Duration};
 
-use rodio::{
-    ChannelCount, Sample, SampleRate, Source,
-    source::{SeekError, TakeDuration},
-};
+use rodio::{ChannelCount, Decoder, Sample, SampleRate, Source, source::SeekError};
 use rtrb::{Consumer, Producer, RingBuffer};
 use tokio::sync::oneshot;
 
 use self::{envelope::Envelope, shared::AudioSourceShared, volume::Volume};
 use super::{AudioCommandData, lowcost_skip::SkipDuration};
 use crate::{
-    engine::audio_engine::NANOS_PER_SEC,
+    engine::audio_engine::{
+        NANOS_PER_SEC,
+        format_adapter::{ChannelMapping, FormatAdapter},
+        static_source::StaticSource,
+    },
     model::{
-        cue::audio::{Easing, EnvelopeSegment, FadeParam},
-        units::{Decibels, Pan},
+        cue::audio::{Easing, EnvelopeSegment, FadeParam, SoundType},
+        units::Decibels,
     },
 };
-
-const MAX_CHANNELS: u16 = 128;
 
 const DEFAULT_FADE_PARAM: FadeParam = FadeParam {
     duration: Duration::from_millis(10),
@@ -47,7 +41,7 @@ enum AudioSourceControlCommand {
     HardStop,
     Seek {
         position: Duration,
-        result: oneshot::Sender<Result<(), anyhow::Error>>,
+        result: oneshot::Sender<Result<(), SeekError>>,
     },
     SetLevel {
         level: Decibels,
@@ -138,7 +132,7 @@ impl AudioSourceHandle {
         }
         match result_rx.await {
             Ok(Ok(_)) => Ok(position),
-            Ok(Err(err)) => Err(err),
+            Ok(Err(err)) => Err(err.into()),
             Err(err) => Err(anyhow::anyhow!("failed to retrieve seek result. {}", err)),
         }
     }
@@ -166,7 +160,7 @@ impl AudioSourceHandle {
         }
         match result_rx.await {
             Ok(Ok(_)) => Ok(position),
-            Ok(Err(err)) => Err(err),
+            Ok(Err(err)) => Err(err.into()),
             Err(err) => Err(anyhow::anyhow!("failed to retrieve seek result. {}", err)),
         }
     }
@@ -201,63 +195,9 @@ impl AudioSourceHandle {
     }
 }
 
-pub struct ChannelMapping {
-    input_channels: usize,
-    output_channels: usize,
-    map: Box<[f32]>,
-}
-
-impl ChannelMapping {
-    pub fn auto_map(in_n: usize, out_n: usize) -> Self {
-        let mut map = vec![0.0; in_n * out_n].into_boxed_slice();
-        match (in_n, out_n) {
-            (1, 2) => {
-                map[0] = 1.0;
-                map[1] = 1.0;
-            }
-            (2, 1) => {
-                map[0] = 0.5;
-                map[1] = 0.5;
-            }
-            (in_n, out_n) if in_n == out_n => {
-                for i in 0..out_n {
-                    map[i * out_n + i] = 1.0;
-                }
-            }
-            (in_n, out_n) => {
-                for i in 0..in_n.min(out_n) {
-                    map[i * out_n + i] = 1.0;
-                }
-            }
-        }
-        Self {
-            input_channels: in_n,
-            output_channels: out_n,
-            map,
-        }
-    }
-
-    /// generate channel mapping from pannig (-1.0..1.0 mapped to L..R). other channels are ignored.
-    pub fn from_pan(pan: Pan) -> Self {
-        let gain = pan.as_lr_gain();
-        Self {
-            input_channels: 2,
-            output_channels: 2,
-            map: Box::new([gain.0, 0.0, 0.0, gain.1]),
-        }
-    }
-
-    #[inline]
-    pub fn get_factor(&self, in_n: usize, out_n: usize) -> f32 {
-        if in_n < self.input_channels && out_n < self.output_channels {
-            self.map[in_n * self.output_channels + out_n]
-        } else {
-            0.0
-        }
-    }
-}
-
 pub struct AudioSourceSettings {
+    pub filepath: PathBuf,
+    pub sound_type: SoundType,
     pub repeat: bool,
     pub start_time: Option<Duration>,
     pub end_time: Option<Duration>,
@@ -265,147 +205,128 @@ pub struct AudioSourceSettings {
     pub fadein_param: Option<FadeParam>,
     pub volume: Decibels,
     pub channel_mapping: ChannelMapping,
+    pub output_channel_count: ChannelCount,
+    pub output_sample_rate: SampleRate,
     pub envelope: Vec<EnvelopeSegment>,
 }
 
-impl From<&AudioCommandData> for AudioSourceSettings {
-    fn from(value: &AudioCommandData) -> Self {
+impl AudioSourceSettings {
+    pub fn from_audio_command(
+        value: AudioCommandData,
+        output_channel_count: ChannelCount,
+        output_sample_rate: SampleRate,
+    ) -> Self {
         Self {
+            filepath: value.filepath,
+            sound_type: value.sound_type,
             repeat: value.repeat,
             start_time: value.start_time,
             end_time: value.end_time,
             fadeout_param: value.fade_out_param,
             fadein_param: value.fade_in_param,
             volume: value.volume,
-            channel_mapping: ChannelMapping::auto_map(2, 2),
-            envelope: value.envelope.clone(),
+            channel_mapping: ChannelMapping::from_pan(value.pan),
+            output_channel_count,
+            output_sample_rate,
+            envelope: value.envelope,
         }
     }
 }
 
-enum InnerSource<I> {
-    Original(I),
-    Skipped(SkipDuration<I>),
-    Taken(TakeDuration<I>),
-    Ranged(SkipDuration<TakeDuration<I>>),
-}
-
-impl<I> Deref for InnerSource<I>
-where
-    I: Source + 'static,
-{
-    type Target = dyn Source;
-
-    fn deref(&self) -> &Self::Target {
-        match self {
-            InnerSource::Original(inner) => inner as &dyn Source,
-            InnerSource::Skipped(skip_duration) => skip_duration as &dyn Source,
-            InnerSource::Taken(take_duration) => take_duration as &dyn Source,
-            InnerSource::Ranged(skip_duration) => skip_duration as &dyn Source,
-        }
-    }
-}
-
-impl<I> DerefMut for InnerSource<I>
-where
-    I: Source + 'static,
-{
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        match self {
-            InnerSource::Original(inner) => inner as &mut dyn Source,
-            InnerSource::Skipped(skip_duration) => skip_duration as &mut dyn Source,
-            InnerSource::Taken(take_duration) => take_duration as &mut dyn Source,
-            InnerSource::Ranged(skip_duration) => skip_duration as &mut dyn Source,
-        }
-    }
-}
-
-pub struct AudioSource<I>
-where
-    I: Source,
-{
-    input: InnerSource<I>,
+pub struct AudioSource {
+    input: Box<dyn Source + Send>,
+    state: AudioPlaybackState,
     shared: Arc<AudioSourceShared>,
     control: Consumer<AudioSourceControlCommand>,
-    settings: AudioSourceSettings,
     fadeout_param: FadeParam,
+    sample_rate: SampleRate,
+    channel_count: ChannelCount,
+    update_interval: usize,
     current_channel: u16,
-    offset_position: Duration,
     frames_counted: usize,
     playing_frames_counted: u64,
-    update_interval: usize,
-    current_span_channels: ChannelCount,
-    current_span_sample_rate: SampleRate,
+    current_frame_factor: f32,
     transport_gain: Volume,
     level: Volume,
     fade: Volume,
     stop_on_fade_complete: bool,
     envelope: Envelope,
-    output_buffer: Box<[Sample]>,
 }
 
-impl<I> AudioSource<I>
-where
-    I: Source + 'static,
-{
-    pub fn new(input: I, settings: AudioSourceSettings) -> (Self, AudioSourceHandle)
-    where
-        I: Source,
-    {
+impl AudioSource {
+    pub fn new(settings: AudioSourceSettings) -> Result<(Self, AudioSourceHandle), anyhow::Error> {
+        let file = File::open(settings.filepath)?;
+        let len = file.metadata()?.len();
+        let decoder = Decoder::builder()
+            .with_data(file)
+            .with_byte_len(len)
+            .with_seekable(true)
+            .build()?;
+        let ranged: Box<dyn Source + Send> = match (settings.start_time, settings.end_time) {
+            (None, None) => Box::new(decoder),
+            (None, Some(end)) => Box::new(decoder.take_duration(end)),
+            (Some(start), None) => Box::new(SkipDuration::new(decoder, start)),
+            (Some(start), Some(end)) => {
+                Box::new(SkipDuration::new(decoder.take_duration(end), start))
+            }
+        };
+        let adapted = FormatAdapter::new(
+            ranged,
+            settings.channel_mapping,
+            settings.output_channel_count,
+            settings.output_sample_rate,
+        );
+
+        let input: Box<dyn Source + Send> = match settings.sound_type {
+            SoundType::Static => Box::new(StaticSource::new(adapted)),
+            SoundType::Streaming => Box::new(adapted),
+        };
+
         let channels = input.channels();
         let sample_rate = input.sample_rate();
         let fadeout_param = settings.fadeout_param.unwrap_or(DEFAULT_FADE_PARAM);
         let shared = Arc::new(AudioSourceShared::new(settings.repeat));
         let (control_pr, control_co) = RingBuffer::new(32);
         let control_volume = if let Some(fadein_param) = settings.fadein_param {
-            Volume::new_with_fade(Decibels::MUTE, Decibels::IDENTITY, fadein_param)
+            Volume::new_with_fade(
+                Decibels::MUTE,
+                Decibels::IDENTITY,
+                fadein_param,
+                sample_rate,
+            )
         } else {
-            Volume::new(Decibels::IDENTITY)
+            Volume::new(Decibels::IDENTITY, sample_rate)
         };
-        let volume_db = settings.volume;
-        let envelope = settings.envelope.clone();
-        let output_buffer = vec![0.0; settings.channel_mapping.output_channels].into_boxed_slice();
         let update_interval = Self::calculate_interval(&sample_rate);
-
-        let input = match (settings.start_time, settings.end_time) {
-            (None, None) => InnerSource::Original(input),
-            (None, Some(end)) => InnerSource::Taken(input.take_duration(end)),
-            (Some(start), None) => InnerSource::Skipped(SkipDuration::new(input, start)),
-            (Some(start), Some(end)) => {
-                InnerSource::Ranged(SkipDuration::new(input.take_duration(end), start))
-            }
-        };
-
         let duration = input.total_duration().unwrap_or(Duration::ZERO);
 
-        (
+        Ok((
             Self {
                 input,
+                state: AudioPlaybackState::Loaded,
                 shared: shared.clone(),
                 control: control_co,
-                settings,
                 fadeout_param,
+                sample_rate,
+                channel_count: channels,
+                update_interval,
                 current_channel: channels.get(),
-                output_buffer,
-                current_span_channels: channels,
-                current_span_sample_rate: sample_rate,
-                offset_position: Duration::ZERO,
                 frames_counted: update_interval,
                 playing_frames_counted: 0,
-                update_interval,
+                current_frame_factor: 1.0,
                 transport_gain: control_volume,
-                level: Volume::new(volume_db),
-                fade: Volume::new(Decibels::IDENTITY),
+                level: Volume::new(settings.volume, sample_rate),
+                fade: Volume::new(Decibels::IDENTITY, sample_rate),
                 stop_on_fade_complete: false,
-                envelope: Envelope::new(envelope, duration),
+                envelope: Envelope::new(settings.envelope, duration, sample_rate),
             },
             AudioSourceHandle {
                 shared,
                 control: control_pr,
                 duration,
-                volume: volume_db,
+                volume: settings.volume,
             },
-        )
+        ))
     }
 
     fn calculate_interval(sample_rate: &NonZero<u32>) -> usize {
@@ -413,86 +334,78 @@ where
     }
 }
 
-impl<I> Iterator for AudioSource<I>
-where
-    I: Source + 'static,
-{
+impl Iterator for AudioSource {
     type Item = Sample;
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let mut state = self.shared.load_state();
-
-        if self.current_channel >= self.settings.channel_mapping.output_channels as u16 {
+        if self.current_channel >= self.channel_count.get() {
             self.current_channel = 0;
 
             if self.frames_counted >= self.update_interval {
                 self.frames_counted = 0;
 
-                if state.is_advancing() {
-                    self.shared.store_position(
-                        self.offset_position
-                            + frames_to_duration(
-                                self.playing_frames_counted,
-                                self.current_span_sample_rate,
-                            ),
-                    );
+                if self.state.is_advancing() {
+                    self.shared.store_position(frames_to_duration(
+                        self.playing_frames_counted,
+                        self.sample_rate,
+                    ));
                 }
 
                 // Command Handling
                 if let Ok(command) = self.control.pop() {
                     match command {
                         AudioSourceControlCommand::Start => {
-                            if matches!(state, AudioPlaybackState::Loaded) {
-                                state = AudioPlaybackState::Playing;
+                            if matches!(self.state, AudioPlaybackState::Loaded) {
+                                self.state = AudioPlaybackState::Playing;
                             }
                         }
                         AudioSourceControlCommand::Pause => {
                             if matches!(
-                                state,
+                                self.state,
                                 AudioPlaybackState::Playing | AudioPlaybackState::Resuming
                             ) {
-                                state = AudioPlaybackState::Pausing;
+                                self.state = AudioPlaybackState::Pausing;
                                 self.transport_gain
                                     .set_volume(Decibels::MUTE, DEFAULT_FADE_PARAM);
                             }
                         }
                         AudioSourceControlCommand::Resume => {
-                            if matches!(state, AudioPlaybackState::Paused) {
-                                state = AudioPlaybackState::Resuming;
+                            if matches!(self.state, AudioPlaybackState::Paused) {
+                                self.state = AudioPlaybackState::Resuming;
                                 self.transport_gain
                                     .set_volume(Decibels::IDENTITY, DEFAULT_FADE_PARAM);
                             }
                         }
-                        AudioSourceControlCommand::SoftStop => match state {
+                        AudioSourceControlCommand::SoftStop => match self.state {
                             AudioPlaybackState::Playing
                             | AudioPlaybackState::Pausing
                             | AudioPlaybackState::Resuming => {
-                                state = AudioPlaybackState::SoftStopping;
+                                self.state = AudioPlaybackState::SoftStopping;
                                 self.transport_gain
                                     .set_volume(Decibels::MUTE, self.fadeout_param);
                             }
                             AudioPlaybackState::Loaded | AudioPlaybackState::Paused => {
-                                state = AudioPlaybackState::Stopped;
+                                self.state = AudioPlaybackState::Stopped;
                             }
                             _ => {}
                         },
-                        AudioSourceControlCommand::HardStop => match state {
+                        AudioSourceControlCommand::HardStop => match self.state {
                             AudioPlaybackState::Playing
                             | AudioPlaybackState::Pausing
                             | AudioPlaybackState::Resuming
                             | AudioPlaybackState::SoftStopping => {
-                                state = AudioPlaybackState::HardStopping;
+                                self.state = AudioPlaybackState::HardStopping;
                                 self.transport_gain
                                     .set_volume(Decibels::MUTE, DEFAULT_FADE_PARAM);
                             }
                             AudioPlaybackState::Paused | AudioPlaybackState::Loaded => {
-                                state = AudioPlaybackState::Stopped;
+                                self.state = AudioPlaybackState::Stopped;
                             }
                             _ => {}
                         },
                         AudioSourceControlCommand::Seek { position, result } => {
-                            let _ = result.send(self.try_seek(position).map_err(|err| err.into()));
+                            let _ = result.send(self.try_seek(position));
                         }
                         AudioSourceControlCommand::SetLevel { level } => {
                             self.level.set_volume(level, DEFAULT_FADE_PARAM);
@@ -508,98 +421,60 @@ where
                     }
 
                     // State publish
-                    self.shared.store_state(state);
+                    self.shared.store_state(self.state);
                 }
             }
 
-            let dt = 1.0 / self.current_span_sample_rate.get() as f64;
-            if self.transport_gain.update(dt) {
-                match state {
+            let (tg_changed, tg_done) = self.transport_gain.update();
+
+            if tg_done {
+                match self.state {
                     AudioPlaybackState::Pausing => {
-                        state = AudioPlaybackState::Paused;
+                        self.state = AudioPlaybackState::Paused;
                     }
                     AudioPlaybackState::Resuming => {
-                        state = AudioPlaybackState::Playing;
+                        self.state = AudioPlaybackState::Playing;
                     }
                     AudioPlaybackState::SoftStopping | AudioPlaybackState::HardStopping => {
-                        state = AudioPlaybackState::Stopped;
+                        self.state = AudioPlaybackState::Stopped;
                     }
                     _ => {}
                 }
                 // State publish
-                self.shared.store_state(state);
+                self.shared.store_state(self.state);
             }
-            self.level.update(dt);
-            if self.fade.update(dt) && self.stop_on_fade_complete {
+            let (level_changed, _) = self.level.update();
+            let (fade_changed, fade_done) = self.fade.update();
+            if fade_done && self.stop_on_fade_complete {
                 self.stop_on_fade_complete = false;
-                match state {
+                match self.state {
                     AudioPlaybackState::Playing
                     | AudioPlaybackState::Pausing
                     | AudioPlaybackState::Resuming
                     | AudioPlaybackState::SoftStopping => {
-                        state = AudioPlaybackState::HardStopping;
+                        self.state = AudioPlaybackState::HardStopping;
                         self.transport_gain
                             .set_volume(Decibels::MUTE, DEFAULT_FADE_PARAM);
                     }
                     AudioPlaybackState::Paused | AudioPlaybackState::Loaded => {
-                        state = AudioPlaybackState::Stopped;
+                        self.state = AudioPlaybackState::Stopped;
                     }
                     _ => {}
                 }
-                self.shared.store_state(state);
+                self.shared.store_state(self.state);
             }
 
-            if state.is_advancing() {
-                let factor = (self
-                    .transport_gain
-                    .level
-                    .stack(self.level.level)
-                    .stack(self.fade.level)
-                    .stack(self.envelope.update(
-                        self.offset_position
-                            + frames_to_duration(
-                                self.playing_frames_counted,
-                                self.current_span_sample_rate,
-                            ),
-                    )))
-                .as_amplitude();
-
-                let mut completed = false;
-                let mut inputs = [0.0; MAX_CHANNELS as usize];
-                for i in 0..self.current_span_channels.get().min(MAX_CHANNELS) {
-                    let sample = self.input.next();
-                    if let Some(s) = sample {
-                        inputs[i as usize] = s;
-                    } else {
-                        completed = true;
-                        break;
-                    }
+            if self.state.is_advancing() {
+                let ev_changed = self.envelope.update(self.playing_frames_counted);
+                if tg_changed || level_changed || fade_changed || ev_changed {
+                    self.current_frame_factor = self
+                        .transport_gain
+                        .level()
+                        .stack(self.level.level())
+                        .stack(self.fade.level())
+                        .stack(self.envelope.level())
+                        .as_amplitude();
                 }
-
-                if !completed {
-                    for out_n in 0..self.settings.channel_mapping.output_channels {
-                        let mut out = 0.0;
-                        for (in_n, src) in inputs
-                            .iter()
-                            .take(self.settings.channel_mapping.input_channels)
-                            .enumerate()
-                        {
-                            out += self.settings.channel_mapping.get_factor(in_n, out_n) * src;
-                        }
-                        self.output_buffer[out_n] = out * factor;
-                    }
-                } else if self.shared.load_repeat() {
-                    let _ = self.try_seek(Duration::ZERO);
-                } else {
-                    state = match state {
-                        AudioPlaybackState::SoftStopping | AudioPlaybackState::HardStopping => {
-                            AudioPlaybackState::Stopped
-                        }
-                        _ => AudioPlaybackState::Completed,
-                    };
-                    // State publish
-                    self.shared.store_state(state);
-                };
 
                 self.playing_frames_counted += 1;
             }
@@ -608,10 +483,27 @@ where
         }
 
         // return samples
-        let sample = match state {
+        let sample = match self.state {
             AudioPlaybackState::Loaded | AudioPlaybackState::Paused => Some(0.0),
             AudioPlaybackState::Stopped | AudioPlaybackState::Completed => None,
-            _advancing => Some(self.output_buffer[self.current_channel as usize]),
+            _advancing => {
+                let mut sample = self.input.next();
+                if sample.is_none() && self.shared.load_repeat() {
+                    let _ = self.try_seek(Duration::ZERO);
+                    sample = self.input.next();
+                }
+                if sample.is_none() {
+                    self.state = match self.state {
+                        AudioPlaybackState::SoftStopping | AudioPlaybackState::HardStopping => {
+                            AudioPlaybackState::Stopped
+                        }
+                        _ => AudioPlaybackState::Completed,
+                    };
+                    // State publish
+                    self.shared.store_state(self.state);
+                }
+                sample.map(|s| s * self.current_frame_factor)
+            }
         };
 
         self.current_channel += 1;
@@ -620,10 +512,7 @@ where
     }
 }
 
-impl<I> Source for AudioSource<I>
-where
-    I: Source + 'static,
-{
+impl Source for AudioSource {
     #[inline]
     fn current_span_len(&self) -> Option<usize> {
         None
@@ -631,12 +520,12 @@ where
 
     #[inline]
     fn channels(&self) -> ChannelCount {
-        NonZero::new(self.settings.channel_mapping.output_channels as u16).unwrap() as ChannelCount
+        self.channel_count
     }
 
     #[inline]
     fn sample_rate(&self) -> SampleRate {
-        self.input.sample_rate()
+        self.sample_rate
     }
 
     #[inline]
@@ -646,23 +535,29 @@ where
 
     #[inline]
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        let result = self.input.try_seek(pos);
-        if result.is_ok() {
-            self.offset_position = pos;
-            self.shared.store_position(pos);
-            self.envelope.seek(pos);
-            self.playing_frames_counted = 0;
-            self.frames_counted = 0;
-            self.current_channel = 0;
-        }
-        result
+        self.input.try_seek(pos)?;
+
+        // Clamp to `total_duration`, similar to the saturating seek on the decoder side.
+        let target = match self.input.total_duration() {
+            Some(total) if pos > total => total,
+            _ => pos,
+        };
+
+        // Update `frame_count` using integer arithmetic, while preventing overflow and rounding errors.
+        let sample_rate = self.input.sample_rate().get() as u128;
+        let new_frame = target.as_secs() as u128 * sample_rate
+            + (target.subsec_nanos() as u128 * sample_rate) / NANOS_PER_SEC as u128;
+
+        self.playing_frames_counted = new_frame as u64;
+        self.envelope.seek(new_frame as u64);
+
+        self.shared.store_position(pos);
+        self.frames_counted = 0;
+        Ok(())
     }
 }
 
-impl<I> Drop for AudioSource<I>
-where
-    I: Source,
-{
+impl Drop for AudioSource {
     fn drop(&mut self) {
         if !self.shared.load_state().is_stopped() {
             self.shared.store_state(AudioPlaybackState::Stopped);

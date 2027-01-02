@@ -55,7 +55,11 @@ impl StaticSource {
 impl Source for StaticSource {
     #[inline]
     fn current_span_len(&self) -> Option<usize> {
-        Some(self.data.len())
+        Some(if self.index < self.data.len() {
+            self.data.len()
+        } else {
+            0
+        })
     }
 
     #[inline]
@@ -75,12 +79,10 @@ impl Source for StaticSource {
 
     #[inline]
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        let pos = pos.min(self.duration);
-        let target_sample = pos.as_nanos() as usize
-            * self.channels.get() as usize
-            * self.sample_rate.get() as usize
-            / NANOS_PER_SEC as usize;
-        self.index = target_sample;
+        let channels = self.channels.get() as usize;
+        let frame = pos.as_nanos() * self.sample_rate.get() as u128 / NANOS_PER_SEC as u128;
+
+        self.index = frame as usize * channels + self.index % channels;
         Ok(())
     }
 }

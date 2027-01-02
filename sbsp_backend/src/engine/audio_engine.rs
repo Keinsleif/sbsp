@@ -4,6 +4,7 @@
 mod audio_source;
 mod command;
 mod event;
+mod format_adapter;
 pub mod level_meter;
 mod lowcost_skip;
 mod mono;
@@ -14,7 +15,7 @@ pub use event::AudioEngineEvent;
 
 use anyhow::{Context, Result};
 use rodio::{
-    Decoder, Device, DeviceTrait, Source, SupportedStreamConfig,
+    ChannelCount, Device, DeviceTrait, SampleRate, Source, SupportedStreamConfig,
     cpal::{BufferSize, DeviceId, SampleFormat, SupportedBufferSize, traits::HostTrait},
     mixer::Mixer,
     source::Zero,
@@ -22,7 +23,6 @@ use rodio::{
 };
 use std::{
     collections::HashMap,
-    fs::File,
     str::FromStr as _,
     sync::{
         Arc,
@@ -42,18 +42,11 @@ use crate::{
     action::AudioAction,
     controller::state::AudioStateParam,
     engine::audio_engine::{
-        audio_source::{
-            AudioPlaybackState, AudioSource, AudioSourceHandle, AudioSourceSettings, ChannelMapping,
-        },
+        audio_source::{AudioPlaybackState, AudioSource, AudioSourceHandle, AudioSourceSettings},
         level_meter::LevelMeter,
-        static_source::StaticSource,
     },
     level::SharedLevel,
-    model::{
-        cue::audio::{FadeParam, SoundType},
-        settings::ShowAudioSettings,
-        units::Decibels,
-    },
+    model::{cue::audio::FadeParam, settings::ShowAudioSettings, units::Decibels},
 };
 
 const NANOS_PER_SEC: u64 = 1_000_000_000;
@@ -61,6 +54,8 @@ const NANOS_PER_SEC: u64 = 1_000_000_000;
 struct AudioOutput {
     _sink: MixerDeviceSink,
     mixer: Mixer,
+    sample_rate: SampleRate,
+    channel_count: ChannelCount,
 }
 
 impl AudioOutput {
@@ -145,6 +140,8 @@ impl AudioEngine {
         let output = AudioOutput {
             _sink: sink,
             mixer: main_mixer,
+            sample_rate,
+            channel_count,
         };
 
         Ok(Self {
@@ -199,6 +196,8 @@ impl AudioEngine {
         let output = AudioOutput {
             _sink: sink,
             mixer: main_mixer,
+            sample_rate,
+            channel_count,
         };
 
         Ok((
@@ -260,6 +259,8 @@ impl AudioEngine {
         self.output = Some(AudioOutput {
             _sink: sink,
             mixer: main_mixer,
+            sample_rate,
+            channel_count,
         });
         Ok(())
     }
@@ -402,60 +403,30 @@ impl AudioEngine {
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("Audio Mixer is not available"))?;
 
-        let mut settings = AudioSourceSettings::from(&data);
-        settings.channel_mapping = ChannelMapping::from_pan(data.pan);
-
-        let handle;
-        let duration;
-
         let filepath_clone = data.filepath.clone();
-        match data.sound_type {
-            SoundType::Static => {
-                let audio_source;
-                (audio_source, handle) =
-                    tokio::task::spawn_blocking(move || -> Result<(AudioSource<StaticSource>, AudioSourceHandle), anyhow::Error> {
-                        let file = File::open(filepath_clone)?;
-                        let len = file.metadata()?.len();
-                        let decoder = Decoder::builder().with_data(file).with_byte_len(len).with_seekable(true).build()?;
-                        Ok(AudioSource::new(StaticSource::new(decoder), settings))
-                    })
-                    .await?
-                    .with_context(|| {
-                        format!(
-                            "Failed to load sound data from: {}",
-                            data.filepath.display()
-                        )
-                    })?;
+        let settings =
+            AudioSourceSettings::from_audio_command(data, mixer.channel_count, mixer.sample_rate);
 
-                duration = audio_source.total_duration().unwrap_or(Duration::ZERO);
-                mixer.add(audio_source);
-            }
-            SoundType::Streaming => {
-                let audio_source;
-                (audio_source, handle) =
-                    tokio::task::spawn_blocking(move || -> Result<(AudioSource<Decoder<File>>, AudioSourceHandle), anyhow::Error> {
-                        let file = File::open(filepath_clone)?;
-                        let len = file.metadata()?.len();
-                        let decoder = Decoder::builder().with_data(file).with_byte_len(len).with_seekable(true).build()?;
-                        Ok(AudioSource::new(decoder, settings))
-                    })
-                    .await?
-                    .with_context(|| {
-                        format!(
-                            "Failed to load sound data from: {}",
-                            data.filepath.display()
-                        )
-                    })?;
+        let (audio_source, handle) = tokio::task::spawn_blocking(
+            move || -> Result<(AudioSource, AudioSourceHandle), anyhow::Error> {
+                AudioSource::new(settings)
+            },
+        )
+        .await?
+        .with_context(|| {
+            format!(
+                "Failed to load sound data from: {}",
+                filepath_clone.display()
+            )
+        })?;
 
-                duration = audio_source.total_duration().unwrap_or(Duration::ZERO);
-                mixer.add(audio_source);
-            }
-        }
+        let duration = audio_source.total_duration().unwrap_or(Duration::ZERO);
+        mixer.add(audio_source);
 
         log::info!(
             "LOAD: id={}, file={}, duration={}",
             id,
-            data.filepath.display(),
+            filepath_clone.display(),
             duration.as_secs_f64(),
         );
 

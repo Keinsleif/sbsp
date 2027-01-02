@@ -101,6 +101,11 @@ where
 
     #[inline]
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        self.input.try_seek(pos)
+        let res = self.input.try_seek(pos);
+        if res.is_ok() {
+            self.peak_frame = (0.0, 0.0);
+            self.frames_counted = 0;
+        }
+        res
     }
 }
