@@ -913,7 +913,7 @@ Software.
 
 - Used by
 
-    - [rangemap 1.10.0]( https://github.com/jeffparsons/rangemap )
+    - [rangemap 1.10.1]( https://github.com/jeffparsons/rangemap )
 
 ```text
 
@@ -1782,7 +1782,7 @@ Software.
 - Used by
 
     - [moxcms 0.8.2]( https://github.com/awxkee/moxcms.git )
-    - [pxfm 0.2.4]( https://github.com/awxkee/pxfm )
+    - [pxfm 0.2.5]( https://github.com/awxkee/pxfm )
 
 ```text
                                  Apache License
@@ -5648,8 +5648,8 @@ limitations under the License.
     - [base64 0.22.1]( https://github.com/marshallpierce/rust-base64 )
     - [base64 0.23.1]( https://github.com/marshallpierce/rust-base64 )
     - [bitflags 1.3.2]( https://github.com/bitflags/bitflags )
-    - [bitflags 2.13.2]( https://github.com/bitflags/bitflags )
-    - [bitstream-io 4.10.0]( https://github.com/tuffy/bitstream-io )
+    - [bitflags 2.13.4]( https://github.com/bitflags/bitflags )
+    - [bitstream-io 4.11.0]( https://github.com/tuffy/bitstream-io )
     - [blocking 1.7.0]( https://github.com/smol-rs/blocking )
     - [bumpalo 3.20.4]( https://github.com/fitzgen/bumpalo )
     - [cfg-if 1.0.5]( https://github.com/rust-lang/cfg-if )
@@ -5673,7 +5673,7 @@ limitations under the License.
     - [event-listener-strategy 0.5.4]( https://github.com/smol-rs/event-listener-strategy )
     - [event-listener 5.4.2]( https://github.com/smol-rs/event-listener )
     - [fastrand 2.5.0]( https://github.com/smol-rs/fastrand )
-    - [flate2 1.1.11]( https://github.com/rust-lang/flate2-rs )
+    - [flate2 1.2.0]( https://github.com/rust-lang/flate2-rs )
     - [form_urlencoded 1.2.3]( https://github.com/servo/rust-url )
     - [futures-lite 2.7.0]( https://github.com/smol-rs/futures-lite )
     - [gethostname 1.1.0]( https://codeberg.org/swsnr/gethostname.rs.git )
@@ -5684,7 +5684,7 @@ limitations under the License.
     - [idna_adapter 1.2.2]( https://github.com/hsivonen/idna_adapter )
     - [indexmap 2.15.0]( https://github.com/indexmap-rs/indexmap )
     - [itertools 0.14.0]( https://github.com/rust-itertools/itertools )
-    - [js-sys 0.3.108]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys )
+    - [js-sys 0.3.109]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys )
     - [khronos-egl 6.0.0]( https://github.com/timothee-haudebourg/khronos-egl )
     - [linux-raw-sys 0.12.1]( https://github.com/sunfishcode/linux-raw-sys )
     - [linux-raw-sys 0.4.15]( https://github.com/sunfishcode/linux-raw-sys )
@@ -5721,7 +5721,7 @@ limitations under the License.
     - [shellexpand 3.1.2]( https://gitlab.com/ijackson/rust-shellexpand )
     - [signal-hook-registry 1.4.9]( https://github.com/vorner/signal-hook )
     - [simplecss 0.2.2]( https://github.com/linebender/simplecss )
-    - [smallvec 1.16.7]( https://github.com/smallvec/smallvec )
+    - [smallvec 1.16.8]( https://github.com/smallvec/smallvec )
     - [smol_str 0.2.2]( https://github.com/rust-analyzer/smol_str )
     - [stable_deref_trait 1.2.1]( https://github.com/storyyeller/stable_deref_trait )
     - [svgtypes 0.15.3]( https://github.com/linebender/svgtypes )
@@ -5742,13 +5742,13 @@ limitations under the License.
     - [unicode-vo 0.1.0]( https://github.com/RazrFalcon/unicode-vo )
     - [unicode-width 0.2.3]( https://github.com/unicode-rs/unicode-width )
     - [url 2.5.9]( https://github.com/servo/rust-url )
-    - [uuid 1.30.0]( https://github.com/uuid-rs/uuid )
-    - [wasm-bindgen-futures 0.4.81]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/futures )
-    - [wasm-bindgen-macro-support 0.2.131]( https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support )
-    - [wasm-bindgen-macro 0.2.131]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro )
-    - [wasm-bindgen-shared 0.2.131]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared )
-    - [wasm-bindgen 0.2.131]( https://github.com/wasm-bindgen/wasm-bindgen )
-    - [web-sys 0.3.108]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys )
+    - [uuid 1.30.1]( https://github.com/uuid-rs/uuid )
+    - [wasm-bindgen-futures 0.4.82]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/futures )
+    - [wasm-bindgen-macro-support 0.2.132]( https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support )
+    - [wasm-bindgen-macro 0.2.132]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro )
+    - [wasm-bindgen-shared 0.2.132]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared )
+    - [wasm-bindgen 0.2.132]( https://github.com/wasm-bindgen/wasm-bindgen )
+    - [web-sys 0.3.109]( https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys )
 
 ```text
                               Apache License
@@ -8797,8 +8797,8 @@ limitations under the License.
 
     - [ab_glyph 0.2.33]( https://github.com/alexheretic/ab-glyph )
     - [ab_glyph_rasterizer 0.1.10]( https://github.com/alexheretic/ab-glyph )
-    - [anyhow 1.0.105]( https://github.com/dtolnay/anyhow )
-    - [async-trait 0.1.95]( https://github.com/dtolnay/async-trait )
+    - [anyhow 1.0.106]( https://github.com/dtolnay/anyhow )
+    - [async-trait 0.1.96]( https://github.com/dtolnay/async-trait )
     - [basic-toml 0.1.10]( https://github.com/dtolnay/basic-toml )
     - [dark-light 3.0.0]( https://github.com/rust-dark-light/rust-dark-light )
     - [dirs-sys 0.5.0]( https://github.com/dirs-dev/dirs-sys-rs )
@@ -8849,7 +8849,7 @@ limitations under the License.
     - [pin-project-internal 1.2.0]( https://github.com/taiki-e/pin-project )
     - [pin-project-lite 0.2.19]( https://github.com/taiki-e/pin-project-lite )
     - [pin-project 1.2.0]( https://github.com/taiki-e/pin-project )
-    - [proc-macro2 1.0.112]( https://github.com/dtolnay/proc-macro2 )
+    - [proc-macro2 1.0.113]( https://github.com/dtolnay/proc-macro2 )
     - [profiling-procmacros 1.0.18]( https://github.com/aclysma/profiling )
     - [profiling 1.0.18]( https://github.com/aclysma/profiling )
     - [quote 1.0.47]( https://github.com/dtolnay/quote )
@@ -8861,21 +8861,21 @@ limitations under the License.
     - [serde 1.0.230]( https://github.com/serde-rs/serde )
     - [serde_core 1.0.230]( https://github.com/serde-rs/serde )
     - [serde_derive 1.0.230]( https://github.com/serde-rs/serde )
-    - [serde_json 1.0.157]( https://github.com/serde-rs/json )
+    - [serde_json 1.0.158]( https://github.com/serde-rs/json )
     - [serde_repr 0.1.21]( https://github.com/dtolnay/serde-repr )
     - [spirv 0.3.0+sdk-1.3.268.0]( https://github.com/gfx-rs/rspirv )
     - [svg_fmt 0.4.5]( https://github.com/nical/rust_debug )
     - [syn 2.0.119]( https://github.com/dtolnay/syn )
-    - [syn 3.0.10]( https://github.com/dtolnay/syn )
+    - [syn 3.0.15]( https://github.com/dtolnay/syn )
     - [thiserror-impl 1.0.69]( https://github.com/dtolnay/thiserror )
-    - [thiserror-impl 2.0.24]( https://github.com/dtolnay/thiserror )
+    - [thiserror-impl 2.0.32]( https://github.com/dtolnay/thiserror )
     - [thiserror 1.0.69]( https://github.com/dtolnay/thiserror )
-    - [thiserror 2.0.24]( https://github.com/dtolnay/thiserror )
+    - [thiserror 2.0.32]( https://github.com/dtolnay/thiserror )
     - [tiny-xlib 0.2.5]( https://github.com/rust-windowing/tiny-xlib )
     - [type-map 0.5.1]( https://github.com/kardeiz/type-map )
     - [unicode-ident 1.0.27]( https://github.com/dtolnay/unicode-ident )
     - [usvg 0.45.1]( https://github.com/linebender/resvg )
-    - [uuid-rng-internal 1.30.0]( https://github.com/uuid-rs/uuid )
+    - [uuid-rng-internal 1.30.1]( https://github.com/uuid-rs/uuid )
     - [wgpu-core-deps-apple 27.0.0]( https://github.com/gfx-rs/wgpu )
     - [wgpu-core-deps-windows-linux-android 27.0.0]( https://github.com/gfx-rs/wgpu )
     - [wgpu-core 27.0.3]( https://github.com/gfx-rs/wgpu )
@@ -10834,10 +10834,10 @@ SOFTWARE.
 
 - Used by
 
-    - [zbus 5.19.0]( https://github.com/z-galaxy/zbus/ )
-    - [zbus_macros 5.19.0]( https://github.com/z-galaxy/zbus/ )
+    - [zbus 5.19.3]( https://github.com/z-galaxy/zbus/ )
+    - [zbus_macros 5.19.3]( https://github.com/z-galaxy/zbus/ )
     - [zbus_names 4.3.5]( https://github.com/z-galaxy/zbus/ )
-    - [zvariant 5.15.1]( https://github.com/z-galaxy/zbus/ )
+    - [zvariant 5.15.3]( https://github.com/z-galaxy/zbus/ )
     - [zvariant_derive 5.15.1]( https://github.com/z-galaxy/zbus/ )
 
 ```text
@@ -11340,6 +11340,40 @@ SOFTWARE.
 
 - Used by
 
+    - [tokio-macros 2.7.2]( https://github.com/tokio-rs/tokio )
+
+```text
+MIT License
+
+Copyright (c) 2019 Yoshua Wuyts
+Copyright (c) Tokio Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+```
+
+---
+
+### MIT License
+
+- Used by
+
     - [xcursor 0.3.12]( https://github.com/esposm03/xcursor-rs )
 
 ```text
@@ -11761,7 +11795,7 @@ SOFTWARE.
 
 - Used by
 
-    - [tokio 1.55.0]( https://github.com/tokio-rs/tokio )
+    - [tokio 1.55.1]( https://github.com/tokio-rs/tokio )
 
 ```text
 MIT License
@@ -11927,7 +11961,7 @@ OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     - [endi 1.1.1]( https://github.com/zeenix/endi )
     - [x11-dl 2.21.0]( https://github.com/AltF02/x11-rs.git )
     - [zmij 1.0.23]( https://github.com/dtolnay/zmij )
-    - [zvariant_utils 4.2.0]( https://github.com/z-galaxy/zbus/ )
+    - [zvariant_utils 4.2.2]( https://github.com/z-galaxy/zbus/ )
 
 ```text
 Permission is hereby granted, free of charge, to any
