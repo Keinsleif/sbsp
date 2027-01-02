@@ -92,9 +92,9 @@ impl Iterator for StaticSource {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let sample = self.data.get(self.index).cloned();
+        let sample = self.data.get(self.index).copied()?;
         self.index += 1;
-        sample
+        Some(sample)
     }
 
     #[inline]
