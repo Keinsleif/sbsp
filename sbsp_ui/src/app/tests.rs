@@ -1088,6 +1088,92 @@ fn a_snapshot_of_the_same_show_keeps_the_editor_draft() {
     assert!(state.fields.is_editing(id));
 }
 
+fn ask_for(id: &'static str) -> Message {
+    Message::Field(field::Message::Prompt(
+        field::FieldId(id),
+        platform::text_prompt::Spec {
+            title: String::new(),
+            value: String::new(),
+            secure: false,
+            multiline: false,
+            input_mode: platform::text_prompt::InputMode::Text,
+        },
+    ))
+}
+
+#[test]
+#[serial]
+fn only_an_editor_prompt_is_about_a_cue() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+
+    let _ = state.update(ask_for("editor.name"));
+    assert_eq!(state.prompt_cue, Some(ids[0]));
+
+    let _ = state.update(ask_for("renumber.start"));
+    assert_eq!(state.prompt_cue, None);
+}
+
+#[test]
+#[serial]
+fn a_prompt_is_dropped_with_its_cue_but_not_by_an_edit_of_it() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+    let _ = state.update(ask_for("editor.name"));
+
+    edit_model(&mut state, |model| {
+        if let Some(cue) = model.cue_list.cues.get_mut(&ids[0]) {
+            cue.name = Some("renamed".to_owned());
+        }
+    });
+    let _ = state.update(Message::RemoveCancelled);
+    assert_eq!(state.prompt_cue, Some(ids[0]));
+
+    edit_model(&mut state, |model| {
+        model.cue_list.cues.retain(|id, _| *id != ids[0]);
+        model.cue_list.root_ids.retain(|id| *id != ids[0]);
+    });
+    let _ = state.update(Message::RemoveCancelled);
+    assert_eq!(state.prompt_cue, None);
+}
+
+#[cfg(backend)]
+#[test]
+#[serial]
+fn a_replaced_model_drops_the_cue_prompt() {
+    let (mut state, ids) = editing_state();
+    state.ui.set_selected(ids[0], false);
+    let _ = state.update(ask_for("editor.name"));
+
+    state.model_replaced(false);
+
+    assert_eq!(state.prompt_cue, None);
+}
+
+#[cfg(client)]
+#[test]
+#[serial]
+fn a_removed_cue_takes_its_file_picker_with_it() {
+    use crate::features::dialog::file_list::{Dialog, Purpose};
+
+    let (mut state, ids) = editing_state();
+    let remove = |state: &mut State, removed: Uuid| {
+        edit_model(state, |model| {
+            model.cue_list.cues.retain(|id, _| *id != removed);
+            model.cue_list.root_ids.retain(|id| *id != removed);
+        });
+        let _ = state.update(Message::RemoveCancelled);
+    };
+
+    state.file_picker = Some(Dialog::new(Purpose::Target(ids[0])));
+    remove(&mut state, ids[0]);
+    assert!(state.file_picker.is_none());
+
+    state.file_picker = Some(Dialog::new(Purpose::Add));
+    remove(&mut state, ids[1]);
+    assert!(state.file_picker.is_some());
+}
+
 #[test]
 #[serial]
 fn the_renumber_dialog_renders_only_when_open() {

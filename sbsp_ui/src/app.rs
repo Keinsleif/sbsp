@@ -260,6 +260,8 @@ pub struct State {
     /// The renumber dialog's values and whether it is open.
     renumber: renumber::Dialog,
     renumber_open: bool,
+    /// The cue an editor field's text prompt is about.
+    prompt_cue: Option<Uuid>,
     /// Files dropped on the window, waiting for the rest of the batch.
     dropped_files: Vec<std::path::PathBuf>,
     /// What copy and cut took; paste adds copies of these.
@@ -663,6 +665,7 @@ impl State {
             settings_dialog: None,
             renumber: renumber::Dialog::default(),
             renumber_open: false,
+            prompt_cue: None,
             dropped_files: Vec::new(),
             clipboard: Vec::new(),
             hovered_row: None,
@@ -740,6 +743,7 @@ impl State {
         );
         let task = self.update_inner(message);
         if sync {
+            self.close_cue_prompts(false);
             self.sync_editor();
             #[cfg(all(target_os = "macos", backend))]
             self.sync_native_menu();
@@ -1679,6 +1683,10 @@ impl State {
     fn handle_field(&mut self, message: field::Message) -> Task<Message> {
         if let field::Message::Prompt(id, spec) = message {
             let owner = self.prompt_owner(id);
+            self.prompt_cue = match owner {
+                PromptOwner::Screen(cue) if editor::owns(id) => cue,
+                _ => None,
+            };
             return field::ask(id, spec).map(move |commit| Message::PromptAnswered(owner, commit));
         }
 
@@ -1761,6 +1769,7 @@ impl State {
     /// A finished edit from a text prompt. It does not go through the draft
     /// or the selection: both may be about something else by now.
     fn answer_prompt(&mut self, owner: PromptOwner, commit: field::Commit) -> Task<Message> {
+        self.prompt_cue = None;
         // The draft the prompt started with is replaced by the answer.
         let replaces_draft = match owner {
             PromptOwner::Settings => self.settings_dialog.is_some(),
@@ -2171,6 +2180,9 @@ impl State {
         if show_changed {
             self.close_settings();
         }
+        if project_changed {
+            self.close_cue_prompts(true);
+        }
         self.pending_remove = None;
         self.close_renumber();
         self.assets.reset();
@@ -2214,6 +2226,7 @@ impl State {
         self.close_renumber();
         // Any prompt is about the host, an editor field's too.
         platform::text_prompt::cancel();
+        self.prompt_cue = None;
         self.fields = field::Drafts::default();
         self.mobile_seek = None;
         if !std::mem::take(&mut self.disconnecting) {
@@ -2764,6 +2777,29 @@ impl State {
         }
         for id in renumber::FIELDS {
             self.fields.discard(id);
+        }
+    }
+
+    /// Closes the text prompt and the file picker of a cue that is gone, or
+    /// of any cue when the show was replaced.
+    fn close_cue_prompts(&mut self, replaced: bool) {
+        let cues = &self.live.model().cue_list.cues;
+        let stale = |id: &Uuid| replaced || !cues.contains_key(id);
+        if self.prompt_cue.take_if(|id| stale(id)).is_some() {
+            platform::text_prompt::cancel();
+        }
+        #[cfg(client)]
+        {
+            let target = self
+                .file_picker
+                .as_ref()
+                .and_then(|picker| match picker.purpose {
+                    file_list::Purpose::Target(id) => Some(id),
+                    file_list::Purpose::Add => None,
+                });
+            if target.is_some_and(|id| stale(&id)) {
+                self.file_picker = None;
+            }
         }
     }
 
@@ -3418,6 +3454,7 @@ impl State {
         self.pending_remove = None;
         self.close_renumber();
         self.close_settings();
+        self.close_cue_prompts(true);
         self.assets.clear();
         self.assets_stale = true;
         self.ui.reset_selected();
